@@ -129,11 +129,19 @@
     return (e.d && Array.isArray(e.d.ports)) ? e.d.ports : [];
   }
 
+  // Antennas that send raw records: their summaries repeat the same traffic, counted again.
+  const rawAntennas = new Set();
+
+  function onlySummaries(f) {
+    return f.kinds.size === 1 && f.kinds.has("summary");
+  }
+
   // Everything except "seen by more than one antenna", which needs all matching records.
   function matches(e, f, now) {
     if (f.window && now - e._t > f.window * 1000) return false;
     if (!f.antennas.has(e.a)) return false;
     if (!f.kinds.has(e.k)) return false;
+    if (e.k === "summary" && rawAntennas.has(e.a) && !onlySummaries(f)) return false;
     if (!f.protos.has(e.p || "tcp")) return false;
     const listed = !!e.i;
     if (f.ioc === "yes" && !listed) return false;
@@ -756,6 +764,7 @@
       state.lastId = e.id;
       e._t = e.t ? e.t * 1000 : (Date.parse(e.ts) || now);
       state.events.push(e);
+      if (e.k !== "summary" && !rawAntennas.has(e.a)) { rawAntennas.add(e.a); needsRebuild = true; }
       if (now - e._t < 10000) state.rateCount++;
       knowAntenna(e.a);
       for (const n of e.i || []) addCheck($("f-iocfeeds"), n, false);

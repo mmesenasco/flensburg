@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- A circle with a horizon and two dipoles of unequal length: the two wing antennas of the
-       FuG 227 Flensburg receiver, which found a transmitter by comparing what each one heard. -->
+  <!-- A horizon, a receiver in the middle and two dipoles of unequal length: the two wing
+       antennas of the FuG 227 Flensburg, which found a transmitter by comparing what each heard. -->
   <g fill="none" stroke="#c7d2dc" stroke-width="2" stroke-linecap="round">
-    <circle cx="16" cy="16" r="13"/>
     <path d="M3 16h26"/>
-    <path d="M10 10v12M22 12.5v7"/>
+    <path d="M7 8v16M25 11.5v9"/>
+    <circle cx="16" cy="16" r="3"/>
   </g>
 </svg>

@@ -198,10 +198,19 @@ class Filters:
         return True
 
     def iter_matching(self, batches: Iterable[list[str]], now: float | None = None):
+        """Matching records. Summaries of an antenna that also sends raw records repeat the
+        same traffic, so they are left out unless only summaries are asked for (as on the
+        page)."""
         now = time.time() if now is None else now
+        only_summaries = self.kinds == {"summary"}
+        raw: set[str] = set()
         for batch in batches:
             for line in batch:
                 e = json.loads(line)
+                if e.get("k") != "summary":
+                    raw.add(e.get("a"))
+                elif e.get("a") in raw and not only_summaries:
+                    continue
                 if self.matches(e, now):
                     yield e
 

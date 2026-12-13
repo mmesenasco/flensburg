@@ -51,6 +51,12 @@ All filters apply to the map, the waterfall, the lists and the counters at once:
 | Network | AS numbers, "only" and "never" |
 | Content | text found anywhere in the record detail, or `/regex/`; "only records with data" |
 
+**Summaries.** An antenna in `both` mode sends each record and, every 5 minutes, one summary
+per source (`summary`, with counts such as `syn:3`). The console leaves out the summaries of an
+antenna that also sends raw records, so the same traffic is not counted twice; tick only
+*summary* among the record kinds to see them. From an antenna that sends only summaries, they
+are always shown.
+
 Filters live in the address (`#ioc=yes&ports=22`), so a view can be bookmarked or shared.
 **Views** keep a set of filters under a name on the console itself (*Save*, then pick it from
 *Views…*), for everyone who uses it. The page loads up to 50 000 records when it opens and keeps
