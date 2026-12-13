@@ -205,6 +205,10 @@ class ArchiveConfig(_Strict):
 
 class SummaryConfig(_Strict):
     window_s: int = Field(300, ge=60, le=86_400)
+    #: Sources tracked in one window; past it, further sources are counted but not summarised.
+    max_sources: int = Field(50_000, ge=100, le=1_000_000)
+    #: Distinct ports listed per source in a summary; the rest are only counted.
+    max_ports: int = Field(64, ge=1, le=1024)
 
 
 class FeedConfig(_Strict):

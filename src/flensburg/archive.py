@@ -178,8 +178,12 @@ class Archive:
 
     # -- reading -----------------------------------------------------------------------------
 
-    def read(self, after: int, limit: int) -> ReadResult:
-        """Return up to ``limit`` records with ``seq > after``, oldest first."""
+    def read(self, after: int, limit: int, kinds: tuple[bytes, ...] | None = None) -> ReadResult:
+        """Return up to ``limit`` records with ``seq > after``, oldest first.
+
+        With ``kinds``, only records of those kinds are returned (``limit`` counts those).
+        """
+        needles = tuple(b'"kind":"' + kind + b'"' for kind in kinds) if kinds else None
         self.flush()
         segments = list(self.segments)
         if not segments:
@@ -204,6 +208,8 @@ class Archive:
                         break  # being written right now
                     seq = seq_of(line)
                     if seq is None or seq < start_seq:
+                        continue
+                    if needles is not None and not any(n in line[:160] for n in needles):
                         continue
                     lines.append(line)
                     size += len(line)

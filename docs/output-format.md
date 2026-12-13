@@ -31,10 +31,11 @@ and bytes are given as escaped text plus base64, never interpreted.
 | `tarpit_enter` | `style` |
 | `tarpit_exit` | `style`, `duration_s`, `bytes_sent`, `reason` |
 | `udp` | `length`, `bytes_b64` (truncated) |
-| `summary` | `window_start`, `window_end`, `ports`, `counts`, `protocols`, `tarpit_s`, `first_seen`, `last_seen` |
+| `summary` | one per source per window: `window_start`, `window_end`, `first_seen`, `last_seen`, `counts` (records by kind), `ports` (most hit first, at most `summary.max_ports`), `ports_truncated`, `ports_other_hits`, `protocols` (listener guesses), `decoy_modules`. No `src_port`/`dst_port`; `proto` is `tcp`, `udp` or `mixed`. |
 
-Kinds `syn`, `connect`, `payload` and `decoy` are produced today; the others arrive with tarpits
-and summaries. A connection to a listener port usually gives two records: its `syn` and then its
+Kinds `syn`, `connect`, `payload`, `decoy` and `summary` are produced today; the tarpit kinds
+arrive with the tarpits. `seq` always increases but may skip values: in `summary` mode raw
+records are numbered and summarised but not stored. A connection to a listener port usually gives two records: its `syn` and then its
 `connect` or `payload`.
 
 ### Protocols recognised by listeners

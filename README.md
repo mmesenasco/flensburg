@@ -7,8 +7,9 @@ It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be chea
 whole stack fits in 1 GB of RAM.
 
 > **Status: pre-alpha.** The sensor records SYN packets, what clients send to listener ports and
-> what they try on OpenCanary decoys, keeps 7 days in its archive and serves them through the
-> HTTPS feed. Tarpits and summaries are being added in small steps (see [Roadmap](#roadmap)).
+> what they try on OpenCanary decoys, summarises them per source, keeps 7 days in its archive and
+> serves records, summaries and a scanner list through the HTTPS feed. Tarpits are next (see
+> [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -39,7 +40,7 @@ By default nothing leaves on its own: **consumers pull** from a read-only HTTPS 
 | `GET /v1/status` | version, counters, archive window, health |
 
 The plain address list works as-is with firewall URL aliases and most indicator-feed readers.
-Today `records` and `status` are available; see [`docs/feed.md`](docs/feed.md) for the reading
+All four endpoints are available; see [`docs/feed.md`](docs/feed.md) for the reading
 loop, access control and a script that creates the certificates.
 
 Pulling means the DMZ never opens a connection towards the internal network: a compromised
@@ -87,8 +88,8 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 2. SYN sniffer and raw records *(done)*
 3. Ring archive and HTTPS feed *(done)*
 4. Listeners with protocol detection *(done)*
-5. OpenCanary container and log reader *(this release)*
-6. Summaries and the address list
+5. OpenCanary container and log reader *(done)*
+6. Summaries and the address list *(this release)*
 7. Tarpits
 8. Optional push, `flensburg replay`, memory budget test in CI
 9. Deployment and hardening guides

@@ -8,12 +8,17 @@ sensor therefore needs no route and no credentials towards the consumer's networ
 | Request | Answer |
 |---|---|
 | `GET /v1/records?after=<seq>&limit=<n>` | records with `seq` greater than `after`, oldest first, as JSON Lines (`application/x-ndjson`) |
+| `GET /v1/summaries?after=<seq>&limit=<n>` | only `summary` records, same cursor and headers as `/v1/records` |
+| `GET /v1/scanners.txt?window=<w>` | public source addresses seen in the last `w` (`30m`, `24h`, `7d`; default `24h`, at most `7d`), one per line, sorted (`text/plain`, header `X-Flensburg-Count`) |
 | `GET /v1/status` | sensor and archive state, counters (JSON) |
 
 `after` defaults to 0, `limit` to 1000 (at most `feed.max_limit`). Unknown parameters, repeated
 parameters and anything but `GET` are refused. A single answer never exceeds 16 MiB.
 
-Planned: `/v1/summaries`, `/v1/scanners.txt`.
+`/v1/scanners.txt` works as-is with firewall URL aliases (OPNsense, pfSense) and with readers of
+plain indicator lists. Only public addresses are listed: private, loopback, link-local and
+documentation ranges never are. The list survives restarts: it is rebuilt from the summaries
+in the archive.
 
 ### Response headers of `/v1/records`
 
