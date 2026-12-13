@@ -19,6 +19,7 @@ from .pipeline import FileSink, Pipeline, Sink, StreamSink
 from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
 from .summary import ScannerTable, Summarizer
+from .tarpit import TarpitError, Tarpits, styles_from_rules
 
 RETENTION_INTERVAL_S = 60
 
@@ -117,6 +118,10 @@ async def run(cfg: Config) -> None:
                       for port in rule.ports]
     if follower is not None:
         tasks.append(asyncio.create_task(follower.run(), name="opencanary"))
+    tarpit_styles = styles_from_rules(cfg.ports.rules)
+    if tarpit_styles:
+        tarpits = Tarpits(tarpit_styles, cfg.tarpit, pipeline)
+        tasks.append(asyncio.create_task(tarpits.run(), name="tarpits"))
     if listener_ports:
         listeners = Listeners(listener_ports, cfg.listener, pipeline)
         tasks.append(asyncio.create_task(listeners.run(), name="listeners"))
@@ -126,14 +131,16 @@ async def run(cfg: Config) -> None:
     stopper = asyncio.create_task(stop.wait(), name="stop")
 
     _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface,
-         next_seq=archive.next_seq, listener_ports=len(listener_ports), mode=cfg.mode.value,
+         next_seq=archive.next_seq, listener_ports=len(listener_ports),
+         tarpit_ports=len(tarpit_styles),
+         mode=cfg.mode.value,
          feed=f"{cfg.feed.host}:{cfg.feed.port}" if cfg.feed.enabled else None)
     try:
         done, _ = await asyncio.wait([*tasks, stopper], return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             if task is not stopper and task.exception() is not None:
                 exc = task.exception()
-                if isinstance(exc, CaptureError | FeedError | ListenerError):
+                if isinstance(exc, CaptureError | FeedError | ListenerError | TarpitError):
                     raise StartupError(str(exc)) from exc
                 raise exc
     finally:

@@ -4,8 +4,8 @@ A VPS is the simplest way to try flensburg: the sensor gets its own public addre
 your own network is exposed. The noise it sees is the noise aimed at the VPS address, which is
 as good as any other for development and load testing.
 
-> This release records SYN packets, listener connections and OpenCanary decoy events and serves
-> them through the feed (no tarpits yet). The guide will grow with each release.
+> This release runs all parts of the sensor: SYN capture, listeners, OpenCanary decoys, tarpits,
+> summaries and the feed.
 
 ## 1. Pick a server
 

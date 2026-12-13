@@ -7,9 +7,9 @@ It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be chea
 whole stack fits in 1 GB of RAM.
 
 > **Status: pre-alpha.** The sensor records SYN packets, what clients send to listener ports and
-> what they try on OpenCanary decoys, summarises them per source, keeps 7 days in its archive and
-> serves records, summaries and a scanner list through the HTTPS feed. Tarpits are next (see
-> [Roadmap](#roadmap)).
+> what they try on OpenCanary decoys, holds automated scanners in tarpits, summarises everything
+> per source, keeps 7 days in its archive and serves records, summaries and a scanner list
+> through the HTTPS feed (see [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -89,8 +89,8 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 3. Ring archive and HTTPS feed *(done)*
 4. Listeners with protocol detection *(done)*
 5. OpenCanary container and log reader *(done)*
-6. Summaries and the address list *(this release)*
-7. Tarpits
+6. Summaries and the address list *(done)*
+7. Tarpits *(this release)*
 8. Optional push, `flensburg replay`, memory budget test in CI
 9. Deployment and hardening guides
 

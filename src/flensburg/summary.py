@@ -52,6 +52,7 @@ class SourceWindow:
     ports_other: int = 0
     protocols: Counter = field(default_factory=Counter)
     modules: Counter = field(default_factory=Counter)
+    tarpit_s: float = 0.0
     transports: set = field(default_factory=set)
 
 
@@ -158,6 +159,9 @@ class Summarizer:
         module = record.detail.get("module")
         if record.kind == "decoy" and isinstance(module, str):
             entry.modules[module] += 1
+        duration = record.detail.get("duration_s")
+        if record.kind == "tarpit_exit" and isinstance(duration, int | float):
+            entry.tarpit_s += float(duration)
 
     # -- windows ----------------------------------------------------------------------------
 
@@ -182,6 +186,8 @@ class Summarizer:
             }
             if entry.modules:
                 detail["decoy_modules"] = dict(sorted(entry.modules.items()))
+            if entry.tarpit_s:
+                detail["tarpit_s"] = round(entry.tarpit_s, 1)
             self.pipeline.offer(Record(
                 kind="summary",
                 src_ip=address,
