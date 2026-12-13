@@ -1,0 +1,63 @@
+# Example configuration for a small VPS (1 vCPU, 1 GB RAM) with a public IPv4 of its own.
+# Same port layout as examples/wanze.yaml; differences are marked with "VPS:".
+version: 1
+
+sensor:
+  name: wanze-vps-01
+  # VPS: the interface name depends on the provider (eth0, ens6, enp1s0...). Check with: ip -br link
+  interface: eth0
+
+mode: both
+
+ports:
+  # VPS: no real services here, only the administration SSH port (moved off 22, which is a
+  # tarpit) and the feed port.
+  exclude: [52022, 8843]
+  rules:
+    - { ports: [22, 2222], handler: tarpit, style: ssh }
+    - { ports: [2323], handler: tarpit, style: banner }
+    - { ports: [25, 587], handler: tarpit, style: smtp }
+
+    - { ports: [21], handler: opencanary, module: ftp }
+    - { ports: [23], handler: opencanary, module: telnet }
+    - { ports: [1433], handler: opencanary, module: mssql }
+    - { ports: [3306], handler: opencanary, module: mysql }
+    - { ports: [3389], handler: opencanary, module: rdp }
+    - { ports: [5900], handler: opencanary, module: vnc }
+    - { ports: [6379], handler: opencanary, module: redis }
+    - { ports: [8080], handler: opencanary, module: http }
+
+    - handler: listener
+      ports: [445, 2375, 2376, 5555, 7547, 81, 8000, 8443, 8888, 9200, 27017, 1883, 5432,
+              502, 102, 44818, 20000]
+
+udp:
+  enabled: false
+  ports: [53, 123, 161, 1900, 11211, 5060, 47808]
+
+opencanary:
+  enabled: true
+  log_path: /var/log/opencanary/opencanary.log
+
+archive:
+  path: /var/lib/wanze/archive
+  retention_days: 7
+  # VPS: a 10 GB disk leaves room for about 2 GB of archive.
+  max_bytes: 2147483648
+
+feed:
+  enabled: true
+  port: 8843
+  tls_cert: /etc/wanze/tls/feed.crt
+  tls_key: /etc/wanze/tls/feed.key
+  client_ca: /etc/wanze/tls/clients-ca.crt
+  allow_from: []
+
+# Until the feed is released, records are written to this file only.
+debug_output:
+  file: /var/lib/wanze/records.jsonl
+  file_max_bytes: 268435456   # 256 MiB, then one rotation to records.jsonl.1
+
+budget:
+  memory_mb: 256
+  stats_interval_s: 60

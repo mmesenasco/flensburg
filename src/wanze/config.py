@@ -264,6 +264,18 @@ class PushConfig(_Strict):
         return self
 
 
+class DebugOutputConfig(_Strict):
+    """Local copies of the records, for testing and debugging. Off by default."""
+
+    stdout: bool = False
+    file: Path | None = None
+    file_max_bytes: int = Field(64 * 1024**2, ge=1024**2, le=4 * 1024**3)
+
+    @property
+    def enabled(self) -> bool:
+        return self.stdout or self.file is not None
+
+
 class Mode(StrEnum):
     RAW = "raw"
     SUMMARY = "summary"
@@ -273,7 +285,10 @@ class Mode(StrEnum):
 class BudgetConfig(_Strict):
     #: Memory the wanze process may use. Past it, wanze drops and counts instead of growing.
     memory_mb: int = Field(256, ge=64, le=8192)
+    #: Records waiting to be written. A full queue drops new records and counts them.
     queue_max: int = Field(50_000, ge=1000, le=5_000_000)
+    #: Seconds between statistics lines on standard error; 0 turns them off.
+    stats_interval_s: int = Field(60, ge=0, le=3600)
 
 
 class SensorConfig(_Strict):
@@ -294,6 +309,7 @@ class Config(_Strict):
     summary: SummaryConfig = Field(default_factory=SummaryConfig)
     feed: FeedConfig = Field(default_factory=FeedConfig)
     push: PushConfig = Field(default_factory=PushConfig)
+    debug_output: DebugOutputConfig = Field(default_factory=DebugOutputConfig)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
 
     @model_validator(mode="after")

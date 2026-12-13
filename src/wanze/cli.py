@@ -47,6 +47,26 @@ def _check_config(path: str) -> int:
     return 0
 
 
+def _run(path: str) -> int:
+    import asyncio
+
+    from .runner import StartupError, run
+
+    try:
+        cfg = load_config(path)
+    except ConfigError as exc:
+        print(f"invalid configuration: {exc}", file=sys.stderr)
+        return 2
+    try:
+        asyncio.run(run(cfg))
+    except StartupError as exc:
+        print(f"cannot start: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="wanze", description="Listen to Internet background noise on unused ports."
@@ -58,9 +78,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     check = sub.add_parser("check-config", help="validate a configuration file and summarise it")
     check.add_argument("path", help="path to wanze.yaml")
 
+    run = sub.add_parser("run", help="start the sensor")
+    run.add_argument("path", help="path to wanze.yaml")
+
     args = parser.parse_args(argv)
     if args.command == "check-config":
         return _check_config(args.path)
+    if args.command == "run":
+        return _run(args.path)
     parser.error(f"unknown command {args.command!r}")
     return 2  # pragma: no cover
 
