@@ -138,7 +138,10 @@ once in Portainer and referenced by name.
      compose path `examples/console-stack.yaml`.
    - Environment variables, if you want to change a default: `FLENSBURG_CONSOLE_TAG`
      (`edge` by default; use a release line such as `0.1` to stay on releases),
-     `FLENSBURG_CONSOLE_PORT` (8098), `FLENSBURG_CONSOLE_MEMORY` (512M).
+     `FLENSBURG_CONSOLE_PORT` (8098), `FLENSBURG_CONSOLE_MEMORY` (512M),
+     `FLENSBURG_CONSOLE_NODE` (host name of the node to run on, `rpi1` by default; see
+     `docker node ls`). The data volume stays on that node; if the node changes, the geolocation
+     databases and IoC lists are simply downloaded again.
    - *GitOps updates*: switch on automatic updates, by polling (for example every 5 minutes)
      or with the webhook, and **re-pull image** so a new `edge` image is fetched. With a release
      tag the stack only changes when a new image of that line appears.

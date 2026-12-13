@@ -22,3 +22,9 @@ def test_stack_references_are_consistent():
 def test_stack_keeps_nothing_secret():
     text = STACK.read_text().lower()
     assert "begin" not in text and "password" not in text
+
+
+def test_stack_is_pinned_to_a_node():
+    stack = yaml.safe_load(STACK.read_text())
+    constraints = stack["services"]["console"]["deploy"]["placement"]["constraints"]
+    assert any(c.startswith("node.hostname ==") for c in constraints)
