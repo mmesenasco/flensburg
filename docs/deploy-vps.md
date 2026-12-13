@@ -98,15 +98,18 @@ See [the feed](feed.md) for details.
 mkdir -p ~/wanze/tls && cd ~/wanze
 curl -fsSLO https://raw.githubusercontent.com/mmesenasco/wanze/main/compose.example.yaml
 curl -fsSL -o wanze.yaml https://raw.githubusercontent.com/mmesenasco/wanze/main/examples/wanze-vps.yaml
-# copy the three feed files into ~/wanze/tls, then let the container user read them:
-sudo chown -R 10001:10001 tls && sudo chmod 600 tls/feed.key
+# copy the three feed files into ~/wanze/tls, then make root their owner: the container runs as
+# root without the capability to read files owned by others
+sudo chown -R root:root tls && sudo chmod 600 tls/feed.key
 ip -br link                       # set sensor.interface in wanze.yaml to the public interface
 docker compose -f compose.example.yaml run --rm wanze check-config /etc/wanze/wanze.yaml
 docker compose -f compose.example.yaml up -d
 ```
 
-The compose file runs wanze as a non-root user with a read-only filesystem, only the
-`NET_RAW` and `NET_BIND_SERVICE` capabilities, and a 256 MB memory limit.
+The compose file runs wanze with a read-only filesystem, every capability dropped except
+`NET_RAW` and `NET_BIND_SERVICE`, `no-new-privileges`, and a 256 MB memory limit. The process is
+root inside the container because Docker gives added capabilities only to root; without the
+other capabilities that root cannot read or change files it does not own.
 
 ## 7. Check that it works
 

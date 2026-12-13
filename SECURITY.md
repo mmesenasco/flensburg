@@ -16,4 +16,6 @@ Please use GitHub's private vulnerability reporting for this repository
 - Every resource has a fixed limit; past it wanze drops and counts.
 - No UDP answers, ever (no amplification).
 - The feed is read-only, needs TLS and either mutual TLS or tokens with an address allow-list.
-- Containers run as non-root, with a read-only filesystem and only the capabilities they need.
+- Containers run with a read-only filesystem and only the capabilities they need (NET_RAW and
+  NET_BIND_SERVICE). The process is root inside the container, because Docker gives added
+  capabilities only to root, but it holds no other capability.
