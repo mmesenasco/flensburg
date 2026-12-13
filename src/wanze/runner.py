@@ -10,8 +10,9 @@ import sys
 
 from . import __version__
 from .archive import Archive
-from .config import Config
+from .config import Config, HandlerKind
 from .feed import Feed, FeedError, build_ssl_context, load_tokens
+from .listener import ListenerError, Listeners
 from .pipeline import FileSink, Pipeline, Sink, StreamSink
 from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
@@ -87,20 +88,25 @@ async def run(cfg: Config) -> None:
     ]
     if feed_task is not None:
         tasks.append(feed_task)
+    listener_ports = [port for rule in cfg.ports.rules if rule.handler is HandlerKind.LISTENER
+                      for port in rule.ports]
+    if listener_ports:
+        listeners = Listeners(listener_ports, cfg.listener, pipeline)
+        tasks.append(asyncio.create_task(listeners.run(), name="listeners"))
     if cfg.budget.stats_interval_s:
         tasks.append(asyncio.create_task(pipeline.run_stats(cfg.budget.stats_interval_s),
                                          name="stats"))
     stopper = asyncio.create_task(stop.wait(), name="stop")
 
     _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface,
-         next_seq=archive.next_seq,
+         next_seq=archive.next_seq, listener_ports=len(listener_ports),
          feed=f"{cfg.feed.host}:{cfg.feed.port}" if cfg.feed.enabled else None)
     try:
         done, _ = await asyncio.wait([*tasks, stopper], return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             if task is not stopper and task.exception() is not None:
                 exc = task.exception()
-                if isinstance(exc, CaptureError | FeedError):
+                if isinstance(exc, CaptureError | FeedError | ListenerError):
                     raise StartupError(str(exc)) from exc
                 raise exc
     finally:

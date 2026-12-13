@@ -4,8 +4,8 @@ A VPS is the simplest way to try wanze: the sensor gets its own public address, 
 your own network is exposed. The noise it sees is the noise aimed at the VPS address, which is
 as good as any other for development and load testing.
 
-> This release records SYN packets and serves them through the feed (no listeners, decoys or
-> tarpits yet). The guide will grow with each release.
+> This release records SYN packets and listener connections and serves them through the feed
+> (no decoys or tarpits yet). The guide will grow with each release.
 
 ## 1. Pick a server
 

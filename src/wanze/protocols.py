@@ -1,0 +1,177 @@
+"""Best-effort recognition of what a client sent first.
+
+Everything here works on untrusted bytes: lengths are checked before use, nothing is decoded
+beyond what is needed, and every extracted string is truncated. The result is a guess, meant to
+help a person read the record, not a protocol parser.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+from typing import Any
+
+FIELD_MAX = 256
+TEXT_MAX = 256
+
+_HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"CONNECT ",
+                 b"PATCH ", b"TRACE ", b"PROPFIND ")
+_SIP_METHODS = (b"OPTIONS sip:", b"REGISTER sip:", b"INVITE sip:", b"SIP/2.0")
+_SECRET_HEADERS = re.compile(rb"(?im)^((?:proxy-)?authorization|cookie)[ \t]*:[^\r\n]*")
+
+
+def printable(data: bytes, limit: int = TEXT_MAX) -> str:
+    """Readable form of ``data``: printable ASCII as is, everything else as ``\\xNN``."""
+    out = []
+    for byte in data[:limit]:
+        if byte in (0x0A, 0x0D, 0x09) or 0x20 <= byte < 0x7F:
+            out.append(chr(byte) if byte != 0x5C else "\\\\")
+        else:
+            out.append(f"\\x{byte:02x}")
+    return "".join(out)
+
+
+def _cut(value: bytes) -> str:
+    return printable(value, FIELD_MAX)
+
+
+def _http(data: bytes) -> dict[str, Any]:
+    head = data.split(b"\r\n\r\n", 1)[0]
+    lines = head.split(b"\r\n")
+    request = lines[0].split(b" ")
+    info: dict[str, Any] = {"method": _cut(request[0])}
+    if len(request) > 1:
+        info["path"] = _cut(request[1])
+    if len(request) > 2:
+        info["version"] = _cut(request[2])
+    for line in lines[1:40]:
+        name, sep, value = line.partition(b":")
+        if not sep:
+            continue
+        key = name.strip().lower()
+        if key == b"host":
+            info["host"] = _cut(value.strip())
+        elif key == b"user-agent":
+            info["user_agent"] = _cut(value.strip())
+    return info
+
+
+def _tls(data: bytes) -> dict[str, Any]:
+    """Version and SNI from a TLS ClientHello, if they can be read safely."""
+    info: dict[str, Any] = {}
+    try:
+        if len(data) < 9 or data[5] != 0x01:  # handshake type: ClientHello
+            return info
+        info["record_version"] = f"{data[1]}.{data[2]}"
+        pos = 9 + 2 + 32  # header, client version, random
+        sid_len = data[pos]
+        pos += 1 + sid_len
+        cs_len = struct.unpack("!H", data[pos:pos + 2])[0]
+        pos += 2 + cs_len
+        comp_len = data[pos]
+        pos += 1 + comp_len
+        ext_total = struct.unpack("!H", data[pos:pos + 2])[0]
+        pos += 2
+        end = min(len(data), pos + ext_total)
+        while pos + 4 <= end:
+            ext_type, ext_len = struct.unpack("!HH", data[pos:pos + 4])
+            body = data[pos + 4:pos + 4 + ext_len]
+            if ext_type == 0 and len(body) >= 5 and body[2] == 0:  # server_name, host_name
+                name_len = struct.unpack("!H", body[3:5])[0]
+                info["sni"] = _cut(body[5:5 + name_len])
+            elif ext_type == 16 and len(body) >= 3:  # ALPN
+                first_len = body[2]
+                info["alpn"] = _cut(body[3:3 + first_len])
+            pos += 4 + ext_len
+    except (IndexError, struct.error):
+        pass
+    return info
+
+
+def _mqtt_password_offset(data: bytes) -> int | None:
+    """Where to cut an MQTT CONNECT that carries a username or password, or None.
+
+    The cut keeps the fixed header and the variable header (protocol name, level, flags, keep
+    alive) and drops the payload, where client id, will, username and password live.
+    """
+    try:
+        pos, shift = 1, 0
+        while True:  # "remaining length": up to four 7-bit groups
+            byte = data[pos]
+            pos += 1
+            if not byte & 0x80:
+                break
+            shift += 1
+            if shift > 3:
+                return 1
+        name_len = struct.unpack("!H", data[pos:pos + 2])[0]
+        pos += 2 + name_len
+        flags = data[pos + 1]  # after the protocol level
+        if not flags & 0xC0:
+            return None
+        return pos + 4  # level, flags, keep alive
+    except (IndexError, struct.error):
+        return 1  # unreadable: keep only the first byte
+
+
+def redact(protocol: str, data: bytes) -> tuple[bytes, bool]:
+    """Remove credentials a client may have sent. Returns the data and whether it changed."""
+    if protocol == "http":
+        cleaned = _SECRET_HEADERS.sub(lambda m: m.group(1) + b": [redacted]", data)
+        return cleaned, cleaned != data
+    if protocol == "redis":
+        cleaned = re.sub(rb"(?i)(AUTH)(\r\n\$\d+\r\n|\s+)[^\r\n]*(\r\n\$\d+\r\n[^\r\n]*)?",
+                         rb"\1 [redacted]", data)
+        return cleaned, cleaned != data
+    if protocol == "mqtt":
+        offset = _mqtt_password_offset(data)
+        if offset is not None and offset < len(data):
+            return data[:offset], True
+    return data, False
+
+
+def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]:
+    """Guess the protocol of the first bytes a client sent, and pick out a few fields."""
+    if not data:
+        return "empty", {}
+    if data[:1] == b"\x16" and data[1:2] == b"\x03":
+        return "tls", _tls(data)
+    if data.startswith(_SIP_METHODS):
+        return "sip", {"request": _cut(data.split(b"\r\n", 1)[0])}
+    if data.startswith(_HTTP_METHODS):
+        return "http", _http(data)
+    if data.startswith(b"SSH-"):
+        return "ssh", {"banner": _cut(data.split(b"\r\n", 1)[0])}
+    if len(data) >= 8 and data[0] == 0x00 and data[4:8] in (b"\xffSMB", b"\xfeSMB"):
+        return "smb", {"dialect": "smb1" if data[4] == 0xFF else "smb2"}
+    if data.startswith(b"CNXN"):
+        return "adb", {}
+    if data[:1] == b"\x03" and data[1:2] == b"\x00" and len(data) >= 7:
+        if b"mstshash" in data or b"Cookie:" in data or port == 3389:
+            return "rdp", {}
+        return "tpkt", {}  # S7comm and other ISO-on-TCP
+    if data[:2] == b"\x05\x64":
+        return "dnp3", {}
+    if data[:1] == b"*" and b"\r\n$" in data[:16] or data[:5].upper() in (b"PING\r", b"INFO\r"):
+        return "redis", {}
+    if data[:1] == b"\x10" and (b"MQTT" in data[:16] or b"MQIsdp" in data[:16]):
+        return "mqtt", {}
+    if len(data) >= 16:
+        opcode = struct.unpack("<i", data[12:16])[0]
+        length = struct.unpack("<i", data[0:4])[0]
+        if opcode in (2004, 2013) and 16 <= length <= 48 * 1024**2:
+            return "mongodb", {"opcode": opcode}
+    if len(data) >= 8:
+        length, code = struct.unpack("!ii", data[:8])
+        if code in (196608, 80877103, 80877104) and 8 <= length <= 10_000:
+            names = {196608: "startup", 80877103: "ssl_request", 80877104: "gss_request"}
+            return "postgres", {"message": names[code]}
+    if len(data) >= 8 and data[2:4] == b"\x00\x00":
+        length = struct.unpack("!H", data[4:6])[0]
+        if 2 <= length <= 254 and len(data) >= 7:
+            return "modbus", {"unit": data[6], "function": data[7]}
+    if len(data) >= 24:
+        command = struct.unpack("<H", data[:2])[0]
+        if command in (0x0004, 0x0063, 0x0065, 0x006F, 0x0070):
+            return "enip", {"command": command}
+    return "unknown", {}

@@ -25,10 +25,36 @@ and bytes are given as escaped text plus base64, never interpreted.
 | `kind` | `detail` |
 |---|---|
 | `syn` | `ttl`, `window`, `tcp_options`, `flags` |
-| `connect` | `handler` |
-| `payload` | `handler`, `protocol` (best guess), `bytes_b64`, `text` (escaped, truncated), `truncated` |
+| `connect` | a listener connection where the client sent nothing: `handler`, `protocol` (`empty`), `bytes` (0), `timed_out`, `duration_ms` |
+| `payload` | a listener connection with data: `handler`, `protocol` (best guess), `bytes`, `truncated`, `timed_out`, `duration_ms`, `text` (escaped, first 256 bytes), `data_b64` (everything read, up to `listener.read_limit_bytes`), `redacted` (when credentials were removed), plus protocol fields below |
 | `decoy` | `module`, `logtype`, selected OpenCanary fields |
 | `tarpit_enter` | `style` |
 | `tarpit_exit` | `style`, `duration_s`, `bytes_sent`, `reason` |
 | `udp` | `length`, `bytes_b64` (truncated) |
 | `summary` | `window_start`, `window_end`, `ports`, `counts`, `protocols`, `tarpit_s`, `first_seen`, `last_seen` |
+
+Kinds `syn`, `connect` and `payload` are produced today; the others arrive with decoys, tarpits
+and summaries. A connection to a listener port usually gives two records: its `syn` and then its
+`connect` or `payload`.
+
+### Protocols recognised by listeners
+
+`protocol` is a guess from the first bytes: `http`, `tls`, `ssh`, `smb`, `rdp`, `tpkt` (S7 and
+other ISO-on-TCP), `dnp3`, `redis`, `mqtt`, `sip`, `postgres`, `modbus`, `mongodb`, `enip`,
+`adb`, `empty` or `unknown`. Some add fields:
+
+| `protocol` | extra fields |
+|---|---|
+| `http` | `method`, `path`, `version`, `host`, `user_agent` |
+| `tls` | `record_version`, `sni`, `alpn` |
+| `ssh` | `banner` |
+| `smb` | `dialect` (`smb1`, `smb2`) |
+| `postgres` | `message` |
+| `modbus` | `unit`, `function` |
+| `mongodb` | `opcode` |
+| `enip` | `command` |
+| `sip` | `request` |
+
+Unless `listener.capture_credentials` is on, credentials are removed before anything is stored
+(best effort): HTTP `Authorization`, `Proxy-Authorization` and `Cookie` headers, Redis `AUTH`
+arguments, and the payload of MQTT `CONNECT` packets that carry a username or password.
