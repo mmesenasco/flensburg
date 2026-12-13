@@ -1,4 +1,4 @@
-"""Start the sensor: capture, writers and statistics, until a signal stops it."""
+"""Start the sensor: capture, archive, feed, writers and statistics, until a signal stops it."""
 
 from __future__ import annotations
 
@@ -9,9 +9,14 @@ import signal
 import sys
 
 from . import __version__
+from .archive import Archive
 from .config import Config
+from .feed import Feed, FeedError, build_ssl_context, load_tokens
 from .pipeline import FileSink, Pipeline, Sink, StreamSink
+from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
+
+RETENTION_INTERVAL_S = 60
 
 
 class StartupError(Exception):
@@ -23,7 +28,7 @@ def _log(event: str, **fields: object) -> None:
     sys.stderr.flush()
 
 
-def build_sinks(cfg: Config) -> list[Sink]:
+def build_debug_sinks(cfg: Config) -> list[Sink]:
     sinks: list[Sink] = []
     if cfg.debug_output.stdout:
         sinks.append(StreamSink(sys.stdout))
@@ -35,16 +40,39 @@ def build_sinks(cfg: Config) -> list[Sink]:
     return sinks
 
 
+def open_archive(cfg: Config) -> Archive:
+    try:
+        return Archive(cfg.archive.path, cfg.archive.retention_days, cfg.archive.max_bytes)
+    except OSError as exc:
+        raise StartupError(f"cannot use the archive at {cfg.archive.path}: "
+                           f"{exc.strerror or exc}") from exc
+
+
+async def _retention(archive: Archive, pipeline: Pipeline) -> None:
+    while True:
+        await asyncio.sleep(RETENTION_INTERVAL_S)
+        removed = archive.enforce_retention()
+        if removed:
+            pipeline.counters["archive_segments_removed"] += removed
+
+
 async def run(cfg: Config) -> None:
-    sinks = build_sinks(cfg)
-    if not sinks:
-        # The feed and push arrive in later releases; until then local output is the only one.
-        raise StartupError(
-            "this version writes records only to debug_output: "
-            "set debug_output.stdout or debug_output.file"
-        )
-    pipeline = Pipeline(cfg.sensor.name, cfg.budget.queue_max, sinks)
+    archive = open_archive(cfg)
+    sinks: list[Sink] = [archive, *build_debug_sinks(cfg)]
+    pipeline = Pipeline(cfg.sensor.name, cfg.budget.queue_max, sinks,
+                        Sequencer(archive.next_seq))
     sniffer = SynSniffer(pipeline, cfg.ports.exclude)
+
+    feed_task = None
+    if cfg.feed.enabled:
+        try:
+            tokens = load_tokens(cfg.feed.tokens_file) if cfg.feed.tokens_file else None
+            ssl_context = build_ssl_context(cfg.feed)
+        except FeedError as exc:
+            archive.close()
+            raise StartupError(str(exc)) from exc
+        feed = Feed(cfg.feed, archive, pipeline, tokens)
+        feed_task = asyncio.create_task(feed.serve(ssl_context), name="feed")
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -55,19 +83,24 @@ async def run(cfg: Config) -> None:
     tasks = [
         asyncio.create_task(sniffer.run(cfg.sensor.interface), name="sniffer"),
         asyncio.create_task(pipeline.run_writer(), name="writer"),
+        asyncio.create_task(_retention(archive, pipeline), name="retention"),
     ]
+    if feed_task is not None:
+        tasks.append(feed_task)
     if cfg.budget.stats_interval_s:
         tasks.append(asyncio.create_task(pipeline.run_stats(cfg.budget.stats_interval_s),
                                          name="stats"))
     stopper = asyncio.create_task(stop.wait(), name="stop")
 
-    _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface)
+    _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface,
+         next_seq=archive.next_seq,
+         feed=f"{cfg.feed.host}:{cfg.feed.port}" if cfg.feed.enabled else None)
     try:
         done, _ = await asyncio.wait([*tasks, stopper], return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             if task is not stopper and task.exception() is not None:
                 exc = task.exception()
-                if isinstance(exc, CaptureError):
+                if isinstance(exc, CaptureError | FeedError):
                     raise StartupError(str(exc)) from exc
                 raise exc
     finally:

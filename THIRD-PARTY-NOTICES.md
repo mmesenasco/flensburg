@@ -8,6 +8,10 @@ optional components and are never copied into or linked with wanze.
 
 | Package | License | Use |
 |---|---|---|
+| [aiohttp](https://github.com/aio-libs/aiohttp) | Apache-2.0 (with MIT parts) | HTTPS feed |
+| multidict, yarl, propcache, frozenlist, aiosignal (aiohttp dependencies) | Apache-2.0 | |
+| aiohappyeyeballs (aiohttp dependency) | PSF-2.0 | |
+| attrs (aiohttp dependency) | MIT | |
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | configuration validation |
 | [PyYAML](https://github.com/yaml/pyyaml) | MIT | configuration parsing |
 

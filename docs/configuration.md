@@ -61,14 +61,21 @@ The feed is on by default and must be protected:
 - set `client_ca` for mutual TLS (recommended), or `tokens_file` with `allow_from`;
 - the feed port must be listed in `ports.exclude`.
 
+See [the feed](feed.md) for the endpoints, the reading loop and how to create certificates.
+
 ## Push
 
 Off by default. When enabled, `url` must use `https://`. `max_rate: 0` removes the rate limit and
 is meant for load tests from a lab machine, not from a DMZ.
 
+## Archive
+
+Every record is stored in `archive.path` as JSON Lines segments. Whole segments are removed when
+they are older than `archive.retention_days` or when the archive exceeds `archive.max_bytes`;
+removed records are counted in `/v1/status`. After a restart, numbering continues.
+
 ## Debug output
 
-`debug_output.stdout` and `debug_output.file` write a local copy of every record as JSON Lines.
-Both are off by default. The file rotates once (to `<name>.1`) when it reaches
-`debug_output.file_max_bytes` (64 MiB by default). Until the feed is released, this is the only
-output of `wanze run`, so one of the two must be set.
+`debug_output.stdout` and `debug_output.file` write an extra local copy of every record as JSON
+Lines. Both are off by default. The file rotates once (to `<name>.1`) when it reaches
+`debug_output.file_max_bytes` (64 MiB by default).
