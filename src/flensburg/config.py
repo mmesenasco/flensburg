@@ -256,11 +256,19 @@ class PushConfig(_Strict):
 
     enabled: bool = False
     url: str | None = None
+    #: Bearer token sent in the Authorization header (first non-comment line of the file).
     token_file: Path | None = None
+    #: CA that signs the receiver's certificate; the system store is used when unset.
     ca_file: Path | None = None
+    #: Client certificate and key, for receivers that require mutual TLS.
+    client_cert: Path | None = None
+    client_key: Path | None = None
+    #: Which records to send: everything, or only summaries.
+    records: Literal["all", "summary"] = "all"
     batch_size: int = Field(500, ge=1, le=50_000)
     #: Records per second; 0 means no limit (load tests only).
     max_rate: int = Field(1000, ge=0)
+    timeout_s: float = Field(30.0, ge=1, le=300)
 
     @model_validator(mode="after")
     def _needs_https(self) -> PushConfig:
@@ -269,6 +277,8 @@ class PushConfig(_Strict):
                 raise ValueError("push: url is required when push is enabled")
             if not self.url.startswith("https://"):
                 raise ValueError("push: url must use https://")
+            if (self.client_cert is None) != (self.client_key is None):
+                raise ValueError("push: client_cert and client_key go together")
         return self
 
 

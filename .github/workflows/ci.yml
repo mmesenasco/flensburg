@@ -28,6 +28,9 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
+      - name: memory budget under load
+        if: matrix.python == '3.13'
+        run: pytest -q -m budget -s
       - run: flensburg check-config examples/flensburg.yaml
       - run: flensburg check-config examples/flensburg-vps.yaml
 

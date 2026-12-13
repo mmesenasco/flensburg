@@ -43,6 +43,9 @@ The plain address list works as-is with firewall URL aliases and most indicator-
 All four endpoints are available; see [`docs/feed.md`](docs/feed.md) for the reading
 loop, access control and a script that creates the certificates.
 
+For labs and load tests, records can also be pushed, and recorded traffic replayed at higher
+rates: see [`docs/load-test.md`](docs/load-test.md).
+
 Pulling means the DMZ never opens a connection towards the internal network: a compromised
 sensor has no path inward and holds no credentials for anything inside. An optional webhook
 push exists for labs and load tests.
@@ -90,8 +93,8 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 4. Listeners with protocol detection *(done)*
 5. OpenCanary container and log reader *(done)*
 6. Summaries and the address list *(done)*
-7. Tarpits *(this release)*
-8. Optional push, `flensburg replay`, memory budget test in CI
+7. Tarpits *(done)*
+8. Optional push, `flensburg replay`, memory budget test in CI *(this release)*
 9. Deployment and hardening guides
 
 ## License

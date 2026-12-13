@@ -57,3 +57,5 @@ ignore = ["S101"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not budget'"
+markers = ["budget: memory budget under load (slow; run with -m budget)"]

@@ -103,8 +103,10 @@ See [the feed](feed.md) for the endpoints, the reading loop and how to create ce
 
 ## Push
 
-Off by default. When enabled, `url` must use `https://`. `max_rate: 0` removes the rate limit and
-is meant for load tests from a lab machine, not from a DMZ.
+Off by default. When enabled, `url` must use `https://`; `client_cert` and `client_key` go
+together. `records` selects `all` or only `summary` records. `max_rate: 0` removes the rate
+limit and is meant for load tests from a lab machine, not from a DMZ. See
+[Push and load testing](load-test.md).
 
 ## Mode and summaries
 
