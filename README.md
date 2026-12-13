@@ -1,17 +1,31 @@
 # flensburg
 
-flensburg is a small sensor that listens to Internet background noise: the scans, login attempts
-and probes that hit every public address all day, on ports where no real service runs.
+**An SDR for the Internet.** A software-defined radio has an antenna that picks up whatever is
+on the air and a receiver that lets you tune in, filter and look at it. flensburg does the same
+with Internet background noise: the scans, login attempts and probes that hit every public
+address all day, on ports where no real service runs.
 
-It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
-whole stack fits in 1 GB of RAM.
+It has two parts:
 
-> **Status: 0.1.0, first release** (see [CHANGELOG](CHANGELOG.md)). The sensor records SYN packets, what clients send to listener ports and
-> what they try on OpenCanary decoys, holds automated scanners in tarpits, summarises everything
-> per source, keeps 7 days in its archive and serves records, summaries and a scanner list
-> through the HTTPS feed (see [Roadmap](#roadmap)).
+| | What it is | Where it runs |
+|---|---|---|
+| **Flensburg - Antenna** | a small passive sensor: records every SYN on the forwarded ports, reads what clients send, runs decoys and tarpits, archives 7 days and serves it all through a read-only HTTPS feed | a DMZ behind a firewall, or a cheap VPS; the whole stack fits in 1 GB of RAM |
+| **Flensburg - Console** | the receiver: a live world map, a port spectrum and waterfall, and very granular filters, with geolocation and IoC lists added to every record | anywhere that can reach the feed, for example a home server or a small Docker Swarm |
 
-## What it does
+```
+Internet ──► firewall ──(unused TCP ports)──► Antenna ──(read-only HTTPS feed)──► Console ──► browser
+                                                         └─► any other consumer (SIEM, scripts…)
+```
+
+The console always connects out to the antenna, never the other way round, and any number of
+consumers can read the same feed at the same time.
+
+> **Status:** the antenna is at 0.1.0, its first release (see [CHANGELOG](CHANGELOG.md)); the
+> live stream and the console are on `main` and in the `edge` images (see [Roadmap](#roadmap)).
+
+## The antenna
+
+### What it does
 
 - **Sees every forwarded port.** A passive SYN sniffer records who touches which port, with
   light TCP fingerprint fields (TTL, window, options).
@@ -23,17 +37,27 @@ whole stack fits in 1 GB of RAM.
 - **Two outputs:** *raw* (one record per packet or connection, also handy for load testing
   whatever consumes it) and *summary* (one record per source per time window).
 
-## What it does not do
+### What it does not do
 
 It is not a high-interaction honeypot, not an IDS, and it never blocks, answers back or acts on
 anything outside itself. It never answers UDP.
 
-## Flensburg - Console
+## The console
 
-The repository also holds the receiver, **Flensburg - Console**: a live world map, a port
-waterfall like a software-defined radio and very granular filters for one or more antennas,
-with geolocation and IoC lists added to every record. It connects out to the antenna feed, so
-it can run at home next to any other consumer. See [`docs/console.md`](docs/console.md).
+A live view of one or more antennas, like the screen of an SDR receiver:
+
+- **World map** of sources: red when an address is in an IoC list, yellow otherwise; points grow
+  with activity and fade with age.
+- **Spectrum and waterfall** of destination ports, with more room for the low ports; click to
+  tune in.
+- **Filters on almost every field:** antenna, record kind, transport, ports and sources (only /
+  never, ranges and CIDR), country, network (AS), IoC list, content (text or regex) and time
+  window. They live in the address, so a view can be bookmarked or shared.
+- **Enrichment:** DB-IP Lite geolocation (CC BY 4.0) or a MaxMind-format database of your own;
+  IoC lists from abuse.ch Feodo Tracker and Spamhaus DROP, or lists of your own with a key.
+- **Deploy** as a Docker Swarm stack, for example a Portainer Git stack.
+
+See [`docs/console.md`](docs/console.md).
 
 ## How data leaves the sensor
 

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "flensburg"
 dynamic = ["version"]
-description = "A small sensor that listens to Internet background noise on the ports nobody should touch."
+description = "An SDR for the Internet: a passive antenna for Internet background noise and a live console to tune into it."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
