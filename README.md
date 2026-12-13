@@ -6,7 +6,7 @@ and probes that hit every public address all day, on ports where no real service
 It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
 whole stack fits in 1 GB of RAM.
 
-> **Status: pre-alpha.** The sensor records SYN packets, what clients send to listener ports and
+> **Status: 0.1.0, first release** (see [CHANGELOG](CHANGELOG.md)). The sensor records SYN packets, what clients send to listener ports and
 > what they try on OpenCanary decoys, holds automated scanners in tarpits, summarises everything
 > per source, keeps 7 days in its archive and serves records, summaries and a scanner list
 > through the HTTPS feed (see [Roadmap](#roadmap)).
@@ -98,7 +98,7 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 6. Summaries and the address list *(done)*
 7. Tarpits *(done)*
 8. Optional push, `flensburg replay`, memory budget test in CI *(done)*
-9. Deployment and hardening guides *(this release)*
+9. Deployment and hardening guides *(done)*
 
 ## License
 
