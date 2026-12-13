@@ -103,24 +103,60 @@ flensburg-console hash-password      # prints the hash to put after "user:"
 The page sends a strict Content-Security-Policy, loads nothing from other sites and needs no
 outbound access from the browser.
 
-## Running it on Docker Swarm
+## Deploy with Portainer (GitOps)
 
-1. Where the antenna certificates were made, add a client certificate for the console:
+The stack file [`examples/console-stack.yaml`](../examples/console-stack.yaml) is meant to be used
+as a **Git stack**: Portainer clones the repository, deploys the file and redeploys when it
+changes. Nothing secret is in the repository; the certificates and the configuration are created
+once in Portainer and referenced by name.
+
+1. **Certificate.** Where the antenna certificates were made, add a client certificate for the
+   console (the antenna needs no change):
 
    ```sh
    sh make-feed-certs.sh <antenna address> console
    ```
 
-   The antenna needs no change: it already trusts every client signed by its CA. If the antenna
-   feed has `allow_from` set, or a firewall in front of it, add the public address the console
-   connects from.
+   If the antenna feed has `allow_from`, or a firewall in front of it, add the public address
+   the console connects from.
 
-2. Create the secrets and the configuration on a manager node, as described at the top of
-   [`examples/console-stack.yaml`](../examples/console-stack.yaml), and deploy that stack (for
-   example as a Git stack in Portainer). The image is `ghcr.io/mmesenasco/flensburg-console`,
-   for `linux/amd64` and `linux/arm64`.
+2. **Secrets** (Portainer: *Swarm → Secrets → Add secret*, paste the file contents):
 
-3. Open `http://<node>:8098/`.
+   | Secret name | File |
+   |---|---|
+   | `flensburg_ca` | `tls/clients-ca.crt` |
+   | `flensburg_console_crt` | `tls/console.crt` |
+   | `flensburg_console_key` | `tls/console.key` |
+
+3. **Config** (*Swarm → Configs → Add config*): name `flensburg_console_yaml`, content from
+   [`examples/console.yaml`](../examples/console.yaml) with your antenna's address and position.
+   Keep the paths under `/run/secrets/` as they are. If you want a login, add a fourth secret
+   with the users file and set `web.users_file` to its path.
+
+4. **Stack** (*Stacks → Add stack → Repository*):
+   - Repository URL: `https://github.com/mmesenasco/flensburg`, reference `refs/heads/main`,
+     compose path `examples/console-stack.yaml`.
+   - Environment variables, if you want to change a default: `FLENSBURG_CONSOLE_TAG`
+     (`edge` by default; use a release line such as `0.1` to stay on releases),
+     `FLENSBURG_CONSOLE_PORT` (8098), `FLENSBURG_CONSOLE_MEMORY` (512M),
+     `FLENSBURG_CONSOLE_NODE` (host name of the node to run on, `rpi1` by default; see
+     `docker node ls`). The data volume stays on that node; if the node changes, the geolocation
+     databases and IoC lists are simply downloaded again.
+   - *GitOps updates*: switch on automatic updates, by polling (for example every 5 minutes)
+     or with the webhook, and **re-pull image** so a new `edge` image is fetched. With a release
+     tag the stack only changes when a new image of that line appears.
+
+5. Open `http://<node>:8098/`.
+
+**Changing the configuration.** Swarm configs cannot be edited in place. Create a new config
+with another name (for example `flensburg_console_yaml_2`), set `FLENSBURG_CONSOLE_CONFIG` to
+that name in the stack's environment variables and update the stack; remove the old config
+afterwards. Rotating a certificate works the same way with a new secret name, changed in the
+stack file by a pull request.
+
+**If something is wrong.** The *Status* tab of the page lists every antenna, IoC list and the
+geolocation database with the last error. `docker service logs <stack>_console` has the details.
+`flensburg-console check-config console.yaml` validates a file before it becomes a config.
 
 The container runs as an unprivileged user with a read-only root file system. It uses around
 100–200 MB of memory; the geolocation databases (about 135 MB on disk, in the data volume) are

@@ -1,46 +1,60 @@
-# Docker Swarm stack for Flensburg - Console (for example as a Git stack in Portainer).
+# Docker Swarm stack for Flensburg - Console, made for a Git stack in Portainer.
 #
-# Create the secrets once on a manager node:
-#   docker secret create flensburg_ca            tls/clients-ca.crt
-#   docker secret create flensburg_console_crt   tls/console.crt
-#   docker secret create flensburg_console_key   tls/console.key
-#   docker config create flensburg_console_yaml  console.yaml
-# Make the console certificate where the antenna certificates were made:
-#   sh make-feed-certs.sh <antenna address> console
-# Optional login: add a secret with the users file and set
-# web.users_file in console.yaml.
+# Nothing secret is in this file or in the repository. The certificates and the configuration
+# are created once in Portainer (Secrets and Configs) and referenced by name; see
+# docs/console.md, "Deploy with Portainer (GitOps)".
+#
+# Stack environment variables (all optional):
+#   FLENSBURG_CONSOLE_TAG       image tag: "edge" follows main, "0.1" or "0.2" follow a release line
+#   FLENSBURG_CONSOLE_PORT      published port (default 8098)
+#   FLENSBURG_CONSOLE_CONFIG    name of the config to use (default flensburg_console_yaml); to change
+#                               the configuration, create a new config with a new name (for example
+#                               flensburg_console_yaml_2) and set this variable: configs cannot be
+#                               edited in place
+#   FLENSBURG_CONSOLE_MEMORY    memory limit (default 512M)
+#   FLENSBURG_CONSOLE_NODE      host name of the Swarm node to run on (default rpi1); the data
+#                               volume lives on that node, so keep it fixed
 version: "3.8"
 
 services:
   console:
-    image: ghcr.io/mmesenasco/flensburg-console:edge
+    image: ghcr.io/mmesenasco/flensburg-console:${FLENSBURG_CONSOLE_TAG:-edge}
     configs:
-      - source: flensburg_console_yaml
+      - source: console_yaml
         target: /etc/flensburg-console/console.yaml
     secrets:
       - source: flensburg_ca
+        target: flensburg_ca
         uid: "10001"
         mode: 0400
       - source: flensburg_console_crt
+        target: flensburg_console_crt
         uid: "10001"
         mode: 0400
       - source: flensburg_console_key
+        target: flensburg_console_key
         uid: "10001"
         mode: 0400
     volumes:
       - console-data:/var/lib/flensburg-console
     ports:
       - target: 8080
-        published: 8098
+        published: ${FLENSBURG_CONSOLE_PORT:-8098}
         protocol: tcp
     read_only: true
     tmpfs:
       - /tmp
     deploy:
       replicas: 1
+      placement:
+        constraints:
+          - "node.hostname == ${FLENSBURG_CONSOLE_NODE:-rpi1}"
+      update_config:
+        order: stop-first   # one replica, and the geolocation volume must not be shared
+        failure_action: rollback
       resources:
         limits:
-          memory: 512M
+          memory: ${FLENSBURG_CONSOLE_MEMORY:-512M}
       restart_policy:
         condition: on-failure
 
@@ -48,8 +62,9 @@ volumes:
   console-data:
 
 configs:
-  flensburg_console_yaml:
+  console_yaml:
     external: true
+    name: ${FLENSBURG_CONSOLE_CONFIG:-flensburg_console_yaml}
 
 secrets:
   flensburg_ca:
