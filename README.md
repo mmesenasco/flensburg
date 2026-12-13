@@ -62,6 +62,9 @@ Firewall rules, in short: forward every TCP port except those of real services; 
 consumer to reach the feed port; block everything from the DMZ towards the internal network;
 block outbound traffic from the sensor except NTP and DNS.
 
+Guides: [VPS](docs/deploy-vps.md), [DMZ behind your firewall](docs/deploy-dmz.md),
+[hardening](docs/hardening.md).
+
 ## Resource budget
 
 | Part | Budget |
@@ -94,8 +97,8 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 5. OpenCanary container and log reader *(done)*
 6. Summaries and the address list *(done)*
 7. Tarpits *(done)*
-8. Optional push, `flensburg replay`, memory budget test in CI *(this release)*
-9. Deployment and hardening guides
+8. Optional push, `flensburg replay`, memory budget test in CI *(done)*
+9. Deployment and hardening guides *(this release)*
 
 ## License
 
