@@ -9,7 +9,7 @@
 #       /etc/flensburg/flensburg.yaml > opencanary.conf.new && mv opencanary.conf.new opencanary.conf
 services:
   flensburg:
-    image: ghcr.io/mmesenasco/flensburg:edge   # built from main; use a version tag once released
+    image: ghcr.io/mmesenasco/flensburg:0.1   # or :edge for the latest build of main
     # Host networking: flensburg sees the real source addresses and every forwarded port.
     network_mode: host
     restart: unless-stopped
@@ -34,7 +34,7 @@ services:
     command: ["run", "/etc/flensburg/flensburg.yaml"]
 
   opencanary:
-    image: ghcr.io/mmesenasco/flensburg-opencanary:edge
+    image: ghcr.io/mmesenasco/flensburg-opencanary:0.1
     network_mode: host
     restart: unless-stopped
     read_only: true
