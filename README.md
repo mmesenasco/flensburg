@@ -1,0 +1,92 @@
+# metox
+
+metox is a small sensor that listens to Internet background noise: the scans, login attempts
+and probes that hit every public address all day, on ports where no real service runs.
+
+It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
+whole stack fits in 1 GB of RAM.
+
+> **Status: pre-alpha.** This repository currently holds the configuration model and the project
+> skeleton. The sensor itself is being built in small steps (see [Roadmap](#roadmap)).
+
+## What it does
+
+- **Sees every forwarded port.** A passive SYN sniffer records who touches which port, with
+  light TCP fingerprint fields (TTL, window, options).
+- **Listens where it is worth it.** On selected ports it reads the first bytes a client sends
+  (SMB, Docker API, Elasticsearch, Modbus…) and answers little or nothing.
+- **Runs OpenCanary decoys** in a separate container for protocols that need a believable
+  conversation (FTP, telnet, MySQL, RDP…), and republishes their log.
+- **Tarpits** automated scanners on SSH, SMTP and telnet-like ports, within strict limits.
+- **Two outputs:** *raw* (one record per packet or connection, also handy for load testing
+  whatever consumes it) and *summary* (one record per source per time window).
+
+## What it does not do
+
+It is not a high-interaction honeypot, not an IDS, and it never blocks, answers back or acts on
+anything outside itself. It never answers UDP.
+
+## How data leaves the sensor
+
+By default nothing leaves on its own: **consumers pull** from a read-only HTTPS feed.
+
+| Endpoint | Content |
+|---|---|
+| `GET /v1/records?after=<seq>&limit=<n>` | raw records, JSON Lines, with a cursor |
+| `GET /v1/summaries?after=<seq>` | per-source summaries |
+| `GET /v1/scanners.txt?window=24h` | plain list of source addresses, one per line |
+| `GET /v1/status` | version, counters, archive window, health |
+
+The plain address list works as-is with firewall URL aliases and most indicator-feed readers.
+
+Pulling means the DMZ never opens a connection towards the internal network: a compromised
+sensor has no path inward and holds no credentials for anything inside. An optional webhook
+push exists for labs and load tests.
+
+## Deployment model
+
+```
+Internet ──► firewall ──(forward all unused TCP ports)──► metox  (DMZ or VPS)
+                                                            ▲
+internal network ── consumer ──(HTTPS, mutual TLS)──────────┘
+```
+
+Firewall rules, in short: forward every TCP port except those of real services; allow the
+consumer to reach the feed port; block everything from the DMZ towards the internal network;
+block outbound traffic from the sensor except NTP and DNS.
+
+## Resource budget
+
+| Part | Budget |
+|---|---|
+| metox | 256 MB RAM |
+| OpenCanary | 192 MB RAM |
+| archive | 7 days, 2 GB on disk |
+
+Limits live in the code and in the compose file. When a limit is reached metox drops and
+counts; it never grows without bound.
+
+## Configuration
+
+See [`examples/metox.yaml`](examples/metox.yaml) and [`docs/configuration.md`](docs/configuration.md).
+
+```sh
+pip install .
+metox check-config examples/metox.yaml
+```
+
+## Roadmap
+
+1. Skeleton and configuration model *(this release)*
+2. SYN sniffer and raw records
+3. Ring archive and HTTPS feed
+4. Listeners with protocol detection
+5. OpenCanary container and log reader
+6. Summaries and the address list
+7. Tarpits
+8. Optional push, `metox replay`, memory budget test in CI
+9. Deployment and hardening guides
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
