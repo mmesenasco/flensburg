@@ -22,7 +22,8 @@
   - a colour per antenna and "seen by more than one antenna";
   - a full-screen wall display (`/?wall`);
   - the initial load is no longer cut by the per-browser rate limit, and short bursts pass;
-  - its own logo.
+  - its own logo;
+  - summaries of an antenna that also sends raw records are no longer counted twice.
 
 ## 0.1.0 — 2026-12-13
 

@@ -183,7 +183,7 @@ def test_filters_match_the_page():
         ev(2, ip="192.0.2.1", dp=8080, rs="censys", g={"cc": "US", "asn": 2}),
         ev(3, ip="2001:db8::1", dp=443, k="payload", x="http /.env", d={"protocol": "http"}),
         ev(4, ip="198.51.100.7", a="home", dp=23, t=NOW - 3600),
-        ev(5, ip="203.0.113.9", k="summary", d={"ports": [21, 22]}),
+        ev(5, ip="203.0.113.9", a="sumonly", k="summary", d={"ports": [21, 22]}),
     ]
 
     def ids(query, window=True):
@@ -362,3 +362,12 @@ def test_restore_after_restart(tmp_path):
 def test_csv_cells_are_defused():
     assert _cell("=1+1") == "'=1+1" and _cell("-x") == "'-x" and _cell("ok") == "ok"
     assert _cell(5) == 5
+
+
+def test_summaries_of_raw_antennas_are_not_counted_twice():
+    events = [ev(1, a="raw"), ev(2, a="raw", k="summary", d={"ports": [22]}),
+              ev(3, a="sum", k="summary", d={"ports": [22]})]
+    assert [e["id"] for e in Filters.from_query({"w": "0"}).select(lines(*events), now=NOW)] \
+        == [1, 3]
+    only = Filters.from_query({"w": "0", "k": "summary"}).select(lines(*events), now=NOW)
+    assert [e["id"] for e in only] == [2, 3]
