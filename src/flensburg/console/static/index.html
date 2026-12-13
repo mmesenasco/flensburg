@@ -22,7 +22,21 @@
     <span class="meter ioc"><b id="m-ioc">0</b><small>in IoC lists</small></span>
     <span class="meter dim"><b id="m-skipped">0</b><small>skipped</small></span>
   </div>
-  <button id="pause" class="btn" aria-pressed="false">Pause</button>
+  <div class="actions">
+    <select id="views" aria-label="Saved views"><option value="">Views…</option></select>
+    <button id="save-view" class="btn" title="Save the current filters as a view">Save</button>
+    <div class="menu">
+      <button id="export" class="btn" aria-haspopup="true" aria-expanded="false">Export</button>
+      <div id="export-menu" class="menu-list" hidden>
+        <a id="export-csv" href="#">Records as CSV</a>
+        <a id="export-json" href="#">Records as JSON</a>
+        <a id="export-ips" href="#" target="_blank" rel="noopener">Address list (text)</a>
+        <button id="copy-ips">Copy address list URL</button>
+      </div>
+    </div>
+    <button id="pause" class="btn" aria-pressed="false">Pause</button>
+    <button id="ops" class="btn" title="Full-screen view for an operations room">Wall</button>
+  </div>
   <div class="clock"><span id="clock-local">--:--:--</span><small id="clock-utc">UTC --:--:--</small></div>
 </header>
 
@@ -36,11 +50,14 @@
         <option value="900" selected>Last 15 minutes</option>
         <option value="3600">Last hour</option>
         <option value="21600">Last 6 hours</option>
-        <option value="0">Everything in memory</option>
+        <option value="86400">Last 24 hours</option>
+        <option value="0">Everything loaded</option>
       </select>
     </fieldset>
 
-    <fieldset><legend>Antennas</legend><div id="f-antennas" class="checks"></div></fieldset>
+    <fieldset><legend>Antennas</legend><div id="f-antennas" class="checks"></div>
+      <label class="inline"><input id="f-multi" type="checkbox"> Only sources seen by more than one</label>
+    </fieldset>
 
     <fieldset><legend>Record kinds</legend><div id="f-kinds" class="checks"></div></fieldset>
 
@@ -53,6 +70,15 @@
         <option value="no">Only unlisted sources</option>
       </select>
       <div id="f-iocfeeds" class="checks"></div>
+      <label>Score at least <input id="f-score" type="number" min="0" max="20" step="1" placeholder="0"></label>
+    </fieldset>
+
+    <fieldset><legend>Research scanners</legend>
+      <select id="f-research">
+        <option value="show">Show them</option>
+        <option value="hide">Hide them</option>
+        <option value="only">Only them</option>
+      </select>
     </fieldset>
 
     <fieldset><legend>Destination ports</legend>
@@ -89,7 +115,10 @@
     <div class="legend" aria-hidden="true">
       <span class="dot listed"></span>in IoC lists
       <span class="dot unlisted"></span>not listed
+      <span class="dot research"></span>research scanner
     </div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <div id="ticker" class="ticker" aria-hidden="true"></div>
     <div class="spectrum">
       <div class="scale" id="scale"></div>
       <canvas id="spectrum" height="70"></canvas>
@@ -102,10 +131,11 @@
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="live" aria-selected="true">Live</button>
       <button role="tab" data-tab="tops" aria-selected="false">Top</button>
+      <button role="tab" data-tab="alerts" aria-selected="false">Alerts <span id="alert-count" class="badge" hidden>0</span></button>
       <button role="tab" data-tab="status" aria-selected="false">Status</button>
     </div>
     <div id="tab-live" class="tab">
-      <table class="events"><thead><tr><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
+      <table class="events"><thead><tr><th></th><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
       <tbody id="events"></tbody></table>
     </div>
     <div id="tab-tops" class="tab" hidden>
@@ -113,24 +143,47 @@
       <h3>Countries</h3><ol id="top-cc" class="tops"></ol>
       <h3>Networks</h3><ol id="top-asn" class="tops"></ol>
       <h3>Sources</h3><ol id="top-src" class="tops"></ol>
+      <h3>Research scanners</h3><ol id="top-rs" class="tops"></ol>
       <h3>Protocols seen in data</h3><ol id="top-proto" class="tops"></ol>
+    </div>
+    <div id="tab-alerts" class="tab" hidden>
+      <ol id="alerts" class="alerts"></ol>
+      <p class="hint" id="alerts-hint">No alerts yet.</p>
     </div>
     <div id="tab-status" class="tab" hidden>
       <h3>Antennas</h3><dl id="st-antennas" class="kv"></dl>
       <h3>IoC lists</h3><dl id="st-ioc" class="kv"></dl>
+      <h3>Research scanners</h3><dl id="st-research" class="kv"></dl>
       <h3>Geolocation</h3><dl id="st-geo" class="kv"></dl>
+      <h3>History</h3><dl id="st-history" class="kv"></dl>
       <p class="hint">Version <span>{{version}}</span></p>
     </div>
   </aside>
 </main>
 
 <dialog id="detail"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
-  <h2 id="detail-title"></h2><dl id="detail-kv" class="kv"></dl><pre id="detail-json"></pre>
+  <h2 id="detail-title"></h2><dl id="detail-kv" class="kv"></dl>
+  <section id="detail-lookup" class="lookup" hidden>
+    <h3>Shodan InternetDB</h3><dl id="lookup-kv" class="kv"></dl>
+    <p class="hint" id="lookup-note"></p>
+  </section>
+  <pre id="detail-json"></pre>
   <div class="detail-actions">
     <button id="detail-only" class="btn">Only this source</button>
     <button id="detail-never" class="btn">Hide this source</button>
   </div>
 </dialog>
+
+<dialog id="view-dialog"><form id="view-form" method="dialog">
+  <h2>Save view</h2>
+  <label>Name <input id="view-name" maxlength="60" required spellcheck="false"></label>
+  <p class="hint">The view keeps every filter, the window included. Saving with an existing name replaces it.</p>
+  <div class="detail-actions">
+    <button class="btn" value="save">Save</button>
+    <button class="btn" value="delete" id="view-delete">Delete this name</button>
+    <button class="btn" value="cancel" formnovalidate>Cancel</button>
+  </div>
+</form></dialog>
 
 <script src="/static/vendor/leaflet.js"></script>
 <script src="/static/vendor/topojson-client.min.js"></script>

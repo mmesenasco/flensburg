@@ -1,18 +1,23 @@
-"""Enriches records and fans them out to connected browsers."""
+"""Enriches records, keeps them, raises alerts and fans everything out to connected browsers."""
 
 from __future__ import annotations
 
 import asyncio
 import itertools
 import json
+import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
+from .alerts import Alerts
 from .geo import Geo
 from .ioc import IocStore
+from .scanners import ResearchScanners
+from .store import Store
 
-QUEUE_MAX = 5000
+QUEUE_MAX = 20_000
 
 
 def short_detail(rec: dict[str, Any]) -> str:
@@ -34,29 +39,63 @@ def short_detail(rec: dict[str, Any]) -> str:
     return ""
 
 
+def epoch(ts: Any, default: float) -> float:
+    if isinstance(ts, str):
+        try:
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+    return default
+
+
 @dataclass(eq=False)
 class Subscriber:
+    # Items are ("batch" | "alert", line).
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(QUEUE_MAX))
     dropped: int = 0
 
 
 class Hub:
-    def __init__(self, geo: Geo, ioc: IocStore, buffer: int) -> None:
+    def __init__(self, geo: Geo, ioc: IocStore, buffer: int,
+                 research: ResearchScanners | None = None, store: Store | None = None,
+                 alerts: Alerts | None = None, alerts_keep: int = 500) -> None:
         self.geo = geo
         self.ioc = ioc
+        self.research = research
+        self.store = store
+        self.alerting = alerts
         self.buffer: deque[str] = deque(maxlen=buffer)
+        self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
         self.ids = itertools.count(1)
         self.total = 0
         self.gaps: dict[str, int] = {}
 
+    def restore(self) -> None:
+        """Reload recent records and alerts from the store, and continue the numbering."""
+        if self.store is None:
+            return
+        self.ids = itertools.count(self.store.last_id() + 1)
+        for line in self.store.recent(self.buffer.maxlen or 0):
+            self.buffer.append(line)
+        if self.alerting is not None and self.store.cfg.enabled:
+            # Remember listed sources and data ports from all of the history, so a restart
+            # does not raise the same alerts again.
+            for batch in self.store.since(time.time() - self.store.cfg.hours * 3600):
+                for line in batch:
+                    self.alerting.learn(json.loads(line))
+        for line in self.store.alerts(self.alerts.maxlen or 0):
+            self.alerts.append(line)
+
     def enrich(self, antenna: str, rec: dict[str, Any]) -> dict[str, Any]:
         ip = str(rec.get("src_ip", ""))
+        now = time.time()
         event: dict[str, Any] = {
             "id": next(self.ids),
             "a": antenna,
             "seq": rec.get("seq"),
             "ts": rec.get("ts"),
+            "t": round(epoch(rec.get("ts"), now), 3),
             "k": rec.get("kind"),
             "ip": ip,
             "p": rec.get("proto"),
@@ -67,12 +106,20 @@ class Hub:
             event["sp"] = rec["src_port"]
         if "dst_port" in rec:
             event["dp"] = rec["dst_port"]
-        geo = self.geo.lookup(ip) if ip else None
+        if not ip:
+            return event
+        geo = self.geo.lookup(ip)
         if geo:
             event["g"] = geo
-        hits = self.ioc.match(ip) if ip else []
+        hits, score = self.ioc.lookup(ip)
         if hits:
             event["i"] = hits
+        if score is not None:
+            event["sc"] = score
+        if self.research is not None:
+            org = self.research.match(ip)
+            if org:
+                event["rs"] = org
         return event
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:
@@ -80,9 +127,27 @@ class Hub:
         line = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
         self.total += 1
         self.buffer.append(line)
+        if self.store is not None:
+            self.store.add(event["id"], event["t"], line)
+            if isinstance(event.get("seq"), int):
+                self.store.cursor(antenna, event["seq"])
+        self._send("batch", line)
+        if self.alerting is not None:
+            for alert in self.alerting.observe(event):
+                self.raise_alert(alert, event["t"])
+
+    def raise_alert(self, alert: dict[str, Any], t: float) -> None:
+        alert = {"id": next(self.ids), "t": round(t, 3), **alert}
+        line = json.dumps(alert, separators=(",", ":"), ensure_ascii=False)
+        self.alerts.append(line)
+        if self.store is not None:
+            self.store.add_alert(alert["id"], alert["t"], line)
+        self._send("alert", line)
+
+    def _send(self, kind: str, line: str) -> None:
         for sub in self.subscribers:
             try:
-                sub.queue.put_nowait(line)
+                sub.queue.put_nowait((kind, line))
             except asyncio.QueueFull:
                 sub.dropped += 1
 

@@ -4,22 +4,33 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import csv
 import hashlib
 import hmac
 import html
+import io
 import json
 import secrets
 import time
+import urllib.parse
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 from aiohttp import web
 
 from .. import __version__
+from .filters import FilterError, Filters
 from .hub import Hub
+from .lookup import LookupError_, Lookups
+from .store import Store
 
 BATCH_S = 0.25
+BURST_S = 20
+MAX_BATCH = 2000
+MAX_BACKLOG = 60_000
+EXPORT_MAX = 100_000
 KEEPALIVE_S = 15.0
 STATIC = Path(str(resources.files(__package__) / "static"))
 
@@ -71,15 +82,21 @@ def load_users(path: Path) -> dict[str, str]:
 
 class ConsoleWeb:
     def __init__(self, hub: Hub, *, title: str, max_clients: int, max_rate: int,
-                 users: dict[str, str] | None = None, status: Any = None) -> None:
+                 users: dict[str, str] | None = None, status: Any = None,
+                 store: Store | None = None, lookups: Lookups | None = None,
+                 export_token: str | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
         self.max_rate = max_rate
         self.users = users
         self.status_fn = status or (lambda: {})
+        self.store = store
+        self.lookups = lookups
+        self.export_token = export_token
         self.clients = 0
         self._verified: dict[str, float] = {}
+        self._session: aiohttp.ClientSession | None = None
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._security])
@@ -87,8 +104,25 @@ class ConsoleWeb:
         app.router.add_get("/healthz", self.healthz)
         app.router.add_get("/api/status", self.status)
         app.router.add_get("/api/stream", self.stream)
+        app.router.add_get("/api/alerts", self.alerts)
+        app.router.add_get("/api/views", self.list_views)
+        app.router.add_put("/api/views/{name}", self.put_view)
+        app.router.add_delete("/api/views/{name}", self.delete_view)
+        app.router.add_get("/api/lookup/{ip}", self.lookup)
+        app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
+        app.router.add_get("/api/export/ips.txt", self.export_ips)
         app.router.add_static("/static/", STATIC, show_index=False)
+        app.on_cleanup.append(self._close)
         return app
+
+    async def _close(self, app: web.Application) -> None:
+        if self._session is not None:
+            await self._session.close()
+
+    def _token_ok(self, request: web.Request) -> bool:
+        token = request.query.get("token", "")
+        return (self.export_token is not None and request.path == "/api/export/ips.txt"
+                and hmac.compare_digest(token.encode(), self.export_token.encode()))
 
     def _authorized(self, request: web.Request) -> bool:
         if self.users is None:
@@ -117,8 +151,13 @@ class ConsoleWeb:
 
     @web.middleware
     async def _security(self, request: web.Request, handler: Any) -> web.StreamResponse:
-        if request.path != "/healthz" and not self._authorized(request):
+        if (request.path != "/healthz" and not self._token_ok(request)
+                and not self._authorized(request)):
             raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Basic realm="console"'})
+        if request.method not in ("GET", "HEAD") and \
+                request.headers.get("X-Requested-With") != "flensburg":
+            # A header a cross-site form cannot set: changes only come from the page itself.
+            raise web.HTTPForbidden(text="missing X-Requested-With")
         response = await handler(request)
         response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -139,12 +178,25 @@ class ConsoleWeb:
         body = dict(self.status_fn())
         body.update({"version": __version__, "title": self.title, "clients": self.clients,
                      "total": self.hub.total, "buffered": len(self.hub.buffer),
-                     "max_rate": self.max_rate})
+                     "max_rate": self.max_rate, "export_token": self.export_token is not None,
+                     "lookups": bool(self.lookups and self.lookups.cfg.internetdb)})
         return web.json_response(body)
+
+    # -- live stream ----------------------------------------------------------------------
+
+    def _first(self, backlog: int, after: int) -> list[str]:
+        if self.store is not None and self.store.cfg.enabled and backlog > len(self.hub.buffer):
+            self.store.flush()
+            lines = self.store.recent(backlog)
+        else:
+            lines = self.hub.backlog(backlog)
+        if after:
+            lines = [ln for ln in lines if json.loads(ln)["id"] > after]
+        return lines
 
     async def stream(self, request: web.Request) -> web.StreamResponse:
         try:
-            backlog = min(int(request.query.get("backlog", "2000")), len(self.hub.buffer))
+            backlog = max(0, min(int(request.query.get("backlog", "2000")), MAX_BACKLOG))
             after = int(request.query.get("after", "0"))
         except ValueError:
             raise web.HTTPBadRequest(text="backlog and after are integers") from None
@@ -159,27 +211,44 @@ class ConsoleWeb:
         try:
             await response.prepare(request)
             await response.write(b"retry: 3000\n\n")
-            first = self.hub.backlog(backlog)
-            if after:
-                first = [ln for ln in first if json.loads(ln)["id"] > after]
+            # The backlog is sent whole: it is not live traffic and is not rate limited.
+            first = await asyncio.to_thread(self._first, backlog, after)
             for i in range(0, len(first), 1000):
                 await response.write(_batch(first[i:i + 1000]))
-            per_batch = max(1, int(self.max_rate * BATCH_S))
+            alerts = list(self.hub.alerts)
+            if alerts:
+                await response.write(_alerts(alerts))
+            # Live traffic: a token bucket of max_rate per second with a burst of 20 seconds,
+            # so short floods (an antenna catching up) pass and only sustained excess is cut.
+            capacity = float(self.max_rate * BURST_S)
+            tokens = capacity
+            last = time.monotonic()
             idle = 0.0
             while True:
                 await asyncio.sleep(BATCH_S)
-                lines = []
-                while not sub.queue.empty() and len(lines) < per_batch:
-                    lines.append(sub.queue.get_nowait())
-                skipped = 0
-                while not sub.queue.empty() and sub.queue.qsize() > per_batch * 8:
-                    sub.queue.get_nowait()
-                    skipped += 1
-                skipped += sub.dropped
+                now = time.monotonic()
+                tokens = min(capacity, tokens + (now - last) * self.max_rate)
+                last = now
+                lines: list[str] = []
+                alert_lines: list[str] = []
+                while not sub.queue.empty() and len(lines) < min(tokens, MAX_BATCH):
+                    kind, line = sub.queue.get_nowait()
+                    (alert_lines if kind == "alert" else lines).append(line)
+                tokens -= len(lines)
+                skipped = sub.dropped
                 sub.dropped = 0
+                if tokens < 1 and sub.queue.qsize() > self.max_rate * BURST_S:
+                    while not sub.queue.empty():
+                        kind, line = sub.queue.get_nowait()
+                        if kind == "alert":
+                            alert_lines.append(line)
+                        else:
+                            skipped += 1
                 if lines:
                     await response.write(_batch(lines))
                     idle = 0.0
+                if alert_lines:
+                    await response.write(_alerts(alert_lines))
                 if skipped:
                     await response.write(f"event: skipped\ndata: {skipped}\n\n".encode())
                 idle += BATCH_S
@@ -193,7 +262,135 @@ class ConsoleWeb:
             self.clients -= 1
         return response
 
+    async def alerts(self, request: web.Request) -> web.Response:
+        body = "[" + ",".join(self.hub.alerts) + "]"
+        return web.Response(text=body, content_type="application/json")
+
+    # -- views ----------------------------------------------------------------------------
+
+    def _need_store(self) -> Store:
+        if self.store is None:
+            raise web.HTTPServiceUnavailable(text="no store")
+        return self.store
+
+    async def list_views(self, request: web.Request) -> web.Response:
+        return web.json_response(self._need_store().views())
+
+    async def put_view(self, request: web.Request) -> web.Response:
+        store = self._need_store()
+        try:
+            body = await request.json()
+            query = body["q"]
+            if not isinstance(query, str):
+                raise TypeError
+            Filters.from_query(_parse_query(query))
+            store.save_view(request.match_info["name"], query)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc) or "expected {\"q\": \"...\"}") from None
+        return web.json_response(store.views())
+
+    async def delete_view(self, request: web.Request) -> web.Response:
+        store = self._need_store()
+        if not store.delete_view(request.match_info["name"]):
+            raise web.HTTPNotFound(text="no such view")
+        return web.json_response(store.views())
+
+    # -- lookups --------------------------------------------------------------------------
+
+    async def lookup(self, request: web.Request) -> web.Response:
+        if self.lookups is None:
+            raise web.HTTPNotFound(text="lookups are switched off")
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+        try:
+            result = await self.lookups.internetdb(self._session, request.match_info["ip"])
+        except LookupError_ as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise web.HTTPBadGateway(text=f"InternetDB did not answer: {exc}") from None
+        return web.json_response(result)
+
+    # -- exports --------------------------------------------------------------------------
+
+    def _filters(self, request: web.Request) -> Filters:
+        query: dict[str, str] = dict(request.query)
+        name = query.pop("view", None)
+        query.pop("token", None)
+        if name is not None:
+            stored = self._need_store().view(name)
+            if stored is None:
+                raise web.HTTPNotFound(text="no such view")
+            query = {**_parse_query(stored), **query}
+        try:
+            return Filters.from_query(query)
+        except FilterError as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+
+    def _batches(self, f: Filters):
+        if self.store is not None and self.store.cfg.enabled:
+            self.store.flush()
+            since = time.time() - f.window if f.window else 0.0
+            return self.store.since(since)
+        return [list(self.hub.buffer)]
+
+    async def export_events(self, request: web.Request) -> web.Response:
+        f = self._filters(request)
+        events = await asyncio.to_thread(lambda: f.select(self._batches(f), limit=EXPORT_MAX))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        if request.match_info["fmt"] == "json":
+            body = json.dumps(events, separators=(",", ":"), ensure_ascii=False)
+            return web.Response(text=body, content_type="application/json", headers={
+                "Content-Disposition": f'attachment; filename="flensburg-{stamp}.json"'})
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(CSV_COLUMNS)
+        for e in events:
+            writer.writerow([_cell(v) for v in _csv_row(e)])
+        return web.Response(text=out.getvalue(), content_type="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="flensburg-{stamp}.csv"'})
+
+    async def export_ips(self, request: web.Request) -> web.Response:
+        f = self._filters(request)
+        try:
+            min_events = int(request.query.get("min", "1"))
+        except ValueError:
+            raise web.HTTPBadRequest(text="min is an integer") from None
+        sources = await asyncio.to_thread(lambda: f.sources(self._batches(f)))
+        ips = sorted((ip for ip, s in sources.items() if s["n"] >= min_events),
+                     key=lambda ip: (-sources[ip]["n"], ip))
+        head = (f"# flensburg console address list, {len(ips)} sources, "
+                f"{time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n")
+        return web.Response(text=head + "".join(ip + "\n" for ip in ips),
+                            content_type="text/plain", headers={"Cache-Control": "no-store"})
+
+
+CSV_COLUMNS = ["time", "antenna", "seq", "kind", "src_ip", "src_port", "dst_port", "proto",
+               "country", "asn", "network", "ioc_lists", "ioc_score", "research", "detail"]
+
+
+def _csv_row(e: dict) -> list:
+    g = e.get("g") or {}
+    t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(e.get("t", 0))))
+    return [t, e.get("a"), e.get("seq"), e.get("k"), e.get("ip"), e.get("sp", ""),
+            e.get("dp", ""), e.get("p"), g.get("cc", ""), g.get("asn", ""), g.get("org", ""),
+            " ".join(e.get("i") or ()), e.get("sc", ""), e.get("rs", ""), e.get("x", "")]
+
+
+def _cell(value: Any) -> Any:
+    # Spreadsheets run cells that start with these as formulas; the data is attacker-made.
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def _parse_query(text: str) -> dict[str, str]:
+    return dict(urllib.parse.parse_qsl(text.lstrip("#?"), keep_blank_values=False))
+
 
 def _batch(lines: list[str]) -> bytes:
     last = json.loads(lines[-1])["id"]
     return f"id: {last}\nevent: batch\ndata: [{','.join(lines)}]\n\n".encode()
+
+
+def _alerts(lines: list[str]) -> bytes:
+    return f"event: alert\ndata: [{','.join(lines)}]\n\n".encode()

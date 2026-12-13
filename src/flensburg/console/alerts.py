@@ -1,0 +1,118 @@
+"""Simple, explainable alerts on the stream: no learning beyond a one-hour baseline."""
+
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from typing import Any
+
+from .config import AlertConfig
+
+BUCKET_S = 300
+PER_MINUTE = 10  # alerts of one type per minute at most; the rest are counted, not shown
+BASELINE_BUCKETS = 12  # one hour of five-minute buckets
+
+
+class Alerts:
+    def __init__(self, cfg: AlertConfig, listed_memory_s: float) -> None:
+        self.cfg = cfg
+        self.listed_memory_s = listed_memory_s
+        self.started = time.time()
+        self.listed_seen: dict[str, float] = {}
+        self.port_buckets: dict[int, dict[int, int]] = defaultdict(dict)
+        self.spiked: set[tuple[int, int]] = set()
+        self.data_ports: set[int] = set()
+        self.last_prune = 0.0
+        self.minute = 0
+        self.sent: dict[str, int] = {}
+        self.suppressed = 0
+
+    def learn(self, e: dict[str, Any]) -> None:
+        """Take in a record from history without raising alerts."""
+        t = float(e.get("t", 0))
+        if e.get("i"):
+            self.listed_seen[e["ip"]] = max(t, self.listed_seen.get(e["ip"], 0.0))
+        if e.get("k") in ("payload", "decoy") and "dp" in e:
+            self.data_ports.add(e["dp"])
+
+    def observe(self, e: dict[str, Any], now: float | None = None) -> list[dict[str, Any]]:
+        if not self.cfg.enabled:
+            return []
+        now = time.time() if now is None else now
+        t = float(e.get("t", now))
+        warm = now - self.started >= self.cfg.warmup_min * 60
+        out: list[dict[str, Any]] = []
+        ip = e.get("ip", "")
+        place = (e.get("g") or {}).get("country") or (e.get("g") or {}).get("cc") or ""
+
+        if e.get("i"):
+            first = ip not in self.listed_seen
+            self.listed_seen[ip] = t
+            if first and warm and self.cfg.new_listed_source:
+                out.append({"type": "new_listed_source", "ip": ip, "a": e.get("a"),
+                            "title": f"New source in IoC lists: {ip}",
+                            "detail": f"{', '.join(e['i'])}{' · ' + place if place else ''}"})
+
+        if e.get("k") in ("payload", "decoy") and "dp" in e:
+            port = e["dp"]
+            if port not in self.data_ports:
+                self.data_ports.add(port)
+                if warm and self.cfg.new_data_port:
+                    out.append({"type": "new_data_port", "ip": ip, "port": port,
+                                "a": e.get("a"),
+                                "title": f"First data ever on port {port}",
+                                "detail": f"{e.get('k')} from {ip}: {e.get('x') or ''}".strip()})
+
+        if self.cfg.port_spike:
+            bucket = int(t // BUCKET_S)
+            for port in self._ports(e):
+                counts = self.port_buckets[port]
+                counts[bucket] = counts.get(bucket, 0) + 1
+                n = counts[bucket]
+                if n < self.cfg.spike_min or (port, bucket) in self.spiked or not warm:
+                    continue
+                baseline = sum(counts.get(bucket - k, 0)
+                               for k in range(1, BASELINE_BUCKETS + 1)) / BASELINE_BUCKETS
+                if n >= self.cfg.spike_factor * max(baseline, 1.0):
+                    self.spiked.add((port, bucket))
+                    out.append({"type": "port_spike", "port": port, "a": e.get("a"),
+                                "title": f"Spike on port {port}",
+                                "detail": f"{n} records in 5 minutes, usually "
+                                          f"{baseline:.0f}"})
+        if now - self.last_prune > 60:
+            self._prune(now)
+        return self._limit(out, now)
+
+    def _limit(self, out: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+        minute = int(now // 60)
+        if minute != self.minute:
+            self.minute, self.sent = minute, {}
+        kept = []
+        for alert in out:
+            n = self.sent.get(alert["type"], 0)
+            if n < PER_MINUTE:
+                kept.append(alert)
+            else:
+                self.suppressed += 1
+            self.sent[alert["type"]] = n + 1
+        return kept
+
+    @staticmethod
+    def _ports(e: dict[str, Any]) -> list[int]:
+        if "dp" in e:
+            return [e["dp"]]
+        ports = (e.get("d") or {}).get("ports")
+        return [p for p in ports[:16] if isinstance(p, int)] if isinstance(ports, list) else []
+
+    def _prune(self, now: float) -> None:
+        self.last_prune = now
+        oldest = int(now // BUCKET_S) - BASELINE_BUCKETS - 1
+        for port in list(self.port_buckets):
+            counts = self.port_buckets[port]
+            for b in [b for b in counts if b < oldest]:
+                del counts[b]
+            if not counts:
+                del self.port_buckets[port]
+        self.spiked = {(p, b) for p, b in self.spiked if b >= oldest}
+        limit = now - self.listed_memory_s
+        self.listed_seen = {ip: t for ip, t in self.listed_seen.items() if t >= limit}

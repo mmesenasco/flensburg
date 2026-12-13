@@ -9,6 +9,20 @@
   database) and IoC lists (Feodo Tracker, Spamhaus DROP or lists of your own). Image
   `flensburg-console`; see `docs/console.md`.
 - `make-feed-certs.sh` adds a client to an existing CA without touching the feed certificate.
+- **Console, second round:**
+  - IPsum as a scored IoC list, with a minimum-score filter;
+  - known research scanners (OpenFilters internet-scanners) in grey, with a show / hide / only
+    filter;
+  - Shodan InternetDB in the record detail, on request;
+  - 24 hours of history on disk: the console survives restarts, resumes each antenna exactly
+    and exports over the whole period;
+  - saved views; CSV and JSON exports; an address list for firewall URL aliases, with an
+    optional token;
+  - alerts: new listed source, spike on a port, first data on a port;
+  - a colour per antenna and "seen by more than one antenna";
+  - a full-screen wall display (`/?wall`);
+  - the initial load is no longer cut by the per-browser rate limit, and short bursts pass;
+  - its own logo.
 
 ## 0.1.0 — 2026-12-13
 

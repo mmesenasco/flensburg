@@ -5,23 +5,29 @@
   const KINDS = ["syn", "connect", "payload", "decoy", "tarpit_enter", "tarpit_exit", "udp", "summary"];
   const PROTOS = ["tcp", "udp", "mixed"];
   const MAX_EVENTS = 60000;       // kept in the browser
+  const BACKLOG = 50000;          // asked for when the page opens
   const LIST_ROWS = 250;          // rows in the live list
   const ROW_S = 2;                // seconds per waterfall row
   const ROW_PX = 2;
-  const COLORS = { listed: "#e5484d", unlisted: "#f2c14e", land: "#1a2026", border: "#2c343c",
-                   grid: "#262d34", text: "#6b7682", antenna: "#c7d2dc" };
+  const COLORS = { listed: "#e5484d", unlisted: "#f2c14e", research: "#8b98a6", land: "#1a2026",
+                   border: "#2c343c", grid: "#262d34", text: "#6b7682", antenna: "#c7d2dc" };
+  // Antennas: cool, muted colours that never look like "listed" or "unlisted".
+  const ANTENNA_COLORS = ["#7fa7cf", "#8fbfa6", "#b39ddb", "#6fc2c4", "#c9b2a0", "#a3b4c4"];
+  const HEADERS = { "X-Requested-With": "flensburg", "Content-Type": "application/json" };
 
   const $ = (id) => document.getElementById(id);
   const state = {
     events: [],           // every event received, oldest first
     paused: false,
     antennas: [],
-    feeds: [],
     skipped: 0,
     lastId: 0,
     rateCount: 0,
     rate: 0,
     filters: null,
+    alerts: [],
+    unseenAlerts: 0,
+    status: null,
   };
 
   /* ---------------------------------------------------------------- filters */
@@ -97,10 +103,13 @@
     return {
       window: +$("f-window").value,
       antennas: checkedValues($("f-antennas")),
+      multi: $("f-multi").checked,
       kinds: checkedValues($("f-kinds")),
       protos: checkedValues($("f-proto")),
       ioc: $("f-ioc").value,
       iocFeeds: checkedValues($("f-iocfeeds")),
+      score: +$("f-score").value || 0,
+      research: $("f-research").value,
       ports: parsePorts($("f-ports").value),
       noports: parsePorts($("f-noports").value),
       src: parseNets($("f-src").value),
@@ -120,6 +129,7 @@
     return (e.d && Array.isArray(e.d.ports)) ? e.d.ports : [];
   }
 
+  // Everything except "seen by more than one antenna", which needs all matching records.
   function matches(e, f, now) {
     if (f.window && now - e._t > f.window * 1000) return false;
     if (!f.antennas.has(e.a)) return false;
@@ -129,6 +139,9 @@
     if (f.ioc === "yes" && !listed) return false;
     if (f.ioc === "no" && listed) return false;
     if (f.ioc === "yes" && f.iocFeeds.size && !e.i.some((n) => f.iocFeeds.has(n))) return false;
+    if (f.score && (e.sc || 0) < f.score) return false;
+    if (f.research === "hide" && e.rs) return false;
+    if (f.research === "only" && !e.rs) return false;
     if (f.ports.length || f.noports.length) {
       const ports = eventPorts(e);
       if (f.ports.length && !ports.some((p) => inPorts(p, f.ports))) return false;
@@ -153,46 +166,67 @@
   /* ------------------------------------------------- filters <-> address bar */
 
   const TEXT_FIELDS = ["f-ports", "f-noports", "f-src", "f-nosrc", "f-cc", "f-nocc", "f-asn", "f-noasn", "f-text"];
+  const CHECK_GROUPS = [["f-kinds", "k"], ["f-proto", "p"], ["f-antennas", "a"], ["f-iocfeeds", "feeds"]];
 
-  function saveToHash() {
+  function hashQuery() {
     const q = new URLSearchParams();
     if ($("f-window").value !== "900") q.set("w", $("f-window").value);
     if ($("f-ioc").value !== "any") q.set("ioc", $("f-ioc").value);
+    if ($("f-research").value !== "show") q.set("rs", $("f-research").value);
+    if (+$("f-score").value) q.set("sc", String(+$("f-score").value));
     if ($("f-payload").checked) q.set("data", "1");
+    if ($("f-multi").checked) q.set("multi", "1");
     for (const id of TEXT_FIELDS) if ($(id).value.trim()) q.set(id.slice(2), $(id).value.trim());
-    for (const [id, key] of [["f-kinds", "k"], ["f-proto", "p"], ["f-antennas", "a"], ["f-iocfeeds", "feeds"]]) {
+    for (const [id, key] of CHECK_GROUPS) {
       const all = $(id).querySelectorAll("input");
       const on = [...all].filter((i) => i.checked).map((i) => i.value);
       const defaultAll = id !== "f-iocfeeds";
       if (defaultAll ? on.length !== all.length : on.length) q.set(key, on.join(","));
     }
-    const text = q.toString();
+    return q;
+  }
+
+  function saveToHash() {
+    const text = hashQuery().toString();
     history.replaceState(null, "", text ? "#" + text : location.pathname);
+    $("views").value = "";
   }
 
   function loadFromHash() {
     const q = new URLSearchParams(location.hash.slice(1));
-    if (q.has("w")) $("f-window").value = q.get("w");
-    if (q.has("ioc")) $("f-ioc").value = q.get("ioc");
+    $("f-window").value = q.get("w") || "900";
+    $("f-ioc").value = q.get("ioc") || "any";
+    $("f-research").value = q.get("rs") || "show";
+    $("f-score").value = q.get("sc") || "";
     $("f-payload").checked = q.get("data") === "1";
+    $("f-multi").checked = q.get("multi") === "1";
     for (const id of TEXT_FIELDS) $(id).value = q.get(id.slice(2)) || "";
-    for (const [id, key] of [["f-kinds", "k"], ["f-proto", "p"], ["f-antennas", "a"], ["f-iocfeeds", "feeds"]]) {
-      if (!q.has(key)) continue;
-      const on = new Set(q.get(key).split(","));
-      for (const i of $(id).querySelectorAll("input")) i.checked = on.has(i.value);
+    for (const [id, key] of CHECK_GROUPS) {
+      const on = q.has(key) ? new Set(q.get(key).split(",")) : null;
+      for (const i of $(id).querySelectorAll("input")) {
+        i.checked = on ? on.has(i.value) : id !== "f-iocfeeds";
+      }
     }
   }
 
-  function addCheck(container, value, checked) {
-    if (container.querySelector(`input[value="${CSS.escape(value)}"]`)) return;
+  function addCheck(container, value, checked, color) {
+    if (container.querySelector(`input[value="${CSS.escape(value)}"]`)) return false;
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
     input.value = value;
     input.checked = checked;
     input.addEventListener("change", filtersChanged);
-    label.append(input, " " + value);
+    label.append(input);
+    if (color) {
+      const dot = document.createElement("span");
+      dot.className = "swatch";
+      dot.style.background = color;
+      label.append(dot);
+    }
+    label.append(" " + value);
     container.append(label);
+    return true;
   }
 
   let filterTimer = null;
@@ -217,6 +251,27 @@
     filtersChanged();
   }
 
+  /* ---------------------------------------------------------------- antennas */
+
+  function antennaColor(name) {
+    let i = state.antennas.findIndex((a) => a.name === name);
+    if (i < 0) i = 0;
+    return ANTENNA_COLORS[i % ANTENNA_COLORS.length];
+  }
+
+  function knowAntenna(name, lat, lon) {
+    let a = state.antennas.find((x) => x.name === name);
+    if (!a) {
+      a = { name, lat: null, lon: null };
+      state.antennas.push(a);
+    }
+    if (lat !== undefined) { a.lat = lat; a.lon = lon; }
+    if (addCheck($("f-antennas"), name, true, antennaColor(name)) && state.filters) {
+      state.filters.antennas.add(name);
+    }
+    return a;
+  }
+
   /* --------------------------------------------------------------------- map */
 
   const map = L.map("map", { preferCanvas: true, worldCopyJump: true, zoomControl: true,
@@ -225,7 +280,7 @@
   const sourceLayer = L.layerGroup().addTo(map);
   const flashLayer = L.layerGroup().addTo(map);
   const antennaLayer = L.layerGroup().addTo(map);
-  const sources = new Map();  // ip -> {marker, n, last, listed, g}
+  const sources = new Map();  // ip -> {marker, n, last, listed, g, rs, antennas}
   let geoAttribution = null;
 
   fetch("/static/vendor/countries-110m.json").then((r) => r.json()).then((world) => {
@@ -249,19 +304,28 @@
 
   function radius(n) { return Math.min(14, 2.5 + Math.log2(1 + n) * 1.6); }
 
+  function sourceColor(s) {
+    if (s.listed) return COLORS.listed;
+    if (s.rs) return COLORS.research;
+    return COLORS.unlisted;
+  }
+
   function upsertSource(e, weight, now, windowMs) {
     const g = e.g;
     if (!g || g.lat === undefined) return;
     let s = sources.get(e.ip);
     if (!s) {
-      s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null };
+      s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null, antennas: new Set() };
       sources.set(e.ip, s);
     }
     s.n += weight;
     s.last = Math.max(s.last, e._t);
     s.listed = s.listed || !!e.i;
     s.feeds = e.i || s.feeds;
-    const color = s.listed ? COLORS.listed : COLORS.unlisted;
+    s.sc = e.sc !== undefined ? e.sc : s.sc;
+    s.rs = e.rs || s.rs;
+    s.antennas.add(e.a);
+    const color = sourceColor(s);
     const opacity = fade(now - s.last, windowMs);
     if (!s.marker) {
       s.marker = L.circleMarker([g.lat, g.lon], { radius: radius(s.n), color, weight: 1,
@@ -279,7 +343,10 @@
     const place = [s.g.city, s.g.country].filter(Boolean).join(", ");
     const net = s.g.asn ? `AS${s.g.asn} ${s.g.org || ""}` : "";
     const ioc = s.feeds ? `listed: ${s.feeds.join(", ")}` : "not in IoC lists";
-    return [s.ip, place, net, `${s.n} events`, ioc].filter(Boolean).map(escapeHtml).join("<br>");
+    const score = s.sc ? `IoC score ${s.sc}` : "";
+    const rs = s.rs ? `research scanner: ${s.rs}` : "";
+    const ant = `seen by ${[...s.antennas].join(", ")}`;
+    return [s.ip, place, net, `${s.n} events`, ioc, score, rs, ant].filter(Boolean).map(escapeHtml).join("<br>");
   }
 
   function fade(age, windowMs) {
@@ -301,7 +368,7 @@
     if (!a || a.lat === null || !e.g || e.g.lat === undefined) return;
     if (flashLayer.getLayers().length > 40) return;
     const line = L.polyline([[e.g.lat, e.g.lon], [a.lat, a.lon]], { interactive: false,
-      color: e.i ? COLORS.listed : COLORS.unlisted, weight: 1, opacity: 0.7 });
+      color: e.i ? COLORS.listed : e.rs ? COLORS.research : COLORS.unlisted, weight: 1, opacity: 0.7 });
     flashLayer.addLayer(line);
     setTimeout(() => flashLayer.removeLayer(line), 1200);
   }
@@ -310,8 +377,8 @@
     antennaLayer.clearLayers();
     for (const a of state.antennas) {
       if (a.lat === null || a.lat === undefined) continue;
-      L.circleMarker([a.lat, a.lon], { radius: 5, color: COLORS.antenna, weight: 2, fillColor: "#0e1114",
-        fillOpacity: 1 }).bindTooltip(escapeHtml(a.name)).addTo(antennaLayer);
+      L.circleMarker([a.lat, a.lon], { radius: 6, color: antennaColor(a.name), weight: 2,
+        fillColor: "#0e1114", fillOpacity: 1 }).bindTooltip(escapeHtml(a.name)).addTo(antennaLayer);
     }
   }
 
@@ -356,7 +423,7 @@
     }
   }
 
-  // rows[i] = {t: start ms, bins: Float32Array, listed: Float32Array}, newest first
+  // rows[i] = {t: start ms, bins, listed}, newest first
   let rows = [];
 
   function emptyRow(t) {
@@ -464,9 +531,8 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  function timeOf(e) {
-    const d = new Date(e._t);
-    return d.toLocaleTimeString([], { hour12: false });
+  function timeOf(ms) {
+    return new Date(ms).toLocaleTimeString([], { hour12: false });
   }
 
   function td(text, cls) {
@@ -476,20 +542,27 @@
     return c;
   }
 
-  function renderList(matching) {
+  function renderList(list) {
     const body = $("events");
     const frag = document.createDocumentFragment();
-    const start = Math.max(0, matching.length - LIST_ROWS);
-    for (let i = matching.length - 1; i >= start; i--) {
-      const e = matching[i];
+    const start = Math.max(0, list.length - LIST_ROWS);
+    for (let i = list.length - 1; i >= start; i--) {
+      const e = list[i];
       const tr = document.createElement("tr");
       const ports = eventPorts(e);
+      const ant = document.createElement("td");
+      const sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = antennaColor(e.a);
+      sw.title = e.a;
+      ant.append(sw);
       tr.append(
-        td(timeOf(e), "dim"),
-        td(e.ip, "src " + (e.i ? "listed" : "unlisted")),
+        ant,
+        td(timeOf(e._t), "dim"),
+        td(e.ip, "src " + (e.i ? "listed" : e.rs ? "research" : "unlisted")),
         td(ports.length === 1 ? ports[0] : ports.length ? ports.length + " ports" : "", ""),
         td(e.k, "dim"),
-        td(e.x || (e.g ? e.g.cc || "" : ""), ""),
+        td(e.x || (e.rs ? e.rs : e.g ? e.g.cc || "" : ""), ""),
       );
       tr.addEventListener("click", () => openDetail(e));
       frag.append(tr);
@@ -518,11 +591,11 @@
     }));
   }
 
-  function renderTops(matching) {
-    const ports = new Map(), cc = new Map(), asn = new Map(), src = new Map(), proto = new Map();
+  function renderTops(list) {
+    const ports = new Map(), cc = new Map(), asn = new Map(), src = new Map(), proto = new Map(), rs = new Map();
     const listed = new Set();
     const asnKey = new Map();
-    for (const e of matching) {
+    for (const e of list) {
       const w = weightOf(e);
       for (const p of eventPorts(e)) ports.set(p, (ports.get(p) || 0) + w);
       if (e.g && e.g.cc) {
@@ -535,6 +608,7 @@
         asnKey.set(k, e.g.asn);
       }
       src.set(e.ip, (src.get(e.ip) || 0) + w);
+      if (e.rs) rs.set(e.rs, (rs.get(e.rs) || 0) + w);
       if (e.i) listed.add(e.ip);
       if (e.k === "payload" && e.d.protocol) proto.set(e.d.protocol, (proto.get(e.d.protocol) || 0) + 1);
       if (e.k === "decoy" && e.d.module) proto.set("decoy " + e.d.module, (proto.get("decoy " + e.d.module) || 0) + 1);
@@ -543,6 +617,7 @@
     renderTop("top-cc", cc, (k) => setField("f-cc", k.split(" ")[0], true));
     renderTop("top-asn", asn, (k) => setField("f-asn", asnKey.get(k), true));
     renderTop("top-src", src, (k) => setField("f-src", k, true), (k) => listed.has(k));
+    renderTop("top-rs", rs, () => { $("f-research").value = "only"; filtersChanged(); });
     renderTop("top-proto", proto, (k) => setField("f-text", k.replace(/^decoy /, ""), false));
   }
 
@@ -555,13 +630,22 @@
 
   /* ------------------------------------------------------------- detail */
 
+  function fillKv(el, pairs) {
+    el.replaceChildren();
+    for (const [k, v, cls] of pairs) {
+      if (v === undefined || v === null || v === "") continue;
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      if (cls) dd.className = cls;
+      el.append(dt, dd);
+    }
+  }
+
   let detailEvent = null;
   function openDetail(e) {
     detailEvent = e;
     $("detail-title").textContent = `${e.k} from ${e.ip}`;
-    const kv = $("detail-kv");
-    kv.replaceChildren();
-    const rows = [
+    fillKv($("detail-kv"), [
       ["Time", new Date(e._t).toString()],
       ["Antenna", `${e.a} #${e.seq}`],
       ["Destination", eventPorts(e).join(", ") + (e.p ? ` (${e.p})` : "")],
@@ -569,16 +653,42 @@
       ["Place", e.g ? [e.g.city, e.g.country].filter(Boolean).join(", ") : "unknown"],
       ["Network", e.g && e.g.asn ? `AS${e.g.asn} ${e.g.org || ""}` : ""],
       ["IoC lists", e.i ? e.i.join(", ") : "none"],
-    ];
-    for (const [k, v] of rows) {
-      if (v === undefined || v === "") continue;
-      const dt = document.createElement("dt"); dt.textContent = k;
-      const dd = document.createElement("dd"); dd.textContent = v;
-      kv.append(dt, dd);
-    }
+      ["IoC score", e.sc],
+      ["Research scanner", e.rs],
+    ]);
     $("detail-json").textContent = JSON.stringify(e.d, null, 2);
+    const box = $("detail-lookup");
+    box.hidden = !(state.status && state.status.lookups);
+    if (!box.hidden) lookup(e.ip);
     $("detail").showModal();
   }
+
+  async function lookup(ip) {
+    const kv = $("lookup-kv"), note = $("lookup-note");
+    kv.replaceChildren();
+    note.textContent = "Looking up…";
+    try {
+      const r = await fetch("/api/lookup/" + encodeURIComponent(ip));
+      if (!r.ok) { note.textContent = await r.text(); return; }
+      const d = await r.json();
+      if (detailEvent && detailEvent.ip !== ip) return;
+      if (!d.found) {
+        note.textContent = "Not in InternetDB: no open services seen on this address.";
+        return;
+      }
+      fillKv(kv, [
+        ["Open ports", (d.ports || []).join(", ")],
+        ["Tags", (d.tags || []).join(", ")],
+        ["Hostnames", (d.hostnames || []).slice(0, 10).join(", ")],
+        ["Vulnerabilities", (d.vulns || []).slice(0, 30).join(", "), "bad"],
+        ["Software", (d.cpes || []).slice(0, 10).join(", ")],
+      ]);
+      note.textContent = `${d.source}, ${d.cached ? "cached" : "just now"}; free for non-commercial use.`;
+    } catch (err) {
+      note.textContent = "Lookup failed.";
+    }
+  }
+
   $("detail-only").addEventListener("click", () => { setField("f-src", detailEvent.ip, false); $("detail").close(); });
   $("detail-never").addEventListener("click", () => { setField("f-nosrc", detailEvent.ip, true); $("detail").close(); });
 
@@ -586,10 +696,21 @@
 
   let matching = [];
 
+  function multiFilter(list) {
+    const seen = new Map();
+    for (const e of list) {
+      let s = seen.get(e.ip);
+      if (!s) { s = new Set(); seen.set(e.ip, s); }
+      s.add(e.a);
+    }
+    return list.filter((e) => seen.get(e.ip).size > 1);
+  }
+
   function rebuild() {
     const f = state.filters;
     const now = Date.now();
     matching = state.events.filter((e) => matches(e, f, now));
+    if (f.multi) matching = multiFilter(matching);
     sources.clear();
     sourceLayer.clearLayers();
     rows = [];
@@ -597,6 +718,7 @@
     spectrumListed = new Float32Array(spectrum.width);
     for (const e of matching) account(e, now);
     paint(true);
+    if (!$("tab-tops").hidden) renderTops(matching);
   }
 
   function account(e, now) {
@@ -611,6 +733,7 @@
   }
 
   let dirty = false;
+  let needsRebuild = false;
   function paint(all) {
     if (state.paused && !all) return;
     renderList(matching);
@@ -621,6 +744,7 @@
     $("m-ioc").textContent = listed.toLocaleString();
     drawSpectrum();
     drawWaterfall();
+    renderTicker();
     dirty = false;
   }
 
@@ -630,15 +754,12 @@
     for (const e of batch) {
       if (e.id <= state.lastId) continue;
       state.lastId = e.id;
-      e._t = Date.parse(e.ts) || now;
+      e._t = e.t ? e.t * 1000 : (Date.parse(e.ts) || now);
       state.events.push(e);
-      state.rateCount++;
-      if (!state.antennas.some((a) => a.name === e.a)) {
-        state.antennas.push({ name: e.a, lat: null, lon: null });
-        addCheck($("f-antennas"), e.a, true);
-        f.antennas.add(e.a);
-      }
-      for (const n of e.i || []) addFeedCheck(n);
+      if (now - e._t < 10000) state.rateCount++;
+      knowAntenna(e.a);
+      for (const n of e.i || []) addCheck($("f-iocfeeds"), n, false);
+      if (f.multi) { needsRebuild = true; continue; }
       if (matches(e, f, now)) {
         matching.push(e);
         account(e, now);
@@ -648,29 +769,30 @@
     if (state.events.length > MAX_EVENTS) {
       const drop = state.events.length - MAX_EVENTS;
       state.events.splice(0, drop);
+      if (matching.length && matching[0].id <= state.events[0].id) {
+        matching = matching.filter((e) => e.id >= state.events[0].id);
+      }
     }
     dirty = true;
   }
 
-  function addFeedCheck(name) {
-    addCheck($("f-iocfeeds"), name, false);
-  }
-
   // Events leave the window as time passes: trim and refresh a few times a minute.
   setInterval(() => {
-    if (!state.filters.window) return;
+    if (!state.filters || !state.filters.window) return;
     const limit = Date.now() - state.filters.window * 1000;
     if (matching.length && matching[0]._t < limit) rebuild();
     else refreshFades();
   }, 15000);
 
   setInterval(() => {
+    if (!state.filters) return;
+    if (needsRebuild && !state.paused) { needsRebuild = false; rebuild(); return; }
     if (dirty) paint(false);
     else if (!state.paused) drawWaterfall();
   }, 500);
 
   setInterval(() => {
-    if (!state.paused) renderTops(matching);
+    if (!state.paused && !$("tab-tops").hidden) renderTops(matching);
   }, 2000);
 
   setInterval(() => {
@@ -682,19 +804,205 @@
     $("clock-utc").textContent = "UTC " + d.toISOString().slice(11, 19);
   }, 1000);
 
+  /* -------------------------------------------------------------- alerts */
+
+  function addAlerts(list, live) {
+    for (const a of list) {
+      if (state.alerts.some((x) => x.id === a.id)) continue;
+      state.alerts.push(a);
+      if (live) {
+        state.unseenAlerts++;
+        toast(a);
+      }
+    }
+    state.alerts.sort((a, b) => a.id - b.id);
+    if (state.alerts.length > 500) state.alerts.splice(0, state.alerts.length - 500);
+    renderAlerts();
+  }
+
+  function alertAction(a) {
+    if (a.ip) setField("f-src", a.ip, false);
+    else if (a.port !== undefined) setField("f-ports", a.port, false);
+  }
+
+  function renderAlerts() {
+    const ol = $("alerts");
+    ol.replaceChildren(...state.alerts.slice().reverse().map((a) => {
+      const li = document.createElement("li");
+      li.className = "alert " + a.type;
+      const t = document.createElement("time");
+      t.textContent = timeOf(a.t * 1000);
+      const title = document.createElement("b");
+      title.textContent = a.title;
+      const detail = document.createElement("span");
+      detail.textContent = a.detail || "";
+      li.append(t, title, detail);
+      li.addEventListener("click", () => alertAction(a));
+      return li;
+    }));
+    $("alerts-hint").hidden = state.alerts.length > 0;
+    const badge = $("alert-count");
+    badge.hidden = !state.unseenAlerts;
+    badge.textContent = state.unseenAlerts;
+  }
+
+  function toast(a) {
+    const box = $("toasts");
+    const div = document.createElement("div");
+    div.className = "toast " + a.type;
+    const b = document.createElement("b");
+    b.textContent = a.title;
+    const s = document.createElement("span");
+    s.textContent = a.detail || "";
+    div.append(b, s);
+    div.addEventListener("click", () => { alertAction(a); div.remove(); });
+    box.prepend(div);
+    while (box.children.length > 3) box.lastChild.remove();
+    setTimeout(() => div.remove(), 7000);
+  }
+
+  /* ---------------------------------------------------------------- wall */
+
+  function renderTicker() {
+    if (!document.body.classList.contains("wall")) return;
+    const box = $("ticker");
+    const last = matching.slice(-8).reverse();
+    box.replaceChildren(...last.map((e) => {
+      const div = document.createElement("div");
+      const ports = eventPorts(e);
+      const where = e.g ? e.g.cc || "" : "";
+      div.className = e.i ? "listed" : e.rs ? "research" : "unlisted";
+      div.textContent = `${timeOf(e._t)}  ${e.ip}  ${where}  → ${ports.length === 1 ? ports[0] : ports.length + " ports"}  ${e.k}  ${e.x || ""}`;
+      return div;
+    }));
+  }
+
+  function setWall(on) {
+    document.body.classList.toggle("wall", on);
+    $("ops").setAttribute("aria-pressed", String(on));
+    if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    setTimeout(() => { map.invalidateSize(); sizeCanvases(); rebuild(); }, 80);
+  }
+
+  $("ops").addEventListener("click", () => setWall(!document.body.classList.contains("wall")));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && document.body.classList.contains("wall")) setWall(false);
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && document.body.classList.contains("wall")) setWall(false);
+  });
+
+  /* --------------------------------------------------------------- views */
+
+  async function loadViews(select) {
+    try {
+      const views = await (await fetch("/api/views")).json();
+      const sel = $("views");
+      const keep = select !== undefined ? select : sel.value;
+      sel.replaceChildren(new Option("Views…", ""));
+      for (const [name, q] of Object.entries(views)) {
+        const opt = new Option(name, name);
+        opt.dataset.q = q;
+        sel.append(opt);
+      }
+      sel.value = keep in views ? keep : "";
+    } catch (err) { /* no views */ }
+  }
+
+  $("views").addEventListener("change", (ev) => {
+    const opt = ev.target.selectedOptions[0];
+    if (!opt || !opt.value) return;
+    const name = opt.value;
+    location.hash = opt.dataset.q;
+    setTimeout(() => { $("views").value = name; }, 300);
+  });
+
+  $("save-view").addEventListener("click", () => {
+    $("view-name").value = $("views").value || "";
+    $("view-dialog").showModal();
+  });
+
+  $("view-dialog").addEventListener("close", async () => {
+    const action = $("view-dialog").returnValue;
+    const name = $("view-name").value.trim();
+    if (!name || (action !== "save" && action !== "delete")) return;
+    const url = "/api/views/" + encodeURIComponent(name);
+    const r = action === "save"
+      ? await fetch(url, { method: "PUT", headers: HEADERS, body: JSON.stringify({ q: hashQuery().toString() }) })
+      : await fetch(url, { method: "DELETE", headers: HEADERS });
+    if (!r.ok) {
+      toast({ type: "error", title: "View not saved", detail: await r.text() });
+      return;
+    }
+    await loadViews(action === "save" ? name : "");
+  });
+
+  /* -------------------------------------------------------------- export */
+
+  function exportQuery() {
+    const q = hashQuery();
+    q.set("w", $("f-window").value);  // always explicit: a list must not depend on a default
+    return q;
+  }
+
+  function refreshExportLinks() {
+    const q = exportQuery().toString();
+    $("export-csv").href = "/api/export/events.csv?" + q;
+    $("export-json").href = "/api/export/events.json?" + q;
+    $("export-ips").href = "/api/export/ips.txt?" + q;
+  }
+
+  $("export").addEventListener("click", () => {
+    const menu = $("export-menu");
+    refreshExportLinks();
+    menu.hidden = !menu.hidden;
+    $("export").setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  document.addEventListener("click", (ev) => {
+    if (!ev.target.closest(".menu")) {
+      $("export-menu").hidden = true;
+      $("export").setAttribute("aria-expanded", "false");
+    }
+  });
+  $("copy-ips").addEventListener("click", async () => {
+    const q = exportQuery();
+    const view = $("views").value;
+    let url;
+    if (view) url = `${location.origin}/api/export/ips.txt?view=${encodeURIComponent(view)}`;
+    else url = `${location.origin}/api/export/ips.txt?${q}`;
+    if (state.status && state.status.export_token) url += "&token=YOUR-TOKEN";
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ type: "info", title: "Address list URL copied", detail: url });
+    } catch (err) {
+      toast({ type: "info", title: "Address list URL", detail: url });
+    }
+  });
+
   /* -------------------------------------------------------------- stream */
 
   function connect() {
-    const params = new URLSearchParams({ backlog: "20000" });
+    const params = new URLSearchParams({ backlog: String(BACKLOG) });
     if (state.lastId) params.set("after", state.lastId);
     const es = new EventSource("/api/stream?" + params);
     es.addEventListener("batch", (m) => {
       try { ingest(JSON.parse(m.data)); } catch (err) { /* ignore a malformed batch */ }
     });
+    es.addEventListener("alert", (m) => {
+      try {
+        const list = JSON.parse(m.data);
+        const live = state.alertsLoaded;
+        addAlerts(list, live);
+      } catch (err) { /* ignore */ }
+    });
     es.addEventListener("skipped", (m) => {
       state.skipped += +m.data || 0;
       $("m-skipped").textContent = state.skipped.toLocaleString();
     });
+    es.onopen = () => { setTimeout(() => { state.alertsLoaded = true; }, 3000); };
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) {
         es.close();
@@ -704,17 +1012,6 @@
   }
 
   /* -------------------------------------------------------------- status */
-
-  function dl(id, pairs) {
-    const el = $(id);
-    el.replaceChildren();
-    for (const [k, v, bad] of pairs) {
-      const dt = document.createElement("dt"); dt.textContent = k;
-      const dd = document.createElement("dd"); dd.textContent = v;
-      if (bad) dd.className = "bad";
-      el.append(dt, dd);
-    }
-  }
 
   function age(ts) {
     if (!ts) return "never";
@@ -727,10 +1024,10 @@
   async function pollStatus() {
     try {
       const st = await (await fetch("/api/status")).json();
-      state.antennas = st.antennas.map((a) => ({ name: a.name, lat: a.lat, lon: a.lon }));
-      for (const a of st.antennas) addCheck($("f-antennas"), a.name, true);
+      state.status = st;
+      for (const a of st.antennas) knowAntenna(a.name, a.lat, a.lon);
       if (!state.filters) { loadFromHash(); state.filters = readFilters(); }
-      for (const f of st.ioc) addFeedCheck(f.name);
+      for (const f of st.ioc) addCheck($("f-iocfeeds"), f.name, false);
       drawAntennas();
       const box = $("antennas");
       box.replaceChildren(...st.antennas.map((a) => {
@@ -739,20 +1036,37 @@
         span.title = a.connected ? `connected, ${a.records} records` : (a.last_error || "not connected");
         const led = document.createElement("span");
         led.className = "led" + (a.connected ? " on" : "");
-        span.append(led, a.name);
+        const sw = document.createElement("span");
+        sw.className = "swatch";
+        sw.style.background = antennaColor(a.name);
+        span.append(led, sw, a.name);
         return span;
       }));
-      dl("st-antennas", st.antennas.flatMap((a) => [
-        [a.name, a.connected ? "connected" : "not connected", !a.connected],
+      fillKv($("st-antennas"), st.antennas.flatMap((a) => [
+        [a.name, a.connected ? "connected" : "not connected", a.connected ? "" : "bad"],
         ["  records", `${a.records.toLocaleString()} (last #${a.last_seq ?? "-"})`],
-        ...(a.last_error ? [["  last error", a.last_error, true]] : []),
+        ...(a.last_error ? [["  last error", a.last_error, "bad"]] : []),
       ]));
-      dl("st-ioc", st.ioc.flatMap((f) => [
-        [f.name, `${f.entries.toLocaleString()} entries, ${age(f.updated)}`, !!f.error],
-        ...(f.error ? [["  error", f.error, true]] : []),
+      fillKv($("st-ioc"), st.ioc.flatMap((f) => [
+        [f.name, `${f.entries.toLocaleString()} entries, ${age(f.updated)}`, f.error ? "bad" : ""],
+        ...(f.min_score ? [["  listed from", `score ${f.min_score}`]] : []),
+        ...(f.error ? [["  error", f.error, "bad"]] : []),
         ...(f.license ? [["  terms", f.license]] : []),
       ]));
-      dl("st-geo", [["database", st.geo.ready ? st.geo.database : "not available", !st.geo.ready]]);
+      const rs = st.research || {};
+      fillKv($("st-research"), rs.enabled ? [
+        ["list", `${(rs.entries || 0).toLocaleString()} networks, ${rs.organisations || 0} organisations, ${age(rs.updated)}`, rs.error ? "bad" : ""],
+        ...(rs.error ? [["error", rs.error, "bad"]] : []),
+        ["terms", rs.license],
+      ] : [["list", "switched off"]]);
+      fillKv($("st-geo"), [["database", st.geo.ready ? st.geo.database : "not available", st.geo.ready ? "" : "bad"]]);
+      const h = st.history || {};
+      fillKv($("st-history"), h.enabled ? [
+        ["kept", `${h.hours} h, at most ${h.max_mb} MB`],
+        ["size", `${h.mb} MB`],
+        ["alerts", st.alerts && st.alerts.enabled ? `on, quiet for the first ${st.alerts.warmup_min} min` : "off"],
+        ["  not shown", st.alerts && st.alerts.suppressed ? `${st.alerts.suppressed} (more than 10 a minute of one kind)` : ""],
+      ] : [["kept", "in memory only"]]);
       if (st.geo.attribution && st.geo.attribution !== geoAttribution) {
         if (geoAttribution) map.attributionControl.removeAttribution(geoAttribution);
         geoAttribution = st.geo.attribution;
@@ -765,14 +1079,15 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-multi", "f-score", "f-research", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }
-  $("reset").addEventListener("click", () => { location.hash = ""; loadFromHash();
-    for (const id of ["f-kinds", "f-proto", "f-antennas"]) for (const i of $(id).querySelectorAll("input")) i.checked = true;
-    for (const i of $("f-iocfeeds").querySelectorAll("input")) i.checked = false;
-    $("f-window").value = "900"; $("f-ioc").value = "any"; filtersChanged(); });
+  $("reset").addEventListener("click", () => {
+    history.replaceState(null, "", location.pathname);
+    loadFromHash();
+    filtersChanged();
+  });
   $("pause").addEventListener("click", (ev) => {
     state.paused = !state.paused;
     ev.target.setAttribute("aria-pressed", String(state.paused));
@@ -793,14 +1108,17 @@
         $("tab-" + t.dataset.tab).hidden = !on;
       }
       if (tab.dataset.tab === "tops") renderTops(matching);
+      if (tab.dataset.tab === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
     });
   }
   window.addEventListener("resize", () => { map.invalidateSize(); sizeCanvases(); rebuild(); });
   window.addEventListener("hashchange", () => { loadFromHash(); filtersChanged(); });
 
+  if (new URLSearchParams(location.search).has("wall")) document.body.classList.add("wall");
   sizeCanvases();
   map.invalidateSize();
-  window.addEventListener("load", () => map.invalidateSize());
+  window.addEventListener("load", () => { map.invalidateSize(); sizeCanvases(); });
+  loadViews();
   pollStatus().then(() => {
     if (!state.filters) { loadFromHash(); state.filters = readFilters(); }
     rebuild();

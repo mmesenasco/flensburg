@@ -27,21 +27,24 @@ class FeedState:
     starts: list[int] = field(default_factory=list)
     ends: list[int] = field(default_factory=list)
     v6: tuple[ipaddress.IPv6Network, ...] = ()
+    scores: dict[int, int] = field(default_factory=dict)  # "scored" lists: IPv4 -> score
     entries: int = 0
     updated: float | None = None
     error: str | None = None
     retry_at: float = 0.0
 
 
-def parse_feed(text: str, fmt: str) -> tuple[set[int], list[tuple[int, int]], list]:
-    """Return single IPv4 addresses, IPv4 ranges and IPv6 networks found in a feed."""
+def parse_feed(text: str, fmt: str) -> tuple[set[int], list[tuple[int, int]], list, dict]:
+    """Return single IPv4 addresses, IPv4 ranges, IPv6 networks and scores found in a feed."""
     singles: set[int] = set()
     ranges: list[tuple[int, int]] = []
     v6: list[ipaddress.IPv6Network] = []
+    scores: dict[int, int] = {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line[0] in "#;":
             continue
+        score = None
         if fmt == "spamhaus-json":
             try:
                 obj = json.loads(line)
@@ -51,7 +54,12 @@ def parse_feed(text: str, fmt: str) -> tuple[set[int], list[tuple[int, int]], li
             if not isinstance(token, str):
                 continue
         else:
-            token = line.replace(",", " ").replace(";", " ").split()[0]
+            fields = line.replace(",", " ").replace(";", " ").split()
+            token = fields[0]
+            if fmt == "scored":
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                score = int(fields[1])
         try:
             net = ipaddress.ip_network(token, strict=False)
         except ValueError:
@@ -59,10 +67,14 @@ def parse_feed(text: str, fmt: str) -> tuple[set[int], list[tuple[int, int]], li
         if net.version == 6:
             v6.append(net)
         elif net.prefixlen == 32:
-            singles.add(int(net.network_address))
+            value = int(net.network_address)
+            if score is not None:
+                scores[value] = max(score, scores.get(value, 0))
+            else:
+                singles.add(value)
         else:
             ranges.append((int(net.network_address), int(net.broadcast_address)))
-    return singles, ranges, v6
+    return singles, ranges, v6, scores
 
 
 def merge_ranges(ranges: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
@@ -85,26 +97,39 @@ class IocStore:
 
     def load_text(self, name: str, text: str) -> None:
         state = self.states[name]
-        singles, ranges, v6 = parse_feed(text, state.feed.format)
-        total = len(singles) + len(ranges) + len(v6)
+        singles, ranges, v6, scores = parse_feed(text, state.feed.format)
+        total = len(singles) + len(ranges) + len(v6) + len(scores)
         if total > self.max_entries:
             raise ValueError(f"{total} entries, more than ioc.max_entries")
         state.addresses = frozenset(singles)
         state.starts, state.ends = merge_ranges(ranges)
         state.v6 = tuple(v6)
+        state.scores = scores
         state.entries = total
         state.updated = time.time()
         state.error = None
 
     def match(self, ip: str) -> list[str]:
+        return self.lookup(ip)[0]
+
+    def lookup(self, ip: str) -> tuple[list[str], int | None]:
+        """Feeds that list ``ip``, and its highest score in "scored" feeds (or None)."""
         try:
             addr = ipaddress.ip_address(ip)
         except ValueError:
-            return []
-        hits = []
+            return [], None
+        hits: list[str] = []
+        best: int | None = None
         if addr.version == 4:
             value = int(addr)
             for name, state in self.states.items():
+                if state.scores:
+                    score = state.scores.get(value)
+                    if score is not None:
+                        best = score if best is None else max(best, score)
+                        if score >= state.feed.min_score:
+                            hits.append(name)
+                        continue
                 if value in state.addresses:
                     hits.append(name)
                     continue
@@ -115,12 +140,13 @@ class IocStore:
             for name, state in self.states.items():
                 if any(addr in net for net in state.v6):
                     hits.append(name)
-        return hits
+        return hits, best
 
     def status(self) -> list[dict]:
         return [
             {"name": s.feed.name, "entries": s.entries, "updated": s.updated, "error": s.error,
-             "license": s.feed.license, "refresh_h": s.feed.refresh_h}
+             "license": s.feed.license, "refresh_h": s.feed.refresh_h,
+             "min_score": s.feed.min_score if s.feed.format == "scored" else None}
             for s in self.states.values()
         ]
 
