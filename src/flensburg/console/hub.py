@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from .alerts import Alerts
+from .correlate import Correlator
 from .geo import Geo
 from .ioc import IocStore
 from .scanners import ResearchScanners
@@ -58,12 +59,14 @@ class Subscriber:
 class Hub:
     def __init__(self, geo: Geo, ioc: IocStore, buffer: int,
                  research: ResearchScanners | None = None, store: Store | None = None,
-                 alerts: Alerts | None = None, alerts_keep: int = 500) -> None:
+                 alerts: Alerts | None = None, alerts_keep: int = 500,
+                 correlator: Correlator | None = None) -> None:
         self.geo = geo
         self.ioc = ioc
         self.research = research
         self.store = store
         self.alerting = alerts
+        self.correlator = correlator
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -78,12 +81,17 @@ class Hub:
         self.ids = itertools.count(self.store.last_id() + 1)
         for line in self.store.recent(self.buffer.maxlen or 0):
             self.buffer.append(line)
-        if self.alerting is not None and self.store.cfg.enabled:
-            # Remember listed sources and data ports from all of the history, so a restart
-            # does not raise the same alerts again.
-            for batch in self.store.since(time.time() - self.store.cfg.hours * 3600):
+        if (self.alerting is not None or self.correlator is not None) and self.store.cfg.enabled:
+            # Rebuild what the alerts and the correlation know from all of the history, so a
+            # restart does not raise the same alerts again or forget the patterns.
+            now = time.time()
+            for batch in self.store.since(now - self.store.cfg.hours * 3600):
                 for line in batch:
-                    self.alerting.learn(json.loads(line))
+                    e = json.loads(line)
+                    if self.alerting is not None:
+                        self.alerting.learn(e)
+                    if self.correlator is not None:
+                        self.correlator.observe(e, now)
         for line in self.store.alerts(self.alerts.maxlen or 0):
             self.alerts.append(line)
 
@@ -128,10 +136,12 @@ class Hub:
         self.total += 1
         self.buffer.append(line)
         if self.store is not None:
-            self.store.add(event["id"], event["t"], line)
+            self.store.add(event["id"], event["t"], line, event.get("ip") or None)
             if isinstance(event.get("seq"), int):
                 self.store.cursor(antenna, event["seq"])
         self._send("batch", line)
+        if self.correlator is not None:
+            self.correlator.observe(event)
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])

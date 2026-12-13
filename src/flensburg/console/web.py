@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import html
 import io
+import ipaddress
 import json
 import secrets
 import time
@@ -21,6 +22,7 @@ import aiohttp
 from aiohttp import web
 
 from .. import __version__
+from .correlate import KINDS, Correlator
 from .filters import FilterError, Filters
 from .hub import Hub
 from .lookup import LookupError_, Lookups
@@ -31,6 +33,7 @@ BURST_S = 20
 MAX_BATCH = 2000
 MAX_BACKLOG = 60_000
 EXPORT_MAX = 100_000
+SOURCE_RECORDS = 2000
 KEEPALIVE_S = 15.0
 STATIC = Path(str(resources.files(__package__) / "static"))
 
@@ -84,7 +87,7 @@ class ConsoleWeb:
     def __init__(self, hub: Hub, *, title: str, max_clients: int, max_rate: int,
                  users: dict[str, str] | None = None, status: Any = None,
                  store: Store | None = None, lookups: Lookups | None = None,
-                 export_token: str | None = None) -> None:
+                 export_token: str | None = None, correlator: Correlator | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -94,6 +97,7 @@ class ConsoleWeb:
         self.store = store
         self.lookups = lookups
         self.export_token = export_token
+        self.correlator = correlator
         self.clients = 0
         self._verified: dict[str, float] = {}
         self._session: aiohttp.ClientSession | None = None
@@ -109,6 +113,9 @@ class ConsoleWeb:
         app.router.add_put("/api/views/{name}", self.put_view)
         app.router.add_delete("/api/views/{name}", self.delete_view)
         app.router.add_get("/api/lookup/{ip}", self.lookup)
+        app.router.add_get("/api/source/{ip}", self.source)
+        app.router.add_get("/api/patterns", self.list_patterns)
+        app.router.add_get("/api/patterns/{id}", self.pattern)
         app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
         app.router.add_get("/api/export/ips.txt", self.export_ips)
         app.router.add_static("/static/", STATIC, show_index=False)
@@ -309,6 +316,60 @@ class ConsoleWeb:
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise web.HTTPBadGateway(text=f"InternetDB did not answer: {exc}") from None
         return web.json_response(result)
+
+    # -- correlation ----------------------------------------------------------------------
+
+    def _need_correlator(self) -> Correlator:
+        if self.correlator is None or not self.correlator.enabled:
+            raise web.HTTPNotFound(text="correlation is switched off")
+        return self.correlator
+
+    @staticmethod
+    def _window(request: web.Request) -> float:
+        try:
+            return max(0.0, float(request.query.get("w", "86400")))
+        except ValueError:
+            raise web.HTTPBadRequest(text="w is a number of seconds") from None
+
+    async def source(self, request: web.Request) -> web.Response:
+        ip = request.match_info["ip"]
+        try:
+            ip = str(ipaddress.ip_address(ip))
+        except ValueError:
+            raise web.HTTPBadRequest(text="not an address") from None
+        profile = self.correlator.profile(ip) if self.correlator is not None else None
+        records: list[str] = []
+        if self.store is not None and self.store.cfg.enabled:
+            await asyncio.to_thread(self.store.flush)
+            records = await asyncio.to_thread(self.store.records_of, ip, SOURCE_RECORDS)
+        else:
+            records = [ln for ln in self.hub.buffer if f'"ip":"{ip}"' in ln][-SOURCE_RECORDS:]
+        if profile is None and not records:
+            raise web.HTTPNotFound(text="this source is not in the history")
+        body = ('{"profile":' + json.dumps(profile, separators=(",", ":"))
+                + ',"records":[' + ",".join(records) + "]}")
+        return web.Response(text=body, content_type="application/json")
+
+    async def list_patterns(self, request: web.Request) -> web.Response:
+        corr = self._need_correlator()
+        kind = request.query.get("kind", "tcp")
+        if kind not in KINDS:
+            raise web.HTTPBadRequest(text=f"kind is one of {', '.join(KINDS)}")
+        try:
+            min_sources = max(1, int(request.query.get("min", "2")))
+        except ValueError:
+            raise web.HTTPBadRequest(text="min is an integer") from None
+        rows = await asyncio.to_thread(corr.list_patterns, kind, self._window(request),
+                                       min_sources)
+        return web.json_response(rows)
+
+    async def pattern(self, request: web.Request) -> web.Response:
+        corr = self._need_correlator()
+        found = await asyncio.to_thread(corr.pattern, request.match_info["id"],
+                                        self._window(request))
+        if found is None:
+            raise web.HTTPNotFound(text="no such pattern in this window")
+        return web.json_response(found)
 
     # -- exports --------------------------------------------------------------------------
 

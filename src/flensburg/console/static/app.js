@@ -338,7 +338,7 @@
     if (!s.marker) {
       s.marker = L.circleMarker([g.lat, g.lon], { radius: radius(s.n), color, weight: 1,
         fillColor: color, fillOpacity: opacity * 0.55, opacity });
-      s.marker.on("click", () => setField("f-src", s.ip, false));
+      s.marker.on("click", () => openProfile(s.ip));
       s.marker.bindTooltip(() => tooltip(s), { direction: "top", sticky: true });
       sourceLayer.addLayer(s.marker);
     } else {
@@ -650,25 +650,184 @@
   }
 
   let detailEvent = null;
+
   function openDetail(e) {
     detailEvent = e;
-    $("detail-title").textContent = `${e.k} from ${e.ip}`;
     fillKv($("detail-kv"), [
       ["Time", new Date(e._t).toString()],
       ["Antenna", `${e.a} #${e.seq}`],
+      ["Kind", e.k],
       ["Destination", eventPorts(e).join(", ") + (e.p ? ` (${e.p})` : "")],
       ["Source port", e.sp],
-      ["Place", e.g ? [e.g.city, e.g.country].filter(Boolean).join(", ") : "unknown"],
-      ["Network", e.g && e.g.asn ? `AS${e.g.asn} ${e.g.org || ""}` : ""],
-      ["IoC lists", e.i ? e.i.join(", ") : "none"],
-      ["IoC score", e.sc],
-      ["Research scanner", e.rs],
     ]);
     $("detail-json").textContent = JSON.stringify(e.d, null, 2);
+    $("detail-record").hidden = false;
+    openProfile(e.ip, e);
+  }
+
+  function badge(text, cls) {
+    const b = document.createElement("span");
+    b.className = "pill " + (cls || "");
+    b.textContent = text;
+    return b;
+  }
+
+  function duration(s) {
+    if (s < 1) return `${Math.round(s * 1000)} ms`;
+    if (s < 90) return `${s.toFixed(s < 10 ? 1 : 0)} s`;
+    if (s < 5400) return `${Math.round(s / 60)} min`;
+    if (s < 172800) return `${(s / 3600).toFixed(1)} h`;
+    return `${Math.round(s / 86400)} days`;
+  }
+
+  function li(label, n, onClick, cls) {
+    const item = document.createElement("li");
+    const a = document.createElement("span");
+    a.textContent = label;
+    const b = document.createElement("span");
+    b.className = "n";
+    b.textContent = n;
+    item.append(a, b);
+    if (cls) item.classList.add(cls);
+    if (onClick) item.addEventListener("click", onClick);
+    return item;
+  }
+
+  function drawTimeline(canvas, records, first, last) {
+    canvas.width = Math.max(200, canvas.clientWidth);
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#14181c";
+    ctx.fillRect(0, 0, w, h);
+    if (!records.length) return;
+    const t0 = Math.min(first || records[0].t, records[0].t) * 1000;
+    const t1 = Math.max(Date.now(), (last || 0) * 1000);
+    const bins = Math.min(w, 240);
+    const counts = new Float32Array(bins), listed = new Float32Array(bins), data = new Float32Array(bins);
+    for (const r of records) {
+      const i = Math.min(bins - 1, Math.floor((r.t * 1000 - t0) / (t1 - t0 + 1) * bins));
+      counts[i]++;
+      if (r.k === "payload" || r.k === "decoy") data[i]++;
+      if (r.i) listed[i]++;
+    }
+    let max = 1;
+    for (const v of counts) max = Math.max(max, v);
+    const bw = w / bins;
+    for (let i = 0; i < bins; i++) {
+      if (!counts[i]) continue;
+      const bh = Math.max(2, Math.log2(1 + counts[i]) / Math.log2(1 + max) * (h - 14));
+      ctx.fillStyle = listed[i] ? COLORS.listed : COLORS.unlisted;
+      ctx.fillRect(i * bw, h - 12 - bh, Math.max(1, bw - 1), bh);
+      if (data[i]) { ctx.fillStyle = "#c7d2dc"; ctx.fillRect(i * bw, h - 12 - bh, Math.max(1, bw - 1), 2); }
+    }
+    ctx.fillStyle = COLORS.text;
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillText(new Date(t0).toLocaleString([], { hour12: false }), 2, h - 2);
+    const end = "now";
+    ctx.fillText(end, w - ctx.measureText(end).width - 2, h - 2);
+  }
+
+  async function openProfile(ip, clicked) {
+    if (!clicked) {
+      detailEvent = { ip };
+      $("detail-record").hidden = true;
+    }
+    $("detail-title").textContent = ip;
+    const badges = $("profile-badges");
+    badges.replaceChildren(badge("loading…", "dim"));
+    for (const id of ["profile-activity", "profile-ports", "profile-payloads", "profile-patterns",
+                      "profile-neighbours", "profile-records"]) $(id).replaceChildren();
     const box = $("detail-lookup");
     box.hidden = !(state.status && state.status.lookups);
-    if (!box.hidden) lookup(e.ip);
-    $("detail").showModal();
+    if (!box.hidden) lookup(ip);
+    if (!$("detail").open) $("detail").showModal();
+
+    let data;
+    try {
+      const r = await fetch("/api/source/" + encodeURIComponent(ip));
+      if (!r.ok) { badges.replaceChildren(badge(await r.text(), "dim")); return; }
+      data = await r.json();
+    } catch (err) { badges.replaceChildren(badge("could not load the profile", "dim")); return; }
+    if (detailEvent.ip !== ip) return;
+    const p = data.profile || {};
+    const records = data.records || [];
+    const last = records[records.length - 1] || clicked || {};
+
+    badges.replaceChildren();
+    const g = last.g || {};
+    const place = [g.city, g.country || p.country].filter(Boolean).join(", ");
+    if (place) badges.append(badge(place));
+    if (g.asn || p.asn) badges.append(badge(`AS${g.asn || p.asn} ${g.org || p.org || ""}`.trim()));
+    const feeds = (p.listed && p.listed.length) ? p.listed : (last.i || []);
+    if (feeds.length) badges.append(badge("listed: " + feeds.join(", "), "listed"));
+    else badges.append(badge("not in IoC lists", "unlisted"));
+    if (p.score || last.sc) badges.append(badge(`IoC score ${p.score || last.sc}`));
+    if (p.research || last.rs) badges.append(badge(`research scanner: ${p.research || last.rs}`, "research"));
+    for (const a of p.antennas || []) {
+      const b = badge(a);
+      b.style.borderColor = antennaColor(a);
+      badges.append(b);
+    }
+
+    drawTimeline($("profile-timeline"), records, p.first, p.last);
+    const kinds = Object.entries(p.kinds || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ");
+    const rh = p.rhythm;
+    fillKv($("profile-activity"), [
+      ["First seen", p.first ? new Date(p.first * 1000).toLocaleString([], { hour12: false }) : ""],
+      ["Last seen", p.last ? new Date(p.last * 1000).toLocaleString([], { hour12: false }) : ""],
+      ["Active for", p.first && p.last ? duration(p.last - p.first) : ""],
+      ["Records", p.n !== undefined ? `${p.n.toLocaleString()} (${kinds})` : String(records.length)],
+      ["Rhythm", rh ? `${rh.kind}, about every ${duration(rh.median_s)}` : ""],
+      ["Port order", p.sweep || ""],
+      ["Held in tarpits", p.tarpit_s ? duration(p.tarpit_s) : ""],
+      ["Same network", p.same_network ? `${p.same_network} other sources in this AS` : ""],
+    ]);
+
+    const ports = p.ports || [];
+    $("profile-ports").replaceChildren(...ports.slice(0, 24).map(([port, n]) =>
+      li(String(port), n, () => setField("f-ports", port, false))));
+    if (p.ports_other) $("profile-ports").append(li(`${p.ports_other} more on other ports`, ""));
+
+    const samples = new Map();
+    for (const r of records) {
+      if (r.k !== "payload" && r.k !== "decoy") continue;
+      let text = r.x || "";
+      if (r.k === "payload" && r.d.text) text = r.d.text;
+      if (r.k === "decoy" && r.d.logdata) text = `${r.x} ${JSON.stringify(r.d.logdata)}`;
+      const key = `${r.k} → ${eventPorts(r).join(",")}: ${text}`.slice(0, 400);
+      samples.set(key, (samples.get(key) || 0) + 1);
+    }
+    const sampleList = $("profile-payloads");
+    sampleList.replaceChildren(...[...samples.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, n]) => {
+      const item = document.createElement("li");
+      const code = document.createElement("code");
+      code.textContent = k;
+      const count = document.createElement("span");
+      count.className = "n";
+      count.textContent = n > 1 ? `×${n}` : "";
+      item.append(code, count);
+      return item;
+    }));
+    if (!samples.size) sampleList.append(li("nothing but connection attempts", ""));
+
+    $("profile-patterns").replaceChildren(...(p.patterns || []).map((pt) =>
+      li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}`, pt.sources,
+         () => { $("detail").close(); showPattern(pt.kind, pt.id); })));
+    if (!(p.patterns || []).length) $("profile-patterns").append(li("none yet", ""));
+
+    $("profile-neighbours").replaceChildren(...(p.neighbours || []).slice(0, 20).map((n) =>
+      li(`${n.ip}${n.listed && n.listed.length ? " · listed" : ""}${n.research ? " · " + n.research : ""}`, n.n,
+         () => openProfile(n.ip), n.listed && n.listed.length ? "listed" : "")));
+    if (!(p.neighbours || []).length) $("profile-neighbours").append(li("no other source nearby", ""));
+
+    const body = $("profile-records");
+    body.replaceChildren(...records.slice(-100).reverse().map((r) => {
+      const tr = document.createElement("tr");
+      const ports = eventPorts(r);
+      tr.append(td(new Date(r.t * 1000).toLocaleString([], { hour12: false }), "dim"), td(r.a, "dim"),
+        td(ports.length === 1 ? ports[0] : ports.length + " ports"), td(r.k, "dim"), td(r.x || ""));
+      return tr;
+    }));
   }
 
   async function lookup(ip) {
@@ -696,6 +855,129 @@
       note.textContent = "Lookup failed.";
     }
   }
+
+  /* ------------------------------------------------------------- patterns */
+
+  const KIND_LABELS = { tcp: "TCP", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  let patternKind = "tcp";
+  let openPattern = null;
+
+  function windowSeconds() {
+    const w = +$("f-window").value;
+    return w || 86400;
+  }
+
+  async function loadPatterns() {
+    const list = $("patterns");
+    let rows;
+    try {
+      const r = await fetch(`/api/patterns?kind=${patternKind}&w=${windowSeconds()}`);
+      if (!r.ok) { $("patterns-hint").textContent = await r.text(); list.replaceChildren(); return; }
+      rows = await r.json();
+    } catch (err) { return; }
+    $("patterns-hint").textContent = rows.length
+      ? `${rows.length} patterns shared by two sources or more, ${$("f-window").selectedOptions[0].text.toLowerCase()}.`
+      : "No pattern shared by two sources yet in this window.";
+    list.replaceChildren(...rows.map((row) => {
+      const item = document.createElement("li");
+      item.className = "pattern" + (row.listed ? " has-listed" : "");
+      const head = document.createElement("div");
+      head.className = "pattern-head";
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = row.label;
+      const n = document.createElement("span");
+      n.className = "n";
+      n.textContent = `${row.sources} src`;
+      head.append(label, n);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const cc = row.countries.map(([c, v]) => `${c} ${v}`).join(" · ");
+      const extra = [row.listed ? `${row.listed} listed` : "", row.research ? `${row.research} research` : "",
+                     row.antennas > 1 ? `${row.antennas} antennas` : ""].filter(Boolean).join(" · ");
+      meta.textContent = `${row.records.toLocaleString()} records · ${cc}${extra ? " · " + extra : ""}`;
+      item.append(head, meta);
+      item.addEventListener("click", () => showPattern(row.kind, row.id));
+      if (openPattern === row.id) item.classList.add("open");
+      return item;
+    }));
+  }
+
+  async function showPattern(kind, id) {
+    patternKind = kind;
+    for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+    selectTab("patterns");
+    openPattern = id;
+    await loadPatterns();
+    const r = await fetch(`/api/patterns/${id}?w=${windowSeconds()}`);
+    if (!r.ok) return;
+    const p = await r.json();
+    const item = [...$("patterns").children].find((x) => x.classList.contains("open"));
+    const host = item || $("patterns");
+    const box = document.createElement("div");
+    box.className = "pattern-detail";
+    const nets = p.networks.map(([k, v]) => `${k} ${v}`).join(" · ");
+    const info = document.createElement("p");
+    info.className = "meta";
+    info.textContent = `first ${new Date(p.first * 1000).toLocaleString([], { hour12: false })}, last ${new Date(p.last * 1000).toLocaleString([], { hour12: false })}${nets ? " · " + nets : ""}`;
+    const actions = document.createElement("div");
+    actions.className = "detail-actions";
+    const focus = document.createElement("button");
+    focus.className = "btn";
+    focus.textContent = `Show these ${p.members.length} sources`;
+    focus.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      $("f-src").value = p.members.slice(0, 500).map((m) => m.ip).join(", ");
+      filtersChanged();
+    });
+    actions.append(focus);
+    const members = document.createElement("ol");
+    members.className = "tops";
+    members.replaceChildren(...p.members.slice(0, 40).map((m) =>
+      li(`${m.ip} ${m.cc || ""}${m.listed.length ? " · listed" : ""}${m.research ? " · " + m.research : ""}`, m.n,
+         (ev) => { ev.stopPropagation(); openProfile(m.ip); }, m.listed.length ? "listed" : "")));
+    if (p.activity && p.activity.length) {
+      const canvas = document.createElement("canvas");
+      canvas.className = "pattern-activity";
+      canvas.height = 40;
+      box.append(canvas);
+      requestAnimationFrame(() => drawActivity(canvas, p.activity, p.bucket_s));
+    }
+    box.append(info, actions, members);
+    box.addEventListener("click", (ev) => ev.stopPropagation());
+    host.append(box);
+    if (item) item.scrollIntoView({ block: "nearest" });
+  }
+
+  function drawActivity(canvas, activity, step) {
+    canvas.width = Math.max(200, canvas.clientWidth);
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#14181c";
+    ctx.fillRect(0, 0, w, h);
+    const end = Math.floor(Date.now() / 1000 / step) * step;
+    const start = Math.min(activity[0][0], end - 6 * step);
+    const slots = Math.max(1, (end - start) / step + 1);
+    let max = 1;
+    for (const [, n] of activity) max = Math.max(max, n);
+    const bw = w / slots;
+    ctx.fillStyle = COLORS.unlisted;
+    for (const [t, n] of activity) {
+      const x = (t - start) / step * bw;
+      const bh = Math.max(2, n / max * (h - 4));
+      ctx.fillRect(x, h - bh, Math.max(1, bw - 1), bh);
+    }
+  }
+
+  for (const b of document.querySelectorAll(".seg button")) {
+    b.addEventListener("click", () => {
+      patternKind = b.dataset.kind;
+      openPattern = null;
+      for (const x of document.querySelectorAll(".seg button")) x.setAttribute("aria-pressed", String(x === b));
+      loadPatterns();
+    });
+  }
+  setInterval(() => { if (!$("tab-patterns").hidden && !openPattern && !state.paused) loadPatterns(); }, 30000);
 
   $("detail-only").addEventListener("click", () => { setField("f-src", detailEvent.ip, false); $("detail").close(); });
   $("detail-never").addEventListener("click", () => { setField("f-nosrc", detailEvent.ip, true); $("detail").close(); });
@@ -1109,16 +1391,18 @@
     else layout.classList.toggle("no-filters");
     setTimeout(() => { map.invalidateSize(); sizeCanvases(); rebuild(); }, 50);
   });
+  function selectTab(name) {
+    for (const t of document.querySelectorAll(".tabs button")) {
+      const on = t.dataset.tab === name;
+      t.setAttribute("aria-selected", String(on));
+      $("tab-" + t.dataset.tab).hidden = !on;
+    }
+    if (name === "tops") renderTops(matching);
+    if (name === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
+    if (name === "patterns") loadPatterns();
+  }
   for (const tab of document.querySelectorAll(".tabs button")) {
-    tab.addEventListener("click", () => {
-      for (const t of document.querySelectorAll(".tabs button")) {
-        const on = t === tab;
-        t.setAttribute("aria-selected", String(on));
-        $("tab-" + t.dataset.tab).hidden = !on;
-      }
-      if (tab.dataset.tab === "tops") renderTops(matching);
-      if (tab.dataset.tab === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
-    });
+    tab.addEventListener("click", () => { openPattern = null; selectTab(tab.dataset.tab); });
   }
   window.addEventListener("resize", () => { map.invalidateSize(); sizeCanvases(); rebuild(); });
   window.addEventListener("hashchange", () => { loadFromHash(); filtersChanged(); });

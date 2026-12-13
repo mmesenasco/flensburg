@@ -34,6 +34,59 @@ antenna (VPS or DMZ) ── /v1/stream ──► console ── browser
 Each antenna has its own colour. With more than one antenna, "only sources seen by more than
 one" shows who scans all of them.
 
+## Investigating
+
+The console keeps, for the last `history.hours`, what every source did and which sources behave
+alike. Two places show it.
+
+**Source profile.** Click a point on the map, a line in the live list or a member of a pattern.
+The profile shows:
+
+- **Activity:**
+  - when the source was first and last seen, and for how long;
+  - a timeline of its records, with listed ones in red and a white tick where it sent data;
+  - its **rhythm**: the median time between records and how regular it is. "Regular" usually
+    means a script on a timer;
+  - the **order** in which it walked the ports: ascending or descending sweep, or random.
+- **Ports** it touched, with counts, and how long the tarpits held it.
+- **What it sent:** every distinct payload and decoy action (user names included), with
+  counts.
+- **Patterns it belongs to**, and how many other sources share each one.
+- **Neighbours:** other sources in the same /24 (IPv6: /48), and how many share its AS.
+- Shodan InternetDB, the badges (place, AS, IoC lists and score, research scanner, antennas),
+  and its last 100 records.
+
+**Patterns** (side panel). Sources grouped by what they have in common, largest first:
+
+| Pattern | Sources that share |
+|---|---|
+| TCP | the TCP fingerprint of their SYN packets: initial TTL, window and TCP options |
+| Payload | the same HTTP request (method, path, user agent), TLS hello (SNI, ALPN), SSH banner, or the same first bytes |
+| Decoy | the same OpenCanary module and event, with the user name tried |
+| Port set | exactly the same set of destination ports (2 to 32 ports) |
+
+Click a pattern to see:
+
+- its countries and networks;
+- its activity in ten-minute steps;
+- its members, each opening its profile;
+- *Show these sources*, which narrows the map, the waterfall and the lists to the members.
+
+A botnet usually shows up as many sources with one port set, one payload and the same TCP
+fingerprint. A campaign shows up as a burst in the activity of one pattern.
+
+The TCP fingerprint comes with a hint, read from the fields:
+
+| Hint | When |
+|---|---|
+| masscan-like | window 1024 and no TCP options |
+| nmap SYN scan-like | window 1024 and only an MSS option |
+| crafted packet | no TCP options at all: a scanner that builds its own packets |
+| Linux/Unix, Windows, network device stack | options from a real operating system, told apart by the initial TTL (64, 128, 255) |
+
+These are hints, not verdicts: tools can be set to look like anything, and TTLs depend on the
+path.
+
 ## Filters
 
 All filters apply to the map, the waterfall, the lists and the counters at once:
@@ -163,6 +216,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `research.enabled` | true | known research scanners |
 | `lookup.internetdb` | true | Shodan InternetDB lookups from the detail view |
 | `history.hours`, `history.max_mb` | 24, 300 | records kept on disk |
+| `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |

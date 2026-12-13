@@ -24,6 +24,12 @@
   - the initial load is no longer cut by the per-browser rate limit, and short bursts pass;
   - its own logo;
   - summaries of an antenna that also sends raw records are no longer counted twice.
+- **Console, investigation:**
+  - source profiles: timeline, rhythm, port order, ports, everything a source sent,
+    patterns, neighbours in its /24, last records;
+  - patterns of sources that share a TCP fingerprint (with hints such as masscan-like), a
+    payload, a decoy action or a port set, with members, activity and "show these sources";
+  - records indexed by source in the history.
 
 ## 0.1.0 — 2026-12-13
 

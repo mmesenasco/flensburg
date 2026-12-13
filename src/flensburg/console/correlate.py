@@ -1,0 +1,432 @@
+"""Correlation: what each source did, and which sources behave the same.
+
+Everything is kept in memory for ``history.hours`` (and at most ``correlation.max_sources``
+sources), fed by every record as it arrives and rebuilt from the history at start. Nothing here
+is a verdict: fingerprints and patterns are hints for a person to follow up.
+
+Patterns group sources that share:
+
+- a **TCP fingerprint**: initial TTL, window and TCP options of their SYN packets, which tell a
+  crafted scanner packet from an operating system's own connection, and often which tool sent it;
+- a **payload**: the same HTTP request, TLS hello, SSH banner or first bytes;
+- a **decoy action**: the same OpenCanary module and event, with the user name tried;
+- a **port set**: exactly the same set of destination ports.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import statistics
+import time
+from collections import Counter, deque
+from typing import Any
+
+KINDS = ("tcp", "payload", "decoy", "ports")
+KIND_NAMES = {"tcp": "TCP fingerprint", "payload": "Payload", "decoy": "Decoy action",
+              "ports": "Port set"}
+MAX_PORTS = 64
+MAX_SIGS = 16
+MAX_MEMBERS = 20_000
+TIMES = 64
+
+
+def initial_ttl(ttl: int) -> int:
+    for start in (32, 64, 128, 255):
+        if ttl <= start:
+            return start
+    return 255
+
+
+def tcp_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
+    """A stable key and a readable label for the SYN fields, or None."""
+    ttl, window = detail.get("ttl"), detail.get("window")
+    if not isinstance(ttl, int) or not isinstance(window, int):
+        return None
+    options = str(detail.get("tcp_options", ""))[:80]
+    ttl0 = initial_ttl(ttl)
+    key = f"{ttl0}:{window}:{options or '-'}"
+    if window == 1024 and not options:
+        hint = "masscan-like (window 1024, no options)"
+    elif window == 1024 and options == "M1460":
+        hint = "nmap SYN scan-like (window 1024, MSS only)"
+    elif not options:
+        hint = "crafted packet (no TCP options)"
+    elif ttl0 == 64:
+        hint = "Linux/Unix stack"
+    elif ttl0 == 128:
+        hint = "Windows stack"
+    elif ttl0 == 255:
+        hint = "network device stack"
+    else:
+        hint = "other stack"
+    label = f"{hint} · TTL {ttl0} · win {window} · {options or 'no options'}"
+    return key, label
+
+
+def _short(value: Any, n: int) -> str:
+    return " ".join(str(value).split())[:n]
+
+
+def payload_signature(kind: str, detail: dict[str, Any]) -> tuple[str, str, str] | None:
+    """(pattern kind, key, label) for what a source sent, or None."""
+    if kind == "payload":
+        proto = str(detail.get("protocol", "unknown"))
+        if proto == "http" and detail.get("method"):
+            label = f"HTTP {_short(detail.get('method'), 10)} {_short(detail.get('path', ''), 120)}"
+            ua = detail.get("user_agent")
+            if ua:
+                label += f" · {_short(ua, 80)}"
+        elif proto == "tls":
+            label = (f"TLS hello · SNI {_short(detail.get('sni') or '-', 80)}"
+                     f" · ALPN {_short(detail.get('alpn') or '-', 20)}")
+        elif proto == "ssh" and detail.get("banner"):
+            label = f"SSH {_short(detail.get('banner'), 100)}"
+        else:
+            text = str(detail.get("text", ""))[:96]
+            if not text:
+                return None
+            label = f"{proto} · {_short(text, 60)}"
+            return "payload", proto + ":" + hashlib.blake2b(text.encode()).hexdigest()[:16], label
+        return "payload", label, label
+    if kind == "decoy":
+        module = _short(detail.get("module", ""), 20)
+        logtype = detail.get("logtype", "")
+        logdata = detail.get("logdata") if isinstance(detail.get("logdata"), dict) else {}
+        user = logdata.get("USERNAME") or logdata.get("USER") or ""
+        label = f"{module} decoy · event {logtype}"
+        if user and user != "[redacted]":
+            label += f" · user {_short(user, 40)}"
+        return "decoy", label, label
+    return None
+
+
+def pattern_id(kind: str, key: str) -> str:
+    return hashlib.blake2b(f"{kind}\0{key}".encode()).hexdigest()[:16]
+
+
+class Source:
+    __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
+                 "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
+                 "times", "sequence", "tarpit_s", "summaries")
+
+    def __init__(self, ip: str, t: float) -> None:
+        self.ip = ip
+        self.first = self.last = t
+        self.n = 0
+        self.kinds: Counter = Counter()
+        self.ports: Counter = Counter()
+        self.ports_other = 0
+        self.antennas: set[str] = set()
+        self.patterns: set[str] = set()
+        self.cc = self.country = self.org = None
+        self.asn: int | None = None
+        self.feeds: tuple[str, ...] = ()
+        self.score: int | None = None
+        self.research: str | None = None
+        self.times: deque[float] = deque(maxlen=TIMES)
+        self.sequence: deque[int] = deque(maxlen=TIMES)
+        self.tarpit_s = 0.0
+        self.summaries = 0
+
+
+BUCKET_S = 600  # pattern activity in ten-minute steps
+
+
+class Pattern:
+    __slots__ = ("id", "kind", "key", "label", "members", "n", "first", "last", "buckets")
+
+    def __init__(self, kind: str, key: str, label: str, t: float) -> None:
+        self.id = pattern_id(kind, key)
+        self.kind, self.key, self.label = kind, key, label
+        self.members: set[str] = set()
+        self.n = 0
+        self.first = self.last = t
+        self.buckets: Counter = Counter()
+
+
+def rhythm(times: list[float]) -> dict[str, Any] | None:
+    """How regularly a source comes back: median gap and how much the gaps vary."""
+    if len(times) < 5:
+        return None
+    gaps = [b - a for a, b in zip(times, times[1:], strict=False) if b > a]
+    if len(gaps) < 4:
+        return None
+    median = statistics.median(gaps)
+    if median <= 0:
+        return None
+    spread = statistics.pstdev(gaps) / statistics.mean(gaps)
+    if spread < 0.25:
+        kind = "regular (scripted)"
+    elif spread < 1.0:
+        kind = "fairly regular"
+    else:
+        kind = "bursty"
+    return {"median_s": round(median, 2), "spread": round(spread, 2), "kind": kind}
+
+
+def sweep(sequence: list[int]) -> str | None:
+    """Whether the ports were walked in order."""
+    if len(sequence) < 6 or len(set(sequence)) < 6:
+        return None
+    steps = [b - a for a, b in zip(sequence, sequence[1:], strict=False) if b != a]
+    if not steps:
+        return None
+    up = sum(1 for s in steps if s > 0) / len(steps)
+    if up > 0.9:
+        return "ascending sweep"
+    if up < 0.1:
+        return "descending sweep"
+    return "random order"
+
+
+class Correlator:
+    def __init__(self, keep_s: float, max_sources: int = 50_000, enabled: bool = True) -> None:
+        self.keep_s = keep_s
+        self.max_sources = max_sources
+        self.enabled = enabled
+        self.sources: dict[str, Source] = {}
+        self.patterns: dict[str, Pattern] = {}
+        self.last_prune = 0.0
+
+    # -- feeding --------------------------------------------------------------------------
+
+    def observe(self, e: dict[str, Any], now: float | None = None) -> None:
+        if not self.enabled:
+            return
+        ip = e.get("ip")
+        if not ip:
+            return
+        t = float(e.get("t", now or time.time()))
+        s = self.sources.get(ip)
+        if s is None:
+            s = self.sources[ip] = Source(ip, t)
+        s.first = min(s.first, t)
+        s.last = max(s.last, t)
+        kind = e.get("k", "")
+        detail = e.get("d") or {}
+        s.antennas.add(e.get("a", ""))
+        geo = e.get("g") or {}
+        if geo:
+            s.cc, s.country = geo.get("cc"), geo.get("country")
+            s.asn, s.org = geo.get("asn"), geo.get("org")
+        if e.get("i"):
+            s.feeds = tuple(e["i"])
+        if e.get("sc") is not None:
+            s.score = e["sc"]
+        if e.get("rs"):
+            s.research = e["rs"]
+        if kind == "summary":
+            # Counted from the raw records when the antenna sends them; on their own,
+            # summaries still tell which ports and how much.
+            s.summaries += 1
+            counts = detail.get("counts") or {}
+            if s.n == 0 or s.summaries > s.n:
+                for p in detail.get("ports") or []:
+                    if isinstance(p, int):
+                        self._port(s, p)
+                for k, v in counts.items():
+                    if isinstance(v, int):
+                        s.kinds[k] += v
+            return
+        s.n += 1
+        s.kinds[kind] += 1
+        s.times.append(t)
+        port = e.get("dp")
+        if isinstance(port, int):
+            self._port(s, port)
+            if kind == "syn":
+                s.sequence.append(port)
+        if kind == "syn":
+            fp = tcp_fingerprint(detail)
+            if fp:
+                self._join(s, "tcp", fp[0], fp[1], t)
+        elif kind in ("payload", "decoy"):
+            sig = payload_signature(kind, detail)
+            if sig:
+                self._join(s, sig[0], sig[1], sig[2], t)
+        elif kind == "tarpit_exit":
+            held = detail.get("duration_s")
+            if isinstance(held, int | float):
+                s.tarpit_s += float(held)
+        if (now or t) - self.last_prune > 60:
+            self.prune(now or time.time())
+
+    def _port(self, s: Source, port: int) -> None:
+        if port in s.ports or len(s.ports) < MAX_PORTS:
+            s.ports[port] += 1
+        else:
+            s.ports_other += 1
+
+    def _join(self, s: Source, kind: str, key: str, label: str, t: float) -> None:
+        pid = pattern_id(kind, key)
+        p = self.patterns.get(pid)
+        if p is None:
+            p = self.patterns[pid] = Pattern(kind, key, label, t)
+        p.n += 1
+        p.last = max(p.last, t)
+        p.buckets[int(t // BUCKET_S)] += 1
+        if len(p.members) < MAX_MEMBERS:
+            p.members.add(s.ip)
+        if len(s.patterns) < MAX_SIGS:
+            s.patterns.add(pid)
+
+    def prune(self, now: float) -> None:
+        self.last_prune = now
+        cutoff = now - self.keep_s
+        self.sources = {ip: s for ip, s in self.sources.items() if s.last >= cutoff}
+        if len(self.sources) > self.max_sources:
+            keep = sorted(self.sources.values(), key=lambda s: s.last)[-self.max_sources:]
+            self.sources = {s.ip: s for s in keep}
+        self.patterns = {pid: p for pid, p in self.patterns.items() if p.last >= cutoff}
+        oldest = int(cutoff // BUCKET_S)
+        for p in self.patterns.values():
+            p.members &= self.sources.keys()
+            for b in [b for b in p.buckets if b < oldest]:
+                del p.buckets[b]
+
+    # -- questions ------------------------------------------------------------------------
+
+    def _alive(self, ips, cutoff: float) -> list[Source]:
+        out = []
+        for ip in ips:
+            s = self.sources.get(ip)
+            if s is not None and s.last >= cutoff:
+                out.append(s)
+        return out
+
+    @staticmethod
+    def _summary(members: list[Source]) -> dict[str, Any]:
+        cc = Counter(s.cc for s in members if s.cc)
+        asn = Counter((s.asn, s.org) for s in members if s.asn)
+        return {
+            "sources": len(members),
+            "listed": sum(1 for s in members if s.feeds),
+            "research": sum(1 for s in members if s.research),
+            "antennas": len({a for s in members for a in s.antennas}),
+            "countries": [[k, v] for k, v in cc.most_common(4)],
+            "networks": [[f"AS{a} {o or ''}".strip(), v] for (a, o), v in asn.most_common(3)],
+            "first": min((s.first for s in members), default=None),
+            "last": max((s.last for s in members), default=None),
+        }
+
+    def port_sets(self, cutoff: float) -> dict[tuple[int, ...], list[Source]]:
+        groups: dict[tuple[int, ...], list[Source]] = {}
+        for s in self.sources.values():
+            if s.last >= cutoff and not s.ports_other and 2 <= len(s.ports) <= 32:
+                groups.setdefault(tuple(sorted(s.ports)), []).append(s)
+        return groups
+
+    def list_patterns(self, kind: str, window_s: float, min_sources: int = 2,
+                      limit: int = 200, now: float | None = None) -> list[dict[str, Any]]:
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        rows = []
+        if kind == "ports":
+            for ports, members in self.port_sets(cutoff).items():
+                if len(members) >= min_sources:
+                    key = ",".join(map(str, ports))
+                    label = f"{len(ports)} ports: {key}"
+                    rows.append({"id": pattern_id("ports", key), "kind": "ports",
+                                 "label": label[:160],
+                                 "records": sum(s.n for s in members),
+                                 **self._summary(members)})
+        else:
+            for p in self.patterns.values():
+                if p.kind != kind or p.last < cutoff:
+                    continue
+                members = self._alive(p.members, cutoff)
+                if len(members) >= min_sources:
+                    rows.append({"id": p.id, "kind": kind, "label": p.label, "records": p.n,
+                                 **self._summary(members)})
+        rows.sort(key=lambda r: (-r["sources"], -r["records"]))
+        return rows[:limit]
+
+    def pattern(self, pid: str, window_s: float, now: float | None = None,
+                limit: int = 1000) -> dict[str, Any] | None:
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        p = self.patterns.get(pid)
+        if p is not None:
+            members = self._alive(p.members, cutoff)
+            start = int(cutoff // BUCKET_S) if cutoff else min(p.buckets, default=0)
+            head = {"id": pid, "kind": p.kind, "label": p.label, "records": p.n,
+                    "bucket_s": BUCKET_S,
+                    "activity": [[b * BUCKET_S, n] for b, n in sorted(p.buckets.items())
+                                 if b >= start]}
+        else:
+            for ports, group in self.port_sets(cutoff).items():
+                key = ",".join(map(str, ports))
+                if pattern_id("ports", key) == pid:
+                    members = group
+                    head = {"id": pid, "kind": "ports", "label": f"{len(ports)} ports: {key}",
+                            "records": sum(s.n for s in group)}
+                    break
+            else:
+                return None
+        members.sort(key=lambda s: -s.n)
+        return {**head, **self._summary(members),
+                "members": [self._brief(s) for s in members[:limit]]}
+
+    @staticmethod
+    def _brief(s: Source) -> dict[str, Any]:
+        return {"ip": s.ip, "n": s.n, "cc": s.cc, "asn": s.asn, "org": s.org,
+                "listed": list(s.feeds), "research": s.research, "first": s.first,
+                "last": s.last}
+
+    def profile(self, ip: str) -> dict[str, Any] | None:
+        s = self.sources.get(ip)
+        if s is None:
+            return None
+        patterns = []
+        for pid in s.patterns:
+            p = self.patterns.get(pid)
+            if p is not None:
+                patterns.append({"id": pid, "kind": p.kind, "label": p.label,
+                                 "sources": len(p.members & self.sources.keys())})
+        if 2 <= len(s.ports) <= 32 and not s.ports_other:
+            key = ",".join(map(str, sorted(s.ports)))
+            same = sum(1 for o in self.sources.values()
+                       if o is not s and not o.ports_other and len(o.ports) == len(s.ports)
+                       and o.ports.keys() == s.ports.keys())
+            patterns.append({"id": pattern_id("ports", key), "kind": "ports",
+                             "label": f"{len(s.ports)} ports: {key}"[:160], "sources": same + 1})
+        patterns.sort(key=lambda p: -p["sources"])
+        return {
+            **self._brief(s),
+            "country": s.country,
+            "kinds": dict(s.kinds),
+            "ports": [[p, c] for p, c in s.ports.most_common()],
+            "ports_other": s.ports_other,
+            "antennas": sorted(s.antennas),
+            "score": s.score,
+            "tarpit_s": round(s.tarpit_s, 1),
+            "rhythm": rhythm(list(s.times)),
+            "sweep": sweep(list(s.sequence)),
+            "patterns": patterns,
+            "neighbours": self.neighbours(ip),
+            "same_network": sum(1 for o in self.sources.values()
+                                if s.asn and o.asn == s.asn) - (1 if s.asn else 0),
+        }
+
+    def neighbours(self, ip: str, limit: int = 50) -> list[dict[str, Any]]:
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return []
+        net = ipaddress.ip_network(f"{ip}/{24 if addr.version == 4 else 48}", strict=False)
+        out = []
+        for other, s in self.sources.items():
+            if other == ip:
+                continue
+            try:
+                if ipaddress.ip_address(other) in net:
+                    out.append(self._brief(s))
+            except ValueError:
+                continue
+        out.sort(key=lambda b: -b["n"])
+        return out[:limit]
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "sources": len(self.sources),
+                "patterns": len(self.patterns), "max_sources": self.max_sources}

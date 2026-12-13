@@ -51,6 +51,11 @@ history:
   hours: 24
   max_mb: 300
 
+# Source profiles and patterns (TCP fingerprints, payloads, decoy actions, port sets).
+correlation:
+  enabled: true
+  max_sources: 50000
+
 alerts:
   enabled: true
   warmup_min: 60
