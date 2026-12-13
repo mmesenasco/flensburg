@@ -102,7 +102,7 @@ def _error(status: int, message: str) -> web.Response:
 class Feed:
     def __init__(self, cfg: FeedConfig, archive: Archive, pipeline: Pipeline,
                  tokens: list[bytes] | None = None, opencanary: Any = None,
-                 scanners: Any = None) -> None:
+                 scanners: Any = None, push: Any = None) -> None:
         self.cfg = cfg
         self.archive = archive
         self.pipeline = pipeline
@@ -112,6 +112,7 @@ class Feed:
         self.started = time.monotonic()
         self.opencanary = opencanary
         self.scanners = scanners
+        self.push = push
 
     # -- application ------------------------------------------------------------------------
 
@@ -248,6 +249,7 @@ class Feed:
                 "dropped_records": self.archive.dropped_records,
             },
             "opencanary": self._opencanary_status(),
+            "push": self.push.status() if self.push is not None else None,
             "queue": self.pipeline.queue.qsize(),
             "counters": dict(sorted(self.pipeline.counters.items())),
         }

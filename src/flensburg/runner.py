@@ -16,6 +16,7 @@ from .feed import Feed, FeedError, build_ssl_context, load_tokens
 from .listener import ListenerError, Listeners
 from .opencanary import LogFollower
 from .pipeline import FileSink, Pipeline, Sink, StreamSink
+from .push import Pusher, PushError
 from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
 from .summary import ScannerTable, Summarizer
@@ -88,6 +89,14 @@ async def run(cfg: Config) -> None:
                                pipeline, cfg.opencanary.capture_credentials,
                                cfg.opencanary.stale_after_s)
 
+    pusher = None
+    if cfg.push.enabled:
+        try:
+            pusher = Pusher(cfg.push, archive, pipeline, cfg.archive.path / "push.state")
+        except PushError as exc:
+            archive.close()
+            raise StartupError(str(exc)) from exc
+
     feed_task = None
     if cfg.feed.enabled:
         try:
@@ -96,7 +105,8 @@ async def run(cfg: Config) -> None:
         except FeedError as exc:
             archive.close()
             raise StartupError(str(exc)) from exc
-        feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower, scanners=scanners)
+        feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower, scanners=scanners,
+                    push=pusher)
         feed_task = asyncio.create_task(feed.serve(ssl_context), name="feed")
 
     stop = asyncio.Event()
@@ -118,6 +128,8 @@ async def run(cfg: Config) -> None:
                       for port in rule.ports]
     if follower is not None:
         tasks.append(asyncio.create_task(follower.run(), name="opencanary"))
+    if pusher is not None:
+        tasks.append(asyncio.create_task(pusher.run(), name="push"))
     tarpit_styles = styles_from_rules(cfg.ports.rules)
     if tarpit_styles:
         tarpits = Tarpits(tarpit_styles, cfg.tarpit, pipeline)

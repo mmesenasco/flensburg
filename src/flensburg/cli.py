@@ -64,6 +64,49 @@ def _opencanary_config(path: str) -> int:
     return 0
 
 
+def _replay(args) -> int:
+    import asyncio
+    import json
+    from pathlib import Path
+
+    from .push import PushError, client_ssl_context, read_token, replay
+
+    if not args.url.startswith("https://"):
+        print("url must use https://", file=sys.stderr)
+        return 2
+    if args.speed == "max":
+        speed = None
+    else:
+        try:
+            speed = float(args.speed)
+        except ValueError:
+            speed = 0.0
+        if not 0 < speed <= 100_000:
+            print("--speed must be a positive number or 'max'", file=sys.stderr)
+            return 2
+    if not 1 <= args.batch <= 50_000 or not 1 <= args.loops <= 10_000:
+        print("--batch must be 1-50000 and --loops 1-10000", file=sys.stderr)
+        return 2
+    if bool(args.cert) != bool(args.key):
+        print("--cert and --key go together", file=sys.stderr)
+        return 2
+    path = Path(args.file)
+    if not path.is_file():
+        print(f"cannot read {path}", file=sys.stderr)
+        return 2
+    try:
+        token = read_token(Path(args.token_file)) if args.token_file else None
+        ctx = client_ssl_context(Path(args.ca_file) if args.ca_file else None,
+                                 Path(args.cert) if args.cert else None,
+                                 Path(args.key) if args.key else None)
+    except PushError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    report = asyncio.run(replay(path, args.url, speed, args.batch, args.loops, token, ctx))
+    print(json.dumps(report.as_dict(), indent=2))
+    return 0 if report.failed_batches == 0 else 1
+
+
 def _run(path: str) -> int:
     import asyncio
 
@@ -99,6 +142,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                             help="print the OpenCanary configuration matching flensburg.yaml")
     canary.add_argument("path", help="path to flensburg.yaml")
 
+    rp = sub.add_parser("replay", help="send a recorded JSON Lines file to an HTTPS endpoint "
+                                       "(load tests)")
+    rp.add_argument("file", help="JSON Lines file of records, e.g. saved from /v1/records")
+    rp.add_argument("url", help="https:// endpoint that accepts POSTed JSON Lines")
+    rp.add_argument("--speed", default="1",
+                    help="multiple of the original pace (e.g. 10), or 'max' (default 1)")
+    rp.add_argument("--batch", type=int, default=500, help="records per request (default 500)")
+    rp.add_argument("--loops", type=int, default=1, help="send the file this many times")
+    rp.add_argument("--token-file", help="file with a bearer token")
+    rp.add_argument("--ca-file", help="CA that signs the receiver's certificate")
+    rp.add_argument("--cert", help="client certificate (mutual TLS)")
+    rp.add_argument("--key", help="client key (mutual TLS)")
+
     run = sub.add_parser("run", help="start the sensor")
     run.add_argument("path", help="path to flensburg.yaml")
 
@@ -109,6 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run(args.path)
     if args.command == "opencanary-config":
         return _opencanary_config(args.path)
+    if args.command == "replay":
+        return _replay(args)
     parser.error(f"unknown command {args.command!r}")
     return 2  # pragma: no cover
 
