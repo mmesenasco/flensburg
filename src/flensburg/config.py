@@ -25,9 +25,9 @@ from pydantic import (
 PORT_MIN = 1
 PORT_MAX = 65535
 
-# OpenCanary modules wanze may enable. UDP-based modules (ntp, snmp, tftp, sip over UDP) are left
-# out on purpose: they answer, and an answering UDP service can be abused for amplification.
-# The portscan module is left out because the wanze SYN sniffer replaces it.
+# OpenCanary modules flensburg may enable. UDP-based modules (ntp, snmp, tftp, sip over UDP) are
+# left out on purpose: they answer, and an answering UDP service can be abused for amplification.
+# The portscan module is left out because the flensburg SYN sniffer replaces it.
 OPENCANARY_TCP_MODULES = frozenset(
     {"ftp", "telnet", "mssql", "mysql", "rdp", "vnc", "redis", "http", "httpproxy", "git", "ssh"}
 )
@@ -156,7 +156,7 @@ class PortsConfig(_Strict):
 
 
 class UdpConfig(_Strict):
-    """UDP is record-only: wanze never answers a UDP packet."""
+    """UDP is record-only: flensburg never answers a UDP packet."""
 
     enabled: bool = False
     ports: list[int] = Field(default_factory=list)
@@ -187,7 +187,7 @@ class ListenerConfig(_Strict):
 
 class OpenCanaryConfig(_Strict):
     enabled: bool = False
-    #: OpenCanary's JSON log file, shared read-only with wanze.
+    #: OpenCanary's JSON log file, shared read-only with flensburg.
     log_path: Path = Path("/var/log/opencanary/opencanary.log")
     #: Size at which OpenCanary rotates its log (one backup is kept).
     log_max_bytes: int = Field(32 * 1024**2, ge=1024**2, le=1024**3)
@@ -198,7 +198,7 @@ class OpenCanaryConfig(_Strict):
 
 
 class ArchiveConfig(_Strict):
-    path: Path = Path("/var/lib/wanze/archive")
+    path: Path = Path("/var/lib/flensburg/archive")
     retention_days: int = Field(7, ge=1, le=90)
     max_bytes: int = Field(2 * 1024**3, ge=16 * 1024**2)
 
@@ -287,7 +287,7 @@ class Mode(StrEnum):
 
 
 class BudgetConfig(_Strict):
-    #: Memory the wanze process may use. Past it, wanze drops and counts instead of growing.
+    #: Memory the flensburg process may use. Past it, flensburg drops and counts instead of growing.
     memory_mb: int = Field(256, ge=64, le=8192)
     #: Records waiting to be written. A full queue drops new records and counts them.
     queue_max: int = Field(50_000, ge=1000, le=5_000_000)
@@ -296,7 +296,7 @@ class BudgetConfig(_Strict):
 
 
 class SensorConfig(_Strict):
-    name: str = Field("wanze", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str = Field("flensburg", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     interface: str = Field("eth0", min_length=1, max_length=15)
 
 

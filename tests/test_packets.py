@@ -1,7 +1,7 @@
 import pytest
 from packetgen import LINUX_OPTIONS, ipv4, ipv6, tcp_header
 
-from wanze.packets import ETH_P_IP, ETH_P_IPV6, parse_syn, parse_tcp_options
+from flensburg.packets import ETH_P_IP, ETH_P_IPV6, parse_syn, parse_tcp_options
 
 
 def test_ipv4_syn():

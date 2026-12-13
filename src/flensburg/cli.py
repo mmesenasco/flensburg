@@ -86,21 +86,21 @@ def _run(path: str) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="wanze", description="Listen to Internet background noise on unused ports."
+        prog="flensburg", description="Listen to Internet background noise on unused ports."
     )
     parser.add_argument("--version", action="version",
-                        version=f"wanze {__version__} ({SCHEMA_VERSION})")
+                        version=f"flensburg {__version__} ({SCHEMA_VERSION})")
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check-config", help="validate a configuration file and summarise it")
-    check.add_argument("path", help="path to wanze.yaml")
+    check.add_argument("path", help="path to flensburg.yaml")
 
     canary = sub.add_parser("opencanary-config",
-                            help="print the OpenCanary configuration matching wanze.yaml")
-    canary.add_argument("path", help="path to wanze.yaml")
+                            help="print the OpenCanary configuration matching flensburg.yaml")
+    canary.add_argument("path", help="path to flensburg.yaml")
 
     run = sub.add_parser("run", help="start the sensor")
-    run.add_argument("path", help="path to wanze.yaml")
+    run.add_argument("path", help="path to flensburg.yaml")
 
     args = parser.parse_args(argv)
     if args.command == "check-config":

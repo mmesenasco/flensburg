@@ -1,13 +1,13 @@
 # Configuration
 
-wanze reads one YAML file. Unknown keys are rejected and every limit has a bounded default.
+flensburg reads one YAML file. Unknown keys are rejected and every limit has a bounded default.
 Check a file with:
 
 ```sh
-wanze check-config /etc/wanze/wanze.yaml
+flensburg check-config /etc/flensburg/flensburg.yaml
 ```
 
-A complete example is in [`examples/wanze.yaml`](../examples/wanze.yaml).
+A complete example is in [`examples/flensburg.yaml`](../examples/flensburg.yaml).
 
 ## Ports
 
@@ -20,13 +20,13 @@ Ports accept numbers, `"a-b"` ranges, or lists of both.
 | Handler | Options | What happens |
 |---|---|---|
 | `tarpit` | `style`: `ssh`, `http`, `smtp`, `banner` | the client is kept busy, within the `tarpit` limits |
-| `opencanary` | `module`: one OpenCanary TCP module, one port per rule | OpenCanary answers; wanze reads its log |
-| `listener` | – | wanze reads the first bytes the client sends and answers little or nothing |
+| `opencanary` | `module`: one OpenCanary TCP module, one port per rule | OpenCanary answers; flensburg reads its log |
+| `listener` | – | flensburg reads the first bytes the client sends and answers little or nothing |
 | *(none)* | – | the port is recorded from its SYN packets only |
 
 OpenCanary modules that answer over UDP (`ntp`, `snmp`, `tftp`, `sip`) are not allowed, because
 an answering UDP service can be used for amplification. `portscan` is not allowed either: the
-wanze SYN sniffer does that job.
+flensburg SYN sniffer does that job.
 
 ## Listeners
 
@@ -46,7 +46,7 @@ usernames and passwords (off by default). See [OpenCanary decoys](opencanary.md)
 
 ## UDP
 
-`udp.enabled` (default `false`) records packets on `udp.ports`. wanze never answers UDP.
+`udp.enabled` (default `false`) records packets on `udp.ports`. flensburg never answers UDP.
 
 ## Limits
 

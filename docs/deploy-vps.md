@@ -1,6 +1,6 @@
-# Running wanze on a small VPS
+# Running flensburg on a small VPS
 
-A VPS is the simplest way to try wanze: the sensor gets its own public address, and nothing on
+A VPS is the simplest way to try flensburg: the sensor gets its own public address, and nothing on
 your own network is exposed. The noise it sees is the noise aimed at the VPS address, which is
 as good as any other for development and load testing.
 
@@ -25,7 +25,7 @@ has a firewall policy attached to each server that must be opened as described i
 ## 2. Prepare the system
 
 1. Create the server with Debian and an SSH key; disable password login.
-2. **Move SSH off port 22**, which wanze uses as a tarpit. Keep your current session open while
+2. **Move SSH off port 22**, which flensburg uses as a tarpit. Keep your current session open while
    you test the new port:
 
    ```sh
@@ -46,7 +46,7 @@ has a firewall policy attached to each server that must be opened as described i
 
 ## 3. Open the provider firewall
 
-wanze must receive traffic on every TCP port except the ones you keep for yourself:
+flensburg must receive traffic on every TCP port except the ones you keep for yourself:
 
 | Rule | Source | Ports |
 |---|---|---|
@@ -56,7 +56,7 @@ wanze must receive traffic on every TCP port except the ones you keep for yourse
 If the provider firewall cannot restrict a port to one source address, leave SSH open with key
 authentication only, and protect the feed with mutual TLS (the default in the configuration).
 
-UDP can stay closed: wanze records UDP only when `udp.enabled` is set, and never answers it.
+UDP can stay closed: flensburg records UDP only when `udp.enabled` is set, and never answers it.
 
 ## 4. Limit outbound traffic
 
@@ -65,7 +65,7 @@ It needs no outbound traffic except DNS, NTP and, during updates, HTTPS to the i
 A minimal `nftables` sketch:
 
 ```
-table inet wanze_egress {
+table inet flensburg_egress {
   chain output {
     type filter hook output priority 0; policy drop;
     ct state established,related accept   # answers to inbound connections
@@ -84,31 +84,31 @@ Apply it after Docker is installed and the image is pulled, and test SSH before 
 On your own computer (not on the VPS), with the VPS public address:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/mmesenasco/wanze/main/examples/make-feed-certs.sh
+curl -fsSLO https://raw.githubusercontent.com/mmesenasco/flensburg/main/examples/make-feed-certs.sh
 sh make-feed-certs.sh 203.0.113.10 consumer
 ```
 
-Copy `tls/feed.crt`, `tls/feed.key` and `tls/clients-ca.crt` to `~/wanze/tls/` on the VPS. Keep
+Copy `tls/feed.crt`, `tls/feed.key` and `tls/clients-ca.crt` to `~/flensburg/tls/` on the VPS. Keep
 `consumer.crt`, `consumer.key` and `clients-ca.crt` for the consumer, and `ca.key` offline.
 See [the feed](feed.md) for details.
 
 ## 6. Configure and start
 
 ```sh
-mkdir -p ~/wanze/tls && cd ~/wanze
-curl -fsSLO https://raw.githubusercontent.com/mmesenasco/wanze/main/compose.example.yaml
-curl -fsSL -o wanze.yaml https://raw.githubusercontent.com/mmesenasco/wanze/main/examples/wanze-vps.yaml
-# copy the three feed files into ~/wanze/tls, then make root their owner: the container runs as
+mkdir -p ~/flensburg/tls && cd ~/flensburg
+curl -fsSLO https://raw.githubusercontent.com/mmesenasco/flensburg/main/compose.example.yaml
+curl -fsSL -o flensburg.yaml https://raw.githubusercontent.com/mmesenasco/flensburg/main/examples/flensburg-vps.yaml
+# copy the three feed files into ~/flensburg/tls, then make root their owner: the container runs as
 # root without the capability to read files owned by others
 sudo chown -R root:root tls && sudo chmod 600 tls/feed.key
-ip -br link                       # set sensor.interface in wanze.yaml to the public interface
-docker compose -f compose.example.yaml run --rm --no-deps wanze check-config /etc/wanze/wanze.yaml
-docker compose -f compose.example.yaml run --rm --no-deps -T wanze \
-  opencanary-config /etc/wanze/wanze.yaml > opencanary.conf
+ip -br link                       # set sensor.interface in flensburg.yaml to the public interface
+docker compose -f compose.example.yaml run --rm --no-deps flensburg check-config /etc/flensburg/flensburg.yaml
+docker compose -f compose.example.yaml run --rm --no-deps -T flensburg \
+  opencanary-config /etc/flensburg/flensburg.yaml > opencanary.conf
 docker compose -f compose.example.yaml up -d
 ```
 
-The compose file runs wanze with a read-only filesystem, every capability dropped except
+The compose file runs flensburg with a read-only filesystem, every capability dropped except
 `NET_RAW` and `NET_BIND_SERVICE`, `no-new-privileges`, and a 256 MB memory limit. The process is
 root inside the container because Docker gives added capabilities only to root; without the
 other capabilities that root cannot read or change files it does not own.
@@ -118,7 +118,7 @@ other capabilities that root cannot read or change files it does not own.
 On the VPS:
 
 ```sh
-docker compose -f compose.example.yaml logs --tail 5 wanze        # start and stats lines
+docker compose -f compose.example.yaml logs --tail 5 flensburg        # start and stats lines
 docker compose -f compose.example.yaml logs --tail 5 opencanary   # "Canary running!!!"
 ```
 
@@ -132,6 +132,6 @@ curl --cacert clients-ca.crt --cert consumer.crt --key consumer.key \
 ```
 
 On a public address the first scans usually arrive within minutes. Each line is one SYN in the
-[`wanze/1` format](output-format.md). The `stats` line on standard error counts what was
+[`flensburg/1` format](output-format.md). The `stats` line on standard error counts what was
 captured, ignored (excluded ports, malformed packets), dropped and served. The archive keeps
 7 days (at most 2 GB) and survives restarts: numbering continues where it stopped.

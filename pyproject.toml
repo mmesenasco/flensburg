@@ -3,14 +3,14 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "wanze"
+name = "flensburg"
 dynamic = ["version"]
 description = "A small sensor that listens to Internet background noise on the ports nobody should touch."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-authors = [{ name = "wanze contributors" }]
+authors = [{ name = "flensburg contributors" }]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Environment :: No Input/Output (Daemon)",
@@ -33,16 +33,16 @@ dev = [
 ]
 
 [project.scripts]
-wanze = "wanze.cli:main"
+flensburg = "flensburg.cli:main"
 
 [project.urls]
-Source = "https://github.com/mmesenasco/wanze"
+Source = "https://github.com/mmesenasco/flensburg"
 
 [tool.hatch.version]
-path = "src/wanze/__init__.py"
+path = "src/flensburg/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/wanze"]
+packages = ["src/flensburg"]
 
 [tool.ruff]
 line-length = 100

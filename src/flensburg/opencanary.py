@@ -1,9 +1,9 @@
 """OpenCanary integration: configuration generator and log reader.
 
 OpenCanary runs in its own container and writes JSON lines to a log file on a shared volume.
-wanze generates OpenCanary's configuration from its own port rules (so the two never disagree),
+flensburg generates OpenCanary's configuration from its own port rules (so the two never disagree),
 follows the log, and republishes each event as a ``decoy`` record. OpenCanary has no network
-output of its own: the only way out of the sensor stays the wanze feed.
+output of its own: the only way out of the sensor stays the flensburg feed.
 """
 
 from __future__ import annotations

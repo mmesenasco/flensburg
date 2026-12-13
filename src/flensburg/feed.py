@@ -111,7 +111,7 @@ class Feed:
 
     @staticmethod
     async def _headers(_request: web.Request, response: web.StreamResponse) -> None:
-        response.headers["Server"] = "wanze"
+        response.headers["Server"] = "flensburg"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
 
@@ -182,14 +182,14 @@ class Feed:
             last_returned = seq_of(result.lines[-1]) or after
         self.pipeline.counters["feed_records_served"] += len(result.lines)
         headers = {
-            "X-Wanze-Schema": SCHEMA_VERSION,
-            "X-Wanze-Next-After": str(last_returned),
-            "X-Wanze-Gap": "true" if result.gap else "false",
+            "X-Flensburg-Schema": SCHEMA_VERSION,
+            "X-Flensburg-Next-After": str(last_returned),
+            "X-Flensburg-Gap": "true" if result.gap else "false",
         }
         if result.first_seq is not None:
-            headers["X-Wanze-First-Seq"] = str(result.first_seq)
+            headers["X-Flensburg-First-Seq"] = str(result.first_seq)
         if result.last_seq is not None:
-            headers["X-Wanze-Last-Seq"] = str(result.last_seq)
+            headers["X-Flensburg-Last-Seq"] = str(result.last_seq)
         return web.Response(body=b"".join(result.lines), headers=headers,
                             content_type="application/x-ndjson")
 

@@ -2,14 +2,14 @@ import json
 import os
 from pathlib import Path
 
-from wanze.config import Config
-from wanze.opencanary import LogFollower, build_config, module_of, to_record
-from wanze.pipeline import Pipeline
+from flensburg.config import Config
+from flensburg.opencanary import LogFollower, build_config, module_of, to_record
+from flensburg.pipeline import Pipeline
 
 # Real log written by OpenCanary 0.9.10 with a configuration from build_config: FTP, Redis, HTTP
 # and telnet logins on loopback.
 SAMPLE = Path(__file__).parent / "data" / "opencanary-0.9.10.log"
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "wanze.yaml"
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "flensburg.yaml"
 
 
 def drain(pipeline):

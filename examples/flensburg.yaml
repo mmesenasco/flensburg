@@ -6,7 +6,7 @@
 version: 1
 
 sensor:
-  name: wanze-01
+  name: flensburg-01
   interface: eth0
 
 # raw: one record per packet or connection; summary: one record per source per window; both.
@@ -53,7 +53,7 @@ ports:
         - 20000          # DNP3
 
 udp:
-  # Record only. wanze never answers a UDP packet.
+  # Record only. flensburg never answers a UDP packet.
   enabled: false
   ports: [53, 123, 161, 1900, 11211, 5060, 47808]
 
@@ -74,7 +74,7 @@ opencanary:
   log_path: /var/log/opencanary/opencanary.log
 
 archive:
-  path: /var/lib/wanze/archive
+  path: /var/lib/flensburg/archive
   retention_days: 7
   max_bytes: 2147483648   # 2 GiB
 
@@ -84,10 +84,10 @@ summary:
 feed:
   enabled: true
   port: 8843
-  tls_cert: /etc/wanze/tls/feed.crt
-  tls_key: /etc/wanze/tls/feed.key
+  tls_cert: /etc/flensburg/tls/feed.crt
+  tls_key: /etc/flensburg/tls/feed.key
   # Mutual TLS: only clients with a certificate signed by this CA can query the feed.
-  client_ca: /etc/wanze/tls/clients-ca.crt
+  client_ca: /etc/flensburg/tls/clients-ca.crt
   allow_from: []
 
 push:

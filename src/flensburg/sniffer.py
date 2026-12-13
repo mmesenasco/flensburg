@@ -1,7 +1,7 @@
 """Passive SYN capture.
 
 A raw ``AF_PACKET`` socket in cooked mode (``SOCK_DGRAM``) receives layer-3 packets from one
-interface. The kernel BPF filter in :mod:`wanze.bpf` passes only bare SYNs, so this code never
+interface. The kernel BPF filter in :mod:`flensburg.bpf` passes only bare SYNs, so this code never
 sees established traffic. Each SYN addressed to this host becomes one ``syn`` record, unless its
 destination port is excluded. Nothing is ever sent on this socket.
 """

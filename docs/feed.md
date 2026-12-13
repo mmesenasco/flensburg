@@ -1,6 +1,6 @@
 # The feed
 
-wanze never sends data on its own: consumers **pull** records from a read-only HTTPS feed. The
+flensburg never sends data on its own: consumers **pull** records from a read-only HTTPS feed. The
 sensor therefore needs no route and no credentials towards the consumer's network.
 
 ## Endpoints
@@ -19,19 +19,19 @@ Planned: `/v1/summaries`, `/v1/scanners.txt`.
 
 | Header | Meaning |
 |---|---|
-| `X-Wanze-Next-After` | the value to pass as `after` next time (the last `seq` returned, or your `after` if nothing new) |
-| `X-Wanze-First-Seq` | oldest record still in the archive |
-| `X-Wanze-Last-Seq` | newest record written |
-| `X-Wanze-Gap` | `true` if some records you asked for were already removed by retention |
-| `X-Wanze-Schema` | `wanze/1` |
+| `X-Flensburg-Next-After` | the value to pass as `after` next time (the last `seq` returned, or your `after` if nothing new) |
+| `X-Flensburg-First-Seq` | oldest record still in the archive |
+| `X-Flensburg-Last-Seq` | newest record written |
+| `X-Flensburg-Gap` | `true` if some records you asked for were already removed by retention |
+| `X-Flensburg-Schema` | `flensburg/1` |
 
 ### Reading loop
 
 1. Start with `after=0` (or the last value you stored).
 2. Request `/v1/records?after=<after>&limit=1000`.
-3. Process the lines; store `X-Wanze-Next-After` as the new `after` only after processing.
+3. Process the lines; store `X-Flensburg-Next-After` as the new `after` only after processing.
 4. If the answer was full (`limit` lines), ask again at once; otherwise wait (for example 30 s).
-5. If `X-Wanze-Gap` is `true`, you were away longer than the archive keeps data: note it, it
+5. If `X-Flensburg-Gap` is `true`, you were away longer than the archive keeps data: note it, it
    is not an error.
 
 `/v1/status` also works as a heartbeat: if it stops answering, the sensor is down.

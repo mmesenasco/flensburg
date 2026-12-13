@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # OpenCanary (BSD-3-Clause, https://github.com/thinkst/opencanary) as a separate container.
-# wanze generates its configuration (wanze opencanary-config) and reads its log file; this
+# flensburg generates its configuration (flensburg opencanary-config) and reads its log file; this
 # container has no network output of its own.
 ARG PYTHON=3.13
 
@@ -9,9 +9,9 @@ ARG OPENCANARY_VERSION=0.9.10
 RUN pip wheel --no-cache-dir --wheel-dir /wheels "opencanary==${OPENCANARY_VERSION}"
 
 FROM python:${PYTHON}-slim
-LABEL org.opencontainers.image.title="wanze-opencanary" \
-      org.opencontainers.image.description="OpenCanary decoys for the wanze sensor" \
-      org.opencontainers.image.source="https://github.com/mmesenasco/wanze" \
+LABEL org.opencontainers.image.title="flensburg-opencanary" \
+      org.opencontainers.image.description="OpenCanary decoys for the flensburg sensor" \
+      org.opencontainers.image.source="https://github.com/mmesenasco/flensburg" \
       org.opencontainers.image.licenses="BSD-3-Clause"
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links /wheels opencanary && rm -rf /wheels \

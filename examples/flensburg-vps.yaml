@@ -1,9 +1,9 @@
 # Example configuration for a small VPS (1 vCPU, 1 GB RAM) with a public IPv4 of its own.
-# Same port layout as examples/wanze.yaml; differences are marked with "VPS:".
+# Same port layout as examples/flensburg.yaml; differences are marked with "VPS:".
 version: 1
 
 sensor:
-  name: wanze-vps-01
+  name: flensburg-vps-01
   # VPS: the interface name depends on the provider (eth0, ens6, enp1s0...). Check with: ip -br link
   interface: eth0
 
@@ -40,7 +40,7 @@ opencanary:
   log_path: /var/log/opencanary/opencanary.log
 
 archive:
-  path: /var/lib/wanze/archive
+  path: /var/lib/flensburg/archive
   retention_days: 7
   # VPS: a 10 GB disk leaves room for about 2 GB of archive.
   max_bytes: 2147483648
@@ -48,9 +48,9 @@ archive:
 feed:
   enabled: true
   port: 8843
-  tls_cert: /etc/wanze/tls/feed.crt
-  tls_key: /etc/wanze/tls/feed.key
-  client_ca: /etc/wanze/tls/clients-ca.crt
+  tls_cert: /etc/flensburg/tls/feed.crt
+  tls_key: /etc/flensburg/tls/feed.key
+  client_ca: /etc/flensburg/tls/clients-ca.crt
   # VPS: the feed is reachable from the Internet, so also list the consumer's address here
   # if it is fixed, for example ["203.0.113.25/32"].
   allow_from: []

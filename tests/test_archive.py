@@ -1,8 +1,8 @@
 import os
 import time
 
-from wanze.archive import Archive
-from wanze.records import Record
+from flensburg.archive import Archive
+from flensburg.records import Record
 
 
 def line(seq: int, pad: int = 0) -> str:
@@ -18,7 +18,7 @@ def fill(archive: Archive, first: int, last: int, pad: int = 0) -> None:
 
 
 def seqs(result) -> list[int]:
-    from wanze.archive import seq_of
+    from flensburg.archive import seq_of
     return [seq_of(x) for x in result.lines]
 
 
@@ -51,7 +51,7 @@ def test_resume_after_restart_and_partial_line(tmp_path):
     archive.close()
     segment = next(tmp_path.glob("seg-*.jsonl"))
     with segment.open("ab") as fh:
-        fh.write(b'{"schema":"wanze/1","seq":21,"ts":"trunc')  # crash in the middle of a line
+        fh.write(b'{"schema":"flensburg/1","seq":21,"ts":"trunc')  # crash in the middle of a line
     reopened = Archive(tmp_path, 7, 2**30)
     assert reopened.last_seq == 20 and reopened.next_seq == 21
     reopened.write(line(21))

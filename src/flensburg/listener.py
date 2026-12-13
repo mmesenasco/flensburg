@@ -1,6 +1,6 @@
 """Low-interaction listeners.
 
-On each listener port wanze accepts the connection, reads at most ``read_limit_bytes`` for at
+On each listener port flensburg accepts the connection, reads at most ``read_limit_bytes`` for at
 most ``read_timeout_s``, never answers, and closes. One record per connection: ``payload`` when
 the client sent something, ``connect`` when it did not. Connection counts are limited in total
 and per source; past a limit the connection is closed at once and counted.
