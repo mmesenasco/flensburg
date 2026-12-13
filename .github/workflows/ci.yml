@@ -33,6 +33,7 @@ jobs:
         run: pytest -q -m budget -s
       - run: flensburg check-config examples/flensburg.yaml
       - run: flensburg check-config examples/flensburg-vps.yaml
+      - run: pip install -e ".[console]" && flensburg-console --version
 
   image:
     runs-on: ubuntu-latest
@@ -46,8 +47,13 @@ jobs:
         include:
           - name: flensburg
             context: .
+            file: Dockerfile
           - name: flensburg-opencanary
             context: opencanary
+            file: opencanary/Dockerfile
+          - name: flensburg-console
+            context: .
+            file: Dockerfile.console
     env:
       # Images are pushed only for main (tag "edge") and for version tags; pull requests only build.
       PUBLISH: ${{ github.event_name == 'push' }}
@@ -72,6 +78,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}

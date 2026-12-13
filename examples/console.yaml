@@ -1,0 +1,49 @@
+# Example configuration for Flensburg - Console.
+#
+# The console connects out to each antenna feed (/v1/stream). Nothing connects to the console
+# except the browsers you allow. Paths are as seen inside the container (see
+# examples/console-stack.yaml, which mounts them as Docker secrets).
+title: Flensburg - Console
+
+antennas:
+  - name: vps-toronto
+    url: https://203.0.113.10:8843
+    ca_file: /run/secrets/flensburg_ca
+    client_cert: /run/secrets/flensburg_console_crt
+    client_key: /run/secrets/flensburg_console_key
+    records: all          # all, or summary (one record per source per window)
+    backlog: 2000         # records to load from the antenna at start (0: live only)
+    lat: 43.65            # where the antenna is, to draw where the traffic goes (optional)
+    lon: -79.38
+
+geo:
+  # The free DB-IP Lite city database (CC BY 4.0) is downloaded at start and refreshed monthly.
+  # To use another MaxMind-format database instead, set path (and attribution).
+  download: dbip
+  # path: /data/GeoLite2-City.mmdb
+  # asn_path: /data/GeoLite2-ASN.mmdb
+  # attribution: 'GeoLite2 data by <a href="https://www.maxmind.com">MaxMind</a>'
+
+ioc:
+  # Lists downloaded by the console from their publishers, under their terms.
+  presets: [feodo, spamhaus-drop]
+  feeds: []
+  # A list of your own, or one that needs a key:
+  # feeds:
+  #   - name: my-list
+  #     url: https://lists.example.org/bad-ips.txt
+  #     format: lines
+  #     refresh_h: 6
+  #     header: X-Api-Key
+  #     key_file: /run/secrets/my_list_key
+
+web:
+  port: 8080
+  # Optional basic authentication ("user:hash" lines from `flensburg-console hash-password`).
+  # Without it, publish the console only behind a reverse proxy that authenticates.
+  # users_file: /run/secrets/flensburg_console_users
+  max_clients: 16
+  max_rate: 500
+
+data_dir: /var/lib/flensburg-console
+buffer: 20000

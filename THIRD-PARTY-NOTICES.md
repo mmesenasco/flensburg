@@ -15,6 +15,23 @@ optional components and are never copied into or linked with flensburg.
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | configuration validation |
 | [PyYAML](https://github.com/yaml/pyyaml) | MIT | configuration parsing |
 
+## Console (`flensburg[console]`, image `flensburg-console`)
+
+| Package or file | License | Use |
+|---|---|---|
+| [maxminddb](https://github.com/maxmind/MaxMind-DB-Reader-python) | Apache-2.0 | reading geolocation databases |
+| [Leaflet](https://github.com/Leaflet/Leaflet) 1.9.4, `console/static/vendor/leaflet.*` | BSD-2-Clause, Copyright (c) 2010-2023 Volodymyr Agafonkin, (c) 2010-2011 CloudMade | map |
+| [topojson-client](https://github.com/topojson/topojson-client) 3.1.0, `console/static/vendor/topojson-client.min.js` | ISC, Copyright 2012-2019 Michael Bostock | reading the borders file |
+| [world-atlas](https://github.com/topojson/world-atlas) 2.0.2, `console/static/vendor/countries-110m.json` | ISC, Copyright 2013-2019 Michael Bostock; borders from [Natural Earth](https://www.naturalearthdata.com/) (public domain) | country borders |
+
+Data the console downloads at run time from its publishers, and never redistributes:
+
+| Data | Terms |
+|---|---|
+| [DB-IP Lite](https://db-ip.com/db/lite.php) city and ASN databases | CC BY 4.0; attribution shown on the map |
+| [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/) address list | CC0 |
+| [Spamhaus DROP](https://www.spamhaus.org/drop/) | Spamhaus DROP terms of use |
+
 ## Separate components (not part of the flensburg package)
 
 | Component | License | Use |

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Live stream:** `/v1/stream` sends records as Server-Sent Events as soon as they are stored,
+  resuming from a cursor or `Last-Event-ID`.
+- **Flensburg - Console:** the receiver. A live world map, a port spectrum and waterfall and
+  granular filters for one or more antennas, with geolocation (DB-IP Lite or a MaxMind-format
+  database) and IoC lists (Feodo Tracker, Spamhaus DROP or lists of your own). Image
+  `flensburg-console`; see `docs/console.md`.
+- `make-feed-certs.sh` adds a client to an existing CA without touching the feed certificate.
+
 ## 0.1.0 — 2026-12-13
 
 First release: a complete sensor for Internet background noise, tested on a 1 GB VPS.

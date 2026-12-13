@@ -27,6 +27,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+console = [
+    "maxminddb>=2.5,<4",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
@@ -34,6 +37,7 @@ dev = [
 
 [project.scripts]
 flensburg = "flensburg.cli:main"
+flensburg-console = "flensburg.console.cli:main"
 
 [project.urls]
 Source = "https://github.com/mmesenasco/flensburg"
