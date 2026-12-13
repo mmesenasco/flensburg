@@ -80,6 +80,8 @@ class Pipeline:
         self.observers: list[Callable[[Record], None]] = []
         #: In "summary" mode raw records feed the observers but are not stored.
         self.write_raw = write_raw
+        #: Called with every record and its JSON line after it has been stored.
+        self.on_written: list[Callable[[Record, str], None]] = []
 
     def offer(self, record: Record) -> bool:
         """Queue ``record`` without waiting. Returns ``False`` if it was dropped."""
@@ -113,6 +115,8 @@ class Pipeline:
         for sink in self.sinks:
             sink.write(line)
         self.counters["written"] += 1
+        for callback in self.on_written:
+            callback(record, line)
 
     def drain(self) -> None:
         """Process whatever is still queued (used at shutdown)."""

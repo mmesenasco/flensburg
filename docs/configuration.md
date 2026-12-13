@@ -99,6 +99,9 @@ The feed is on by default and must be protected:
 - set `client_ca` for mutual TLS (recommended), or `tokens_file` with `allow_from`;
 - the feed port must be listed in `ports.exclude`.
 
+`feed.max_streams` (8) limits live streams at once and `feed.stream_buffer` (20000) is the
+number of recent records kept in memory for them.
+
 See [the feed](feed.md) for the endpoints, the reading loop and how to create certificates.
 
 ## Push

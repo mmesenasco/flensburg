@@ -10,6 +10,7 @@ sensor therefore needs no route and no credentials towards the consumer's networ
 | `GET /v1/records?after=<seq>&limit=<n>` | records with `seq` greater than `after`, oldest first, as JSON Lines (`application/x-ndjson`) |
 | `GET /v1/summaries?after=<seq>&limit=<n>` | only `summary` records, same cursor and headers as `/v1/records` |
 | `GET /v1/scanners.txt?window=<w>` | public source addresses seen in the last `w` (`30m`, `24h`, `7d`; default `24h`, at most `7d`), one per line, sorted (`text/plain`, header `X-Flensburg-Count`) |
+| `GET /v1/stream?after=<seq>&kinds=summary` | live stream (Server-Sent Events): the backlog after the cursor, then every record as soon as it is stored |
 | `GET /v1/status` | sensor and archive state, counters (JSON) |
 
 `after` defaults to 0, `limit` to 1000 (at most `feed.max_limit`). Unknown parameters, repeated
@@ -40,6 +41,33 @@ in the archive.
    is not an error.
 
 `/v1/status` also works as a heartbeat: if it stops answering, the sensor is down.
+
+## Live stream
+
+`/v1/stream` is a Server-Sent Events stream (`text/event-stream`), for consumers that show data
+as it happens:
+
+```
+retry: 5000
+
+id: 1842
+event: record
+data: {"schema":"flensburg/1","seq":1842,...}
+
+: keepalive
+```
+
+- Each record is one event with its `seq` as `id`. Browsers' `EventSource` and most SSE
+  clients resend it as `Last-Event-ID` when they reconnect, so nothing is lost; `after=<seq>`
+  does the same explicitly. Without either, the stream starts with new records only.
+- `kinds=summary` streams only summaries.
+- `event: gap` means some requested records had already left the archive.
+- A `: keepalive` comment every 15 s keeps idle connections open through proxies.
+- At most `feed.max_streams` streams at once (8); more are refused with 503. The last
+  `feed.stream_buffer` records (20000) are kept in memory, so live streams do not read the
+  archive; a stream that resumes from further back reads the archive until it catches up.
+
+Access control is the same as for the other endpoints.
 
 ## Access control
 
