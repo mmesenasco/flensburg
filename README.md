@@ -1,6 +1,6 @@
-# wanze
+# flensburg
 
-wanze is a small sensor that listens to Internet background noise: the scans, login attempts
+flensburg is a small sensor that listens to Internet background noise: the scans, login attempts
 and probes that hit every public address all day, on ports where no real service runs.
 
 It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
@@ -49,7 +49,7 @@ push exists for labs and load tests.
 ## Deployment model
 
 ```
-Internet ──► firewall ──(forward all unused TCP ports)──► wanze  (DMZ or VPS)
+Internet ──► firewall ──(forward all unused TCP ports)──► flensburg  (DMZ or VPS)
                                                             ▲
 internal network ── consumer ──(HTTPS, mutual TLS)──────────┘
 ```
@@ -62,21 +62,21 @@ block outbound traffic from the sensor except NTP and DNS.
 
 | Part | Budget |
 |---|---|
-| wanze | 256 MB RAM |
+| flensburg | 256 MB RAM |
 | OpenCanary | 192 MB RAM |
 | archive | 7 days, 2 GB on disk |
 
-Limits live in the code and in the compose file. When a limit is reached wanze drops and
+Limits live in the code and in the compose file. When a limit is reached flensburg drops and
 counts; it never grows without bound.
 
 ## Configuration
 
-See [`examples/wanze.yaml`](examples/wanze.yaml) and [`docs/configuration.md`](docs/configuration.md).
+See [`examples/flensburg.yaml`](examples/flensburg.yaml) and [`docs/configuration.md`](docs/configuration.md).
 
 ```sh
 pip install .
-wanze check-config examples/wanze.yaml
-sudo wanze run examples/wanze.yaml   # or give the process CAP_NET_RAW
+flensburg check-config examples/flensburg.yaml
+sudo flensburg run examples/flensburg.yaml   # or give the process CAP_NET_RAW
 ```
 
 To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
@@ -90,7 +90,7 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 5. OpenCanary container and log reader *(this release)*
 6. Summaries and the address list
 7. Tarpits
-8. Optional push, `wanze replay`, memory budget test in CI
+8. Optional push, `flensburg replay`, memory budget test in CI
 9. Deployment and hardening guides
 
 ## License

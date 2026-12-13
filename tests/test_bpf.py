@@ -3,8 +3,8 @@
 import pytest
 from packetgen import ipv4, ipv6, tcp_header
 
-from wanze import bpf
-from wanze.packets import ETH_P_IP, ETH_P_IPV6
+from flensburg import bpf
+from flensburg.packets import ETH_P_IP, ETH_P_IPV6
 
 
 def run_filter(program, packet: bytes, protocol: int) -> int:

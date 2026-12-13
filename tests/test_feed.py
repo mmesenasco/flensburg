@@ -8,11 +8,11 @@ import urllib.request
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from wanze.archive import Archive
-from wanze.config import FeedConfig
-from wanze.feed import Feed, FeedError, RateLimiter, build_ssl_context, load_tokens
-from wanze.pipeline import Pipeline
-from wanze.records import Record
+from flensburg.archive import Archive
+from flensburg.config import FeedConfig
+from flensburg.feed import Feed, FeedError, RateLimiter, build_ssl_context, load_tokens
+from flensburg.pipeline import Pipeline
+from flensburg.records import Record
 
 TOKEN = "t" * 40
 
@@ -47,16 +47,16 @@ def test_records_with_cursor(tmp_path):
     assert status == 200
     lines = [json.loads(x) for x in body.splitlines()]
     assert [r["seq"] for r in lines] == [11, 12, 13, 14, 15]
-    assert headers["X-Wanze-Next-After"] == "15"
-    assert headers["X-Wanze-Gap"] == "false"
-    assert headers["X-Wanze-Last-Seq"] == "30"
-    assert headers["Server"] == "wanze"
+    assert headers["X-Flensburg-Next-After"] == "15"
+    assert headers["X-Flensburg-Gap"] == "false"
+    assert headers["X-Flensburg-Last-Seq"] == "30"
+    assert headers["Server"] == "flensburg"
     assert headers["Content-Type"].startswith("application/x-ndjson")
 
 
 def test_nothing_new_keeps_cursor(tmp_path):
     status, headers, body = call(make_feed(tmp_path), "GET", "/v1/records?after=30")
-    assert status == 200 and body == b"" and headers["X-Wanze-Next-After"] == "30"
+    assert status == 200 and body == b"" and headers["X-Flensburg-Next-After"] == "30"
 
 
 @pytest.mark.parametrize("query", ["?foo=1", "?after=-1", "?after=abc", "?limit=0",
@@ -71,7 +71,7 @@ def test_status(tmp_path):
     status, _, body = call(make_feed(tmp_path), "GET", "/v1/status")
     data = json.loads(body)
     assert status == 200
-    assert data["schema"] == "wanze/1"
+    assert data["schema"] == "flensburg/1"
     assert data["archive"]["first_seq"] == 1 and data["archive"]["last_seq"] == 30
 
 

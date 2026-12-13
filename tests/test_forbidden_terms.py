@@ -1,4 +1,4 @@
-"""wanze is a general-purpose tool. Some names must never appear in this repository.
+"""flensburg is a general-purpose tool. Some names must never appear in this repository.
 
 The test compares SHA-256 hashes of every word in tracked text files with a short list, so the
 words themselves never have to be written here.
@@ -15,8 +15,9 @@ FORBIDDEN_SHA256 = {
     "bd4061c1bccb0b8049423aa8f83ce71647fb04cac28d0cdb4a5990a08a38540b",
     "381e0e8ba93f998c90d9514b3dce9062b83cfbdcd8ee5c5ded568d01d28e8fa3",
     "296b94993766554d5561fb97fa9910c12c40bba9ed955deeae95191145bb29c6",
-    # former project name, dropped to avoid confusion with an existing company
+    # former project names
     "6c1010945aca46b2956b00b64ad03b8c657d4daada5f5ef8edc5e3b0700c3b77",
+    "80725772986ede112b8e8bef99b2669106fbe251b8ad8952a52e7f60d7950ff2",
 }
 
 #: Lengths of the forbidden terms, so they are also caught inside longer words.
@@ -36,8 +37,9 @@ def _has_forbidden(word: str) -> bool:
 
 def test_detector_works():
     assert _has_forbidden("x" + "see" + "tact" + "y")
-    assert not _has_forbidden("wanze")
+    assert not _has_forbidden("flensburg")
     assert _has_forbidden("me" + "tox")
+    assert _has_forbidden("wan" + "ze")
 
 
 def _tracked_files() -> list[Path]:

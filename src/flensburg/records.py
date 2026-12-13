@@ -1,4 +1,4 @@
-"""Output records in the ``wanze/1`` format."""
+"""Output records in the ``flensburg/1`` format."""
 
 from __future__ import annotations
 

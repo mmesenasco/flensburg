@@ -8,5 +8,5 @@ dist/
 .ruff_cache/
 .coverage
 tls/
-wanze.yaml
-!examples/wanze.yaml
+flensburg.yaml
+!examples/flensburg.yaml

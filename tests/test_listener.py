@@ -4,9 +4,9 @@ import socket
 
 import pytest
 
-from wanze.config import ListenerConfig
-from wanze.listener import ListenerError, Listeners
-from wanze.pipeline import Pipeline
+from flensburg.config import ListenerConfig
+from flensburg.listener import ListenerError, Listeners
+from flensburg.pipeline import Pipeline
 
 
 def free_port() -> int:

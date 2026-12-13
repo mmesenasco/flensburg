@@ -1,8 +1,8 @@
 """A classic BPF filter that lets only bare TCP SYN packets reach user space.
 
-The kernel runs this program on every packet before wanze sees it, so the Python side never
+The kernel runs this program on every packet before flensburg sees it, so the Python side never
 has to look at established traffic (tarpits, the feed, OpenCanary). Offsets start at the network
-header because wanze reads from an ``AF_PACKET``/``SOCK_DGRAM`` socket; the link-layer protocol
+header because flensburg reads from an ``AF_PACKET``/``SOCK_DGRAM`` socket; the link-layer protocol
 comes from the kernel's ancillary data (``SKF_AD_PROTOCOL``).
 
 The program, in tcpdump-like notation::

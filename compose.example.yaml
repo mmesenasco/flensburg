@@ -1,12 +1,12 @@
 # Example stack. The limits below are the resource budget the project is built to
 # (1 GB of RAM for the whole host).
 #
-# Before the first start, generate the OpenCanary configuration from wanze.yaml:
-#   docker compose run --rm --no-deps -T wanze opencanary-config /etc/wanze/wanze.yaml > opencanary.conf
+# Before the first start, generate the OpenCanary configuration from flensburg.yaml:
+#   docker compose run --rm --no-deps -T flensburg opencanary-config /etc/flensburg/flensburg.yaml > opencanary.conf
 services:
-  wanze:
-    image: ghcr.io/mmesenasco/wanze:edge   # built from main; use a version tag once released
-    # Host networking: wanze sees the real source addresses and every forwarded port.
+  flensburg:
+    image: ghcr.io/mmesenasco/flensburg:edge   # built from main; use a version tag once released
+    # Host networking: flensburg sees the real source addresses and every forwarded port.
     network_mode: host
     restart: unless-stopped
     read_only: true
@@ -23,14 +23,14 @@ services:
     cpus: 1.0
     pids_limit: 128
     volumes:
-      - ./wanze.yaml:/etc/wanze/wanze.yaml:ro
-      - ./tls:/etc/wanze/tls:ro
-      - wanze-archive:/var/lib/wanze
+      - ./flensburg.yaml:/etc/flensburg/flensburg.yaml:ro
+      - ./tls:/etc/flensburg/tls:ro
+      - flensburg-archive:/var/lib/flensburg
       - opencanary-log:/var/log/opencanary:ro
-    command: ["run", "/etc/wanze/wanze.yaml"]
+    command: ["run", "/etc/flensburg/flensburg.yaml"]
 
   opencanary:
-    image: ghcr.io/mmesenasco/wanze-opencanary:edge
+    image: ghcr.io/mmesenasco/flensburg-opencanary:edge
     network_mode: host
     restart: unless-stopped
     read_only: true
@@ -50,5 +50,5 @@ services:
       - opencanary-log:/var/log/opencanary
 
 volumes:
-  wanze-archive:
+  flensburg-archive:
   opencanary-log:

@@ -26,7 +26,7 @@ umask 077
 
 if [ ! -f ca.key ]; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days "$DAYS_CA" \
-    -subj "/CN=wanze feed CA" -keyout ca.key -out clients-ca.crt \
+    -subj "/CN=flensburg feed CA" -keyout ca.key -out clients-ca.crt \
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
 fi

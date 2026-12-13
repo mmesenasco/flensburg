@@ -7,9 +7,9 @@ import threading
 import pytest
 from packetgen import ipv4, tcp_header
 
-from wanze.packets import ETH_P_IP
-from wanze.pipeline import FileSink, Pipeline, StreamSink
-from wanze.sniffer import PACKET_HOST, CaptureError, SynSniffer, open_socket
+from flensburg.packets import ETH_P_IP
+from flensburg.pipeline import FileSink, Pipeline, StreamSink
+from flensburg.sniffer import PACKET_HOST, CaptureError, SynSniffer, open_socket
 
 PACKET_OUTGOING = 4
 
@@ -30,7 +30,7 @@ def test_syn_becomes_a_record():
     sniffer.handle(ipv4(tcp_header(dst_port=23)), address())
     record = pipeline.queue.get_nowait()
     data = record.to_dict()
-    assert data["schema"] == "wanze/1"
+    assert data["schema"] == "flensburg/1"
     assert data["kind"] == "syn" and data["proto"] == "tcp"
     assert (data["src_ip"], data["dst_port"], data["sensor"]) == ("198.51.100.7", 23,
                                                                   "test-sensor")

@@ -2,7 +2,7 @@ import struct
 
 import pytest
 
-from wanze.protocols import classify, printable, redact
+from flensburg.protocols import classify, printable, redact
 
 
 def client_hello(sni=b"example.org", alpn=b"h2"):

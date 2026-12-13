@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from wanze.cli import main
-from wanze.config import Config, ConfigError, HandlerKind, load_config, parse_port_spec
+from flensburg.cli import main
+from flensburg.config import Config, ConfigError, HandlerKind, load_config, parse_port_spec
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "wanze.yaml"
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "flensburg.yaml"
 
 FEED_OK = {
     "port": 8843,
@@ -159,7 +159,7 @@ def test_load_config_errors(tmp_path):
 
 
 def test_vps_example_is_valid():
-    c = load_config(EXAMPLE.with_name("wanze-vps.yaml"))
+    c = load_config(EXAMPLE.with_name("flensburg-vps.yaml"))
     assert 52022 in c.ports.exclude and c.ports.handler_for(22).style.value == "ssh"
     assert not c.debug_output.enabled and c.feed.client_ca is not None
 
