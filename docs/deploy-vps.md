@@ -102,9 +102,13 @@ curl -fsSL -o flensburg.yaml https://raw.githubusercontent.com/mmesenasco/flensb
 # root without the capability to read files owned by others
 sudo chown -R root:root tls && sudo chmod 600 tls/feed.key
 ip -br link                       # set sensor.interface in flensburg.yaml to the public interface
+# Docker replaces a missing file with an EMPTY DIRECTORY when it mounts it: check first.
+ls -l flensburg.yaml tls/feed.crt tls/feed.key tls/clients-ca.crt
 docker compose -f compose.example.yaml run --rm --no-deps flensburg check-config /etc/flensburg/flensburg.yaml
+# Write to a temporary file, so an error never leaves an empty opencanary.conf behind.
 docker compose -f compose.example.yaml run --rm --no-deps -T flensburg \
-  opencanary-config /etc/flensburg/flensburg.yaml > opencanary.conf
+  opencanary-config /etc/flensburg/flensburg.yaml > opencanary.conf.new \
+  && mv opencanary.conf.new opencanary.conf
 docker compose -f compose.example.yaml up -d
 ```
 
@@ -112,6 +116,16 @@ The compose file runs flensburg with a read-only filesystem, every capability dr
 `NET_RAW` and `NET_BIND_SERVICE`, `no-new-privileges`, and a 256 MB memory limit. The process is
 root inside the container because Docker gives added capabilities only to root; without the
 other capabilities that root cannot read or change files it does not own.
+
+### If a container keeps restarting
+
+| Log line | Cause and fix |
+|---|---|
+| `cannot read /etc/flensburg/flensburg.yaml: Is a directory` | `flensburg.yaml` was missing when the stack started, and Docker created a directory in its place. `docker compose down`, `rmdir flensburg.yaml` (and any other empty directory created the same way, such as `tls`), put the real file there, start again. |
+| `Failed to decode json from /etc/opencanaryd/opencanary.conf` | `opencanary.conf` is empty or not JSON. Generate it again as above. |
+| `cannot capture on 'eth0'` | wrong interface name: check `ip -br link` and set `sensor.interface`. |
+| `cannot listen on port N` | another service uses that port (often SSH on 22): move the service, or exclude the port. |
+| `cannot load the feed certificates` | missing files in `tls/`, or not owned by root: `chown -R root:root tls`. |
 
 ## 7. Check that it works
 
