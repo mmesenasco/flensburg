@@ -31,6 +31,17 @@ MIN_TOKEN_LENGTH = 32
 RATE_TABLE_SIZE = 1024
 
 
+def parse_window(text: str) -> int | None:
+    """``30m``, ``24h`` or ``7d`` in seconds; ``None`` if invalid or longer than 7 days."""
+    if len(text) < 2 or len(text) > 6 or not text[:-1].isdigit():
+        return None
+    unit = {"m": 60, "h": 3600, "d": 86400}.get(text[-1])
+    if unit is None:
+        return None
+    seconds = int(text[:-1]) * unit
+    return seconds if 0 < seconds <= 7 * 86400 else None
+
+
 class FeedError(Exception):
     """The feed cannot start with this configuration."""
 
@@ -90,7 +101,8 @@ def _error(status: int, message: str) -> web.Response:
 
 class Feed:
     def __init__(self, cfg: FeedConfig, archive: Archive, pipeline: Pipeline,
-                 tokens: list[bytes] | None = None, opencanary: Any = None) -> None:
+                 tokens: list[bytes] | None = None, opencanary: Any = None,
+                 scanners: Any = None) -> None:
         self.cfg = cfg
         self.archive = archive
         self.pipeline = pipeline
@@ -99,12 +111,15 @@ class Feed:
         self.limiter = RateLimiter(cfg.requests_per_minute)
         self.started = time.monotonic()
         self.opencanary = opencanary
+        self.scanners = scanners
 
     # -- application ------------------------------------------------------------------------
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._guard], client_max_size=1024)
         app.router.add_get("/v1/records", self.records, allow_head=False)
+        app.router.add_get("/v1/summaries", self.summaries, allow_head=False)
+        app.router.add_get("/v1/scanners.txt", self.scanners_txt, allow_head=False)
         app.router.add_get("/v1/status", self.status, allow_head=False)
         app.on_response_prepare.append(self._headers)
         return app
@@ -171,12 +186,35 @@ class Feed:
         return values
 
     async def records(self, request: web.Request) -> web.StreamResponse:
+        return await self._serve_records(request, None)
+
+    async def summaries(self, request: web.Request) -> web.StreamResponse:
+        return await self._serve_records(request, (b"summary",))
+
+    async def scanners_txt(self, request: web.Request) -> web.Response:
+        unknown = set(request.query) - {"window"}
+        if unknown:
+            raise web.HTTPBadRequest(reason=f"unknown parameter: {sorted(unknown)[0][:32]}")
+        raw = request.query.getall("window", ["24h"])
+        seconds = parse_window(raw[0]) if len(raw) == 1 else None
+        if seconds is None:
+            raise web.HTTPBadRequest(reason="window must be like 30m, 24h or 7d (at most 7d)")
+        if self.scanners is None:
+            raise web.HTTPNotFound(reason="scanner list not available")
+        addresses = self.scanners.since(time.time() - seconds)
+        self.pipeline.counters["feed_scanners_served"] += len(addresses)
+        body = "".join(a + "\n" for a in addresses)
+        return web.Response(text=body, content_type="text/plain",
+                            headers={"X-Flensburg-Count": str(len(addresses))})
+
+    async def _serve_records(self, request: web.Request,
+                             kinds: tuple[bytes, ...] | None) -> web.StreamResponse:
         query = self._query(request, {"after", "limit"})
         after = query.get("after", 0)
         limit = query.get("limit", DEFAULT_LIMIT)
         if not 1 <= limit <= self.cfg.max_limit:
             raise web.HTTPBadRequest(reason=f"limit must be between 1 and {self.cfg.max_limit}")
-        result = await asyncio.to_thread(self.archive.read, after, limit)
+        result = await asyncio.to_thread(self.archive.read, after, limit, kinds)
         last_returned = after
         if result.lines:
             last_returned = seq_of(result.lines[-1]) or after

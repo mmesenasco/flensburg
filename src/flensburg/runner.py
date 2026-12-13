@@ -7,16 +7,18 @@ import contextlib
 import json
 import signal
 import sys
+import time
 
 from . import __version__
 from .archive import Archive
-from .config import Config, HandlerKind
+from .config import Config, HandlerKind, Mode
 from .feed import Feed, FeedError, build_ssl_context, load_tokens
 from .listener import ListenerError, Listeners
 from .opencanary import LogFollower
 from .pipeline import FileSink, Pipeline, Sink, StreamSink
 from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
+from .summary import ScannerTable, Summarizer
 
 RETENTION_INTERVAL_S = 60
 
@@ -58,11 +60,25 @@ async def _retention(archive: Archive, pipeline: Pipeline) -> None:
             pipeline.counters["archive_segments_removed"] += removed
 
 
+async def _rebuild_scanners(scanners: ScannerTable, archive: Archive,
+                            pipeline: Pipeline) -> None:
+    """Refill the scanner list from the archived summaries, off the event loop."""
+    previous = ScannerTable()
+    loaded = await asyncio.to_thread(previous.rebuild, archive, time.time())
+    scanners.merge(previous)
+    pipeline.counters["scanners_loaded_from_archive"] += loaded
+    await asyncio.Event().wait()
+
+
 async def run(cfg: Config) -> None:
     archive = open_archive(cfg)
     sinks: list[Sink] = [archive, *build_debug_sinks(cfg)]
     pipeline = Pipeline(cfg.sensor.name, cfg.budget.queue_max, sinks,
-                        Sequencer(archive.next_seq))
+                        Sequencer(archive.next_seq), write_raw=cfg.mode is not Mode.SUMMARY)
+    scanners = ScannerTable()
+    summarizer = Summarizer(pipeline, cfg.summary.window_s, cfg.summary.max_sources,
+                            cfg.summary.max_ports, scanners, emit=cfg.mode is not Mode.RAW)
+    pipeline.observers.append(summarizer.observe)
     sniffer = SynSniffer(pipeline, cfg.ports.exclude)
 
     follower = None
@@ -79,7 +95,7 @@ async def run(cfg: Config) -> None:
         except FeedError as exc:
             archive.close()
             raise StartupError(str(exc)) from exc
-        feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower)
+        feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower, scanners=scanners)
         feed_task = asyncio.create_task(feed.serve(ssl_context), name="feed")
 
     stop = asyncio.Event()
@@ -92,6 +108,8 @@ async def run(cfg: Config) -> None:
         asyncio.create_task(sniffer.run(cfg.sensor.interface), name="sniffer"),
         asyncio.create_task(pipeline.run_writer(), name="writer"),
         asyncio.create_task(_retention(archive, pipeline), name="retention"),
+        asyncio.create_task(summarizer.run(), name="summaries"),
+        asyncio.create_task(_rebuild_scanners(scanners, archive, pipeline), name="rebuild"),
     ]
     if feed_task is not None:
         tasks.append(feed_task)
@@ -108,7 +126,7 @@ async def run(cfg: Config) -> None:
     stopper = asyncio.create_task(stop.wait(), name="stop")
 
     _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface,
-         next_seq=archive.next_seq, listener_ports=len(listener_ports),
+         next_seq=archive.next_seq, listener_ports=len(listener_ports), mode=cfg.mode.value,
          feed=f"{cfg.feed.host}:{cfg.feed.port}" if cfg.feed.enabled else None)
     try:
         done, _ = await asyncio.wait([*tasks, stopper], return_when=asyncio.FIRST_COMPLETED)
@@ -123,11 +141,10 @@ async def run(cfg: Config) -> None:
             task.cancel()
         await asyncio.gather(*tasks, stopper, return_exceptions=True)
         # Write what is still queued, then close the files.
-        while not pipeline.queue.empty():
-            line = pipeline.queue.get_nowait().to_json()
-            for sink in pipeline.sinks:
-                sink.write(line)
-            pipeline.counters["written"] += 1
+        pipeline.drain()
+        if summarizer.emit:
+            summarizer.close_window()  # the partial window is not lost at shutdown
+            pipeline.drain()
         pipeline.close()
         sys.stderr.write(pipeline.stats_line() + "\n")
         _log("stop")

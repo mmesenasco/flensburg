@@ -65,6 +65,8 @@ usernames and passwords (off by default). See [OpenCanary decoys](opencanary.md)
 | `archive` | `retention_days` | 7 |
 | | `max_bytes` | 2 GiB |
 | `summary` | `window_s` | 300 |
+| | `max_sources` | 50000 |
+| | `max_ports` | 64 |
 | `budget` | `memory_mb` | 256 |
 | | `queue_max` | 50000 |
 | | `stats_interval_s` | 60 |
@@ -83,6 +85,21 @@ See [the feed](feed.md) for the endpoints, the reading loop and how to create ce
 
 Off by default. When enabled, `url` must use `https://`. `max_rate: 0` removes the rate limit and
 is meant for load tests from a lab machine, not from a DMZ.
+
+## Mode and summaries
+
+`mode` decides what is stored and served:
+
+| `mode` | stored |
+|---|---|
+| `raw` | every record; no summaries |
+| `summary` | only one `summary` record per source per `summary.window_s` (default 300 s) |
+| `both` (default) | both |
+
+Summaries are aligned to the clock and also written at shutdown, so a partial window is not
+lost. One window tracks at most `summary.max_sources` sources (50000); further ones are counted
+(`summary_sources_untracked`). The scanner list behind `/v1/scanners.txt` is kept in every
+mode.
 
 ## Archive
 

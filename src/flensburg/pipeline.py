@@ -11,6 +11,7 @@ import contextlib
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, TextIO
 
@@ -69,12 +70,16 @@ class FileSink:
 
 class Pipeline:
     def __init__(self, sensor: str, queue_max: int, sinks: list[Sink],
-                 sequencer: Sequencer | None = None) -> None:
+                 sequencer: Sequencer | None = None, write_raw: bool = True) -> None:
         self.sensor = sensor
         self.queue: asyncio.Queue[Record] = asyncio.Queue(maxsize=queue_max)
         self.sinks = sinks
         self.sequencer = sequencer or Sequencer()
         self.counters: Counter[str] = Counter()
+        #: Called with every record before it is written (summaries, scanner list...).
+        self.observers: list[Callable[[Record], None]] = []
+        #: In "summary" mode raw records feed the observers but are not stored.
+        self.write_raw = write_raw
 
     def offer(self, record: Record) -> bool:
         """Queue ``record`` without waiting. Returns ``False`` if it was dropped."""
@@ -91,14 +96,28 @@ class Pipeline:
         last_flush = loop.time()
         while True:
             record = await self.queue.get()
-            line = record.to_json()
-            for sink in self.sinks:
-                sink.write(line)
-            self.counters["written"] += 1
+            self.process(record)
             if loop.time() - last_flush >= flush_interval or self.queue.empty():
                 for sink in self.sinks:
                     sink.flush()
                 last_flush = loop.time()
+
+    def process(self, record: Record) -> None:
+        """Show ``record`` to the observers, then write it unless raw records are not kept."""
+        for observer in self.observers:
+            observer(record)
+        if record.kind != "summary" and not self.write_raw:
+            self.counters["raw_not_stored"] += 1
+            return
+        line = record.to_json()
+        for sink in self.sinks:
+            sink.write(line)
+        self.counters["written"] += 1
+
+    def drain(self) -> None:
+        """Process whatever is still queued (used at shutdown)."""
+        while not self.queue.empty():
+            self.process(self.queue.get_nowait())
 
     def close(self) -> None:
         for sink in self.sinks:
