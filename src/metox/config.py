@@ -1,0 +1,365 @@
+"""Configuration model and validation.
+
+The configuration is a single YAML file. Unknown keys are rejected, every limit has a safe
+default, and each TCP port has at most one handler. Validation errors are meant to be read by a
+person, so they name the offending port or field.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+PORT_MIN = 1
+PORT_MAX = 65535
+
+# OpenCanary modules metox may enable. UDP-based modules (ntp, snmp, tftp, sip over UDP) are left
+# out on purpose: they answer, and an answering UDP service can be abused for amplification.
+# The portscan module is left out because the metox SYN sniffer replaces it.
+OPENCANARY_TCP_MODULES = frozenset(
+    {"ftp", "telnet", "mssql", "mysql", "rdp", "vnc", "redis", "http", "httpproxy", "git", "ssh"}
+)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def parse_port_spec(value: Any) -> list[int]:
+    """Turn ``22``, ``"8000-8010"`` or a list of those into a sorted list of ports."""
+    items = value if isinstance(value, list) else [value]
+    ports: set[int] = set()
+    for item in items:
+        if isinstance(item, bool):
+            raise ValueError(f"invalid port {item!r}")
+        if isinstance(item, int):
+            lo = hi = item
+        elif isinstance(item, str) and item.strip():
+            text = item.strip()
+            if "-" in text:
+                left, _, right = text.partition("-")
+                if not (left.strip().isdigit() and right.strip().isdigit()):
+                    raise ValueError(f"invalid port range {item!r}")
+                lo, hi = int(left), int(right)
+            elif text.isdigit():
+                lo = hi = int(text)
+            else:
+                raise ValueError(f"invalid port {item!r}")
+        else:
+            raise ValueError(f"invalid port {item!r}")
+        if lo > hi:
+            raise ValueError(f"invalid port range {item!r}: start is after end")
+        if lo < PORT_MIN or hi > PORT_MAX:
+            raise ValueError(f"port out of range {item!r} (allowed {PORT_MIN}-{PORT_MAX})")
+        ports.update(range(lo, hi + 1))
+    return sorted(ports)
+
+
+PortList = Annotated[list[int], Field(min_length=1)]
+
+
+class HandlerKind(StrEnum):
+    TARPIT = "tarpit"
+    OPENCANARY = "opencanary"
+    LISTENER = "listener"
+    SYN = "syn"
+
+
+class TarpitStyle(StrEnum):
+    SSH = "ssh"
+    HTTP = "http"
+    SMTP = "smtp"
+    BANNER = "banner"
+
+
+class PortRule(_Strict):
+    """One handler for one or more TCP ports."""
+
+    ports: PortList
+    handler: HandlerKind
+    style: TarpitStyle | None = None
+    module: str | None = None
+
+    @field_validator("ports", mode="before")
+    @classmethod
+    def _ports(cls, v: Any) -> list[int]:
+        return parse_port_spec(v)
+
+    @model_validator(mode="after")
+    def _options_match_handler(self) -> PortRule:
+        where = f"ports {_fmt_ports(self.ports)}"
+        if self.handler is HandlerKind.TARPIT:
+            if self.style is None:
+                raise ValueError(f"{where}: a tarpit needs a style ({', '.join(TarpitStyle)})")
+        elif self.style is not None:
+            raise ValueError(f"{where}: 'style' only applies to the tarpit handler")
+
+        if self.handler is HandlerKind.OPENCANARY:
+            if self.module is None:
+                raise ValueError(f"{where}: an opencanary rule needs a module")
+            if self.module not in OPENCANARY_TCP_MODULES:
+                allowed = ", ".join(sorted(OPENCANARY_TCP_MODULES))
+                raise ValueError(f"{where}: unknown or disallowed module {self.module!r} "
+                                 f"(allowed: {allowed})")
+            if len(self.ports) != 1:
+                raise ValueError(f"{where}: an opencanary module listens on exactly one port")
+        elif self.module is not None:
+            raise ValueError(f"{where}: 'module' only applies to the opencanary handler")
+        return self
+
+
+class PortsConfig(_Strict):
+    #: Ports of real services on the same public address. They are never handled or recorded.
+    exclude: list[int] = Field(default_factory=list)
+    #: What happens on every forwarded port that no rule names.
+    default_handler: Literal["syn"] = "syn"
+    rules: list[PortRule] = Field(default_factory=list)
+
+    @field_validator("exclude", mode="before")
+    @classmethod
+    def _exclude(cls, v: Any) -> list[int]:
+        return parse_port_spec(v) if v not in (None, []) else []
+
+    @model_validator(mode="after")
+    def _one_handler_per_port(self) -> PortsConfig:
+        owner: dict[int, int] = {}
+        excluded = set(self.exclude)
+        for index, rule in enumerate(self.rules):
+            for port in rule.ports:
+                if port in excluded:
+                    raise ValueError(f"port {port} is excluded but rule #{index + 1} handles it")
+                if port in owner:
+                    raise ValueError(
+                        f"port {port} has two handlers (rules #{owner[port] + 1} and #{index + 1})"
+                    )
+                owner[port] = index
+        return self
+
+    def handler_for(self, port: int) -> PortRule | None:
+        """Return the rule for ``port``, or ``None`` for excluded and SYN-only ports."""
+        for rule in self.rules:
+            if port in rule.ports:
+                return rule
+        return None
+
+
+class UdpConfig(_Strict):
+    """UDP is record-only: metox never answers a UDP packet."""
+
+    enabled: bool = False
+    ports: list[int] = Field(default_factory=list)
+
+    @field_validator("ports", mode="before")
+    @classmethod
+    def _ports(cls, v: Any) -> list[int]:
+        return parse_port_spec(v) if v not in (None, []) else []
+
+
+class TarpitConfig(_Strict):
+    max_connections: int = Field(512, ge=1, le=10_000)
+    max_per_source: int = Field(4, ge=1, le=100)
+    max_duration_s: int = Field(3600, ge=10, le=86_400)
+    interval_s: float = Field(10.0, ge=0.5, le=300)
+    #: Upper bound on bytes per second sent by all tarpits together.
+    max_bytes_per_s: int = Field(8192, ge=64, le=10_000_000)
+
+
+class ListenerConfig(_Strict):
+    read_limit_bytes: int = Field(2048, ge=64, le=65_536)
+    read_timeout_s: float = Field(10.0, ge=1, le=120)
+    max_connections: int = Field(256, ge=1, le=10_000)
+    max_per_source: int = Field(8, ge=1, le=100)
+    #: Record usernames and passwords that clients try. Off unless the operator turns it on.
+    capture_credentials: bool = False
+
+
+class OpenCanaryConfig(_Strict):
+    enabled: bool = False
+    #: OpenCanary's JSON log file, shared read-only with metox.
+    log_path: Path = Path("/var/log/opencanary/opencanary.log")
+    #: How long the log may stay silent before the status reports it as stale.
+    stale_after_s: int = Field(3600, ge=60)
+
+
+class ArchiveConfig(_Strict):
+    path: Path = Path("/var/lib/metox/archive")
+    retention_days: int = Field(7, ge=1, le=90)
+    max_bytes: int = Field(2 * 1024**3, ge=16 * 1024**2)
+
+
+class SummaryConfig(_Strict):
+    window_s: int = Field(300, ge=60, le=86_400)
+
+
+class FeedConfig(_Strict):
+    enabled: bool = True
+    host: str = "0.0.0.0"  # noqa: S104 - the firewall decides who reaches it
+    port: int = Field(8843, ge=PORT_MIN, le=PORT_MAX)
+    tls_cert: Path | None = None
+    tls_key: Path | None = None
+    #: CA that signs client certificates. Setting it turns on mutual TLS.
+    client_ca: Path | None = None
+    #: File with one bearer token per line.
+    tokens_file: Path | None = None
+    #: Addresses or networks allowed to query the feed. Empty means any.
+    allow_from: list[str] = Field(default_factory=list)
+    max_limit: int = Field(5000, ge=1, le=100_000)
+    requests_per_minute: int = Field(120, ge=1, le=10_000)
+
+    @field_validator("allow_from")
+    @classmethod
+    def _networks(cls, v: list[str]) -> list[str]:
+        for item in v:
+            try:
+                ipaddress.ip_network(item, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"allow_from: {item!r} is not an address or network") from exc
+        return v
+
+    @model_validator(mode="after")
+    def _secure_by_default(self) -> FeedConfig:
+        if not self.enabled:
+            return self
+        if (self.tls_cert is None) != (self.tls_key is None):
+            raise ValueError("feed: tls_cert and tls_key go together")
+        if self.tls_cert is None:
+            raise ValueError("feed: TLS is required (set tls_cert and tls_key)")
+        if self.client_ca is None and self.tokens_file is None:
+            raise ValueError("feed: set client_ca (mutual TLS) or tokens_file, or both")
+        if self.client_ca is None and not self.allow_from:
+            raise ValueError("feed: with tokens only, allow_from must list who may query the feed")
+        return self
+
+
+class PushConfig(_Strict):
+    """Optional push to a webhook. Meant for labs; from a DMZ, prefer the pull feed."""
+
+    enabled: bool = False
+    url: str | None = None
+    token_file: Path | None = None
+    ca_file: Path | None = None
+    batch_size: int = Field(500, ge=1, le=50_000)
+    #: Records per second; 0 means no limit (load tests only).
+    max_rate: int = Field(1000, ge=0)
+
+    @model_validator(mode="after")
+    def _needs_https(self) -> PushConfig:
+        if self.enabled:
+            if not self.url:
+                raise ValueError("push: url is required when push is enabled")
+            if not self.url.startswith("https://"):
+                raise ValueError("push: url must use https://")
+        return self
+
+
+class Mode(StrEnum):
+    RAW = "raw"
+    SUMMARY = "summary"
+    BOTH = "both"
+
+
+class BudgetConfig(_Strict):
+    #: Memory the metox process may use. Past it, metox drops and counts instead of growing.
+    memory_mb: int = Field(256, ge=64, le=8192)
+    queue_max: int = Field(50_000, ge=1000, le=5_000_000)
+
+
+class SensorConfig(_Strict):
+    name: str = Field("metox", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    interface: str = Field("eth0", min_length=1, max_length=15)
+
+
+class Config(_Strict):
+    version: Literal[1] = 1
+    sensor: SensorConfig = Field(default_factory=SensorConfig)
+    mode: Mode = Mode.BOTH
+    ports: PortsConfig = Field(default_factory=PortsConfig)
+    udp: UdpConfig = Field(default_factory=UdpConfig)
+    tarpit: TarpitConfig = Field(default_factory=TarpitConfig)
+    listener: ListenerConfig = Field(default_factory=ListenerConfig)
+    opencanary: OpenCanaryConfig = Field(default_factory=OpenCanaryConfig)
+    archive: ArchiveConfig = Field(default_factory=ArchiveConfig)
+    summary: SummaryConfig = Field(default_factory=SummaryConfig)
+    feed: FeedConfig = Field(default_factory=FeedConfig)
+    push: PushConfig = Field(default_factory=PushConfig)
+    budget: BudgetConfig = Field(default_factory=BudgetConfig)
+
+    @model_validator(mode="after")
+    def _cross_checks(self) -> Config:
+        uses_canary = any(r.handler is HandlerKind.OPENCANARY for r in self.ports.rules)
+        if uses_canary and not self.opencanary.enabled:
+            raise ValueError("ports: opencanary rules are set but opencanary.enabled is false")
+        if self.feed.enabled and self.ports.handler_for(self.feed.port) is not None:
+            raise ValueError(f"feed: port {self.feed.port} is also a handler port")
+        if self.feed.enabled and self.feed.port not in self.ports.exclude:
+            raise ValueError(
+                f"feed: add port {self.feed.port} to ports.exclude, so the feed is never "
+                "recorded as a scan and the firewall forward can leave it out"
+            )
+        if not self.feed.enabled and not self.push.enabled:
+            raise ValueError("enable the feed, push, or both: otherwise nothing leaves the sensor")
+        return self
+
+
+class ConfigError(Exception):
+    """The configuration file could not be read or is not valid."""
+
+
+def load_config(path: str | Path) -> Config:
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: the top level must be a mapping")
+    if "feed" not in data:
+        raise ConfigError(f"{path}: a 'feed' section is required (or set feed.enabled: false)")
+    try:
+        return Config.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(f"{path}:\n{format_errors(exc)}") from exc
+
+
+def format_errors(exc: ValidationError) -> str:
+    """One readable line per problem: ``ports.rules.0: a tarpit needs a style``."""
+    lines = []
+    for err in exc.errors():
+        where = ".".join(str(part) for part in err["loc"]) or "(top level)"
+        msg = err["msg"].removeprefix("Value error, ")
+        lines.append(f"  {where}: {msg}")
+    return "\n".join(lines)
+
+
+def _fmt_ports(ports: list[int]) -> str:
+    """Compact form for messages: ``22,25,8000-8010``."""
+    if not ports:
+        return ""
+    parts: list[str] = []
+    start = prev = ports[0]
+    for port in ports[1:]:
+        if port == prev + 1:
+            prev = port
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = port
+    parts.append(str(start) if start == prev else f"{start}-{prev}")
+    return ",".join(parts)
