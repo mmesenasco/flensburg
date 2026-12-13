@@ -1,0 +1,84 @@
+"""The kernel filter, checked with a small interpreter of the classic BPF subset it uses."""
+
+import pytest
+from packetgen import ipv4, ipv6, tcp_header
+
+from wanze import bpf
+from wanze.packets import ETH_P_IP, ETH_P_IPV6
+
+
+def run_filter(program, packet: bytes, protocol: int) -> int:
+    a = x = 0
+    pc = 0
+    ad_protocol = (bpf.SKF_AD_OFF + bpf.SKF_AD_PROTOCOL) & 0xFFFFFFFF
+
+    def load(offset, size):
+        if offset + size > len(packet):
+            raise IndexError
+        return int.from_bytes(packet[offset:offset + size], "big")
+
+    try:
+        while True:
+            code, jt, jf, k = program[pc]
+            pc += 1
+            if code == bpf._LD_W_ABS:
+                a = protocol if k == ad_protocol else load(k, 4)
+            elif code == bpf._LD_H_ABS:
+                a = load(k, 2)
+            elif code == bpf._LD_B_ABS:
+                a = load(k, 1)
+            elif code == bpf._LD_B_IND:
+                a = load(x + k, 1)
+            elif code == bpf._LDX_B_MSH:
+                x = 4 * (load(k, 1) & 0x0F)
+            elif code == bpf._ALU_AND_K:
+                a &= k
+            elif code == bpf._JMP_JEQ_K:
+                pc += jt if a == k else jf
+            elif code == bpf._JMP_JSET_K:
+                pc += jt if a & k else jf
+            elif code == bpf._RET_K:
+                return k
+            else:  # pragma: no cover
+                raise AssertionError(f"unknown opcode {code:#x}")
+    except IndexError:
+        return 0  # the kernel drops packets when a load runs past the end
+
+
+def test_program_jumps_stay_in_bounds():
+    for index, (code, jt, jf, _k) in enumerate(bpf.SYN_FILTER):
+        if code in (bpf._JMP_JEQ_K, bpf._JMP_JSET_K):
+            assert index + 1 + jt < len(bpf.SYN_FILTER)
+            assert index + 1 + jf < len(bpf.SYN_FILTER)
+    assert bpf.SYN_FILTER[-1] == (bpf._RET_K, 0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("packet", "protocol"),
+    [
+        (ipv4(tcp_header()), ETH_P_IP),
+        (ipv4(tcp_header(), ihl=8), ETH_P_IP),
+        (ipv4(tcp_header(flags=0x02 | 0x40 | 0x80)), ETH_P_IP),
+        (ipv6(tcp_header()), ETH_P_IPV6),
+    ],
+)
+def test_accepts_bare_syn(packet, protocol):
+    assert run_filter(bpf.SYN_FILTER, packet, protocol) == bpf.SNAPLEN
+
+
+@pytest.mark.parametrize(
+    ("packet", "protocol"),
+    [
+        (ipv4(tcp_header(flags=0x12)), ETH_P_IP),      # SYN-ACK
+        (ipv4(tcp_header(flags=0x10)), ETH_P_IP),      # ACK
+        (ipv4(tcp_header(flags=0x18)), ETH_P_IP),      # data
+        (ipv4(tcp_header(), proto=17), ETH_P_IP),      # UDP
+        (ipv4(tcp_header(), frag=0x0003), ETH_P_IP),   # later fragment
+        (ipv6(tcp_header(flags=0x12)), ETH_P_IPV6),
+        (ipv6(tcp_header(), next_header=17), ETH_P_IPV6),
+        (ipv4(tcp_header()), 0x0806),                  # ARP protocol number
+        (ipv4(tcp_header())[:25], ETH_P_IP),           # truncated
+    ],
+)
+def test_rejects_everything_else(packet, protocol):
+    assert run_filter(bpf.SYN_FILTER, packet, protocol) == 0

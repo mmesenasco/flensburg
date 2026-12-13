@@ -2,7 +2,7 @@
 # resource budget the project is built to (1 GB of RAM for the whole host).
 services:
   wanze:
-    image: ghcr.io/mmesenasco/wanze:latest
+    image: ghcr.io/mmesenasco/wanze:edge   # built from main; use a version tag once released
     # Host networking: wanze sees the real source addresses and every forwarded port.
     network_mode: host
     restart: unless-stopped
@@ -21,7 +21,7 @@ services:
       - ./wanze.yaml:/etc/wanze/wanze.yaml:ro
       - ./tls:/etc/wanze/tls:ro
       - wanze-archive:/var/lib/wanze
-    command: ["check-config", "/etc/wanze/wanze.yaml"]
+    command: ["run", "/etc/wanze/wanze.yaml"]
 
 volumes:
   wanze-archive:

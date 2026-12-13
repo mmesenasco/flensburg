@@ -6,8 +6,8 @@ and probes that hit every public address all day, on ports where no real service
 It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
 whole stack fits in 1 GB of RAM.
 
-> **Status: pre-alpha.** This repository currently holds the configuration model and the project
-> skeleton. The sensor itself is being built in small steps (see [Roadmap](#roadmap)).
+> **Status: pre-alpha.** The sensor currently records SYN packets to a local file. Listeners,
+> decoys, tarpits and the feed are being added in small steps (see [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -73,12 +73,15 @@ See [`examples/wanze.yaml`](examples/wanze.yaml) and [`docs/configuration.md`](d
 ```sh
 pip install .
 wanze check-config examples/wanze.yaml
+sudo wanze run examples/wanze.yaml   # or give the process CAP_NET_RAW
 ```
+
+To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 
 ## Roadmap
 
-1. Skeleton and configuration model *(this release)*
-2. SYN sniffer and raw records
+1. Skeleton and configuration model *(done)*
+2. SYN sniffer and raw records *(this release)*
 3. Ring archive and HTTPS feed
 4. Listeners with protocol detection
 5. OpenCanary container and log reader

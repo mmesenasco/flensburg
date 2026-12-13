@@ -51,6 +51,7 @@ wanze SYN sniffer does that job.
 | `summary` | `window_s` | 300 |
 | `budget` | `memory_mb` | 256 |
 | | `queue_max` | 50000 |
+| | `stats_interval_s` | 60 |
 
 ## Feed
 
@@ -64,3 +65,10 @@ The feed is on by default and must be protected:
 
 Off by default. When enabled, `url` must use `https://`. `max_rate: 0` removes the rate limit and
 is meant for load tests from a lab machine, not from a DMZ.
+
+## Debug output
+
+`debug_output.stdout` and `debug_output.file` write a local copy of every record as JSON Lines.
+Both are off by default. The file rotates once (to `<name>.1`) when it reaches
+`debug_output.file_max_bytes` (64 MiB by default). Until the feed is released, this is the only
+output of `wanze run`, so one of the two must be set.

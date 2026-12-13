@@ -16,4 +16,4 @@ RUN pip install --no-cache-dir /tmp/*.whl && rm -f /tmp/*.whl \
     && mkdir -p /var/lib/wanze && chown wanze:wanze /var/lib/wanze
 USER 10001:10001
 ENTRYPOINT ["wanze"]
-CMD ["check-config", "/etc/wanze/wanze.yaml"]
+CMD ["run", "/etc/wanze/wanze.yaml"]
