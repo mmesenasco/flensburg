@@ -1,4 +1,4 @@
-# Output format `metox/1` (draft)
+# Output format `wanze/1` (draft)
 
 > Draft. Fields may still change before the first release; the version string will not.
 
@@ -6,7 +6,7 @@ Records are JSON objects, one per line (JSON Lines), UTF-8.
 
 | Field | Type | Notes |
 |---|---|---|
-| `schema` | string | always `metox/1`; reject versions you do not know |
+| `schema` | string | always `wanze/1`; reject versions you do not know |
 | `seq` | integer | strictly increasing per sensor; use it as the feed cursor |
 | `ts` | string | RFC 3339, UTC, millisecond precision |
 | `sensor` | string | `sensor.name` from the configuration |

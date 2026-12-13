@@ -27,7 +27,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
-      - run: metox check-config examples/metox.yaml
+      - run: wanze check-config examples/wanze.yaml
 
   image:
     runs-on: ubuntu-latest

@@ -49,14 +49,14 @@ def _check_config(path: str) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="metox", description="Listen to Internet background noise on unused ports."
+        prog="wanze", description="Listen to Internet background noise on unused ports."
     )
     parser.add_argument("--version", action="version",
-                        version=f"metox {__version__} ({SCHEMA_VERSION})")
+                        version=f"wanze {__version__} ({SCHEMA_VERSION})")
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check-config", help="validate a configuration file and summarise it")
-    check.add_argument("path", help="path to metox.yaml")
+    check.add_argument("path", help="path to wanze.yaml")
 
     args = parser.parse_args(argv)
     if args.command == "check-config":

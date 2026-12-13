@@ -25,9 +25,9 @@ from pydantic import (
 PORT_MIN = 1
 PORT_MAX = 65535
 
-# OpenCanary modules metox may enable. UDP-based modules (ntp, snmp, tftp, sip over UDP) are left
+# OpenCanary modules wanze may enable. UDP-based modules (ntp, snmp, tftp, sip over UDP) are left
 # out on purpose: they answer, and an answering UDP service can be abused for amplification.
-# The portscan module is left out because the metox SYN sniffer replaces it.
+# The portscan module is left out because the wanze SYN sniffer replaces it.
 OPENCANARY_TCP_MODULES = frozenset(
     {"ftp", "telnet", "mssql", "mysql", "rdp", "vnc", "redis", "http", "httpproxy", "git", "ssh"}
 )
@@ -156,7 +156,7 @@ class PortsConfig(_Strict):
 
 
 class UdpConfig(_Strict):
-    """UDP is record-only: metox never answers a UDP packet."""
+    """UDP is record-only: wanze never answers a UDP packet."""
 
     enabled: bool = False
     ports: list[int] = Field(default_factory=list)
@@ -187,14 +187,14 @@ class ListenerConfig(_Strict):
 
 class OpenCanaryConfig(_Strict):
     enabled: bool = False
-    #: OpenCanary's JSON log file, shared read-only with metox.
+    #: OpenCanary's JSON log file, shared read-only with wanze.
     log_path: Path = Path("/var/log/opencanary/opencanary.log")
     #: How long the log may stay silent before the status reports it as stale.
     stale_after_s: int = Field(3600, ge=60)
 
 
 class ArchiveConfig(_Strict):
-    path: Path = Path("/var/lib/metox/archive")
+    path: Path = Path("/var/lib/wanze/archive")
     retention_days: int = Field(7, ge=1, le=90)
     max_bytes: int = Field(2 * 1024**3, ge=16 * 1024**2)
 
@@ -271,13 +271,13 @@ class Mode(StrEnum):
 
 
 class BudgetConfig(_Strict):
-    #: Memory the metox process may use. Past it, metox drops and counts instead of growing.
+    #: Memory the wanze process may use. Past it, wanze drops and counts instead of growing.
     memory_mb: int = Field(256, ge=64, le=8192)
     queue_max: int = Field(50_000, ge=1000, le=5_000_000)
 
 
 class SensorConfig(_Strict):
-    name: str = Field("metox", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str = Field("wanze", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     interface: str = Field("eth0", min_length=1, max_length=15)
 
 

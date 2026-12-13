@@ -1,9 +1,9 @@
 # Example stack. The OpenCanary service is added in a later release; the limits below are the
 # resource budget the project is built to (1 GB of RAM for the whole host).
 services:
-  metox:
-    image: ghcr.io/mmesenasco/metox:latest
-    # Host networking: metox sees the real source addresses and every forwarded port.
+  wanze:
+    image: ghcr.io/mmesenasco/wanze:latest
+    # Host networking: wanze sees the real source addresses and every forwarded port.
     network_mode: host
     restart: unless-stopped
     read_only: true
@@ -18,10 +18,10 @@ services:
     cpus: 1.0
     pids_limit: 128
     volumes:
-      - ./metox.yaml:/etc/metox/metox.yaml:ro
-      - ./tls:/etc/metox/tls:ro
-      - metox-archive:/var/lib/metox
-    command: ["check-config", "/etc/metox/metox.yaml"]
+      - ./wanze.yaml:/etc/wanze/wanze.yaml:ro
+      - ./tls:/etc/wanze/tls:ro
+      - wanze-archive:/var/lib/wanze
+    command: ["check-config", "/etc/wanze/wanze.yaml"]
 
 volumes:
-  metox-archive:
+  wanze-archive:
