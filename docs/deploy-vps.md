@@ -4,8 +4,8 @@ A VPS is the simplest way to try wanze: the sensor gets its own public address, 
 your own network is exposed. The noise it sees is the noise aimed at the VPS address, which is
 as good as any other for development and load testing.
 
-> This release records SYN packets only (no listeners, decoys, tarpits or feed yet). Records go
-> to a local file; the guide will grow with each release.
+> This release records SYN packets and serves them through the feed (no listeners, decoys or
+> tarpits yet). The guide will grow with each release.
 
 ## 1. Pick a server
 
@@ -51,7 +51,7 @@ wanze must receive traffic on every TCP port except the ones you keep for yourse
 | Rule | Source | Ports |
 |---|---|---|
 | allow | any | TCP 1–65535 |
-| allow | your own address only, if it is fixed | TCP 52022 (SSH), TCP 8843 (feed, later) |
+| allow | your own address only, if it is fixed | TCP 52022 (SSH), TCP 8843 (feed) |
 
 If the provider firewall cannot restrict a port to one source address, leave SSH open with key
 authentication only, and protect the feed with mutual TLS (the default in the configuration).
@@ -79,12 +79,27 @@ table inet wanze_egress {
 
 Apply it after Docker is installed and the image is pulled, and test SSH before logging out.
 
-## 5. Configure and start
+## 5. Create the feed certificates
+
+On your own computer (not on the VPS), with the VPS public address:
 
 ```sh
-mkdir -p ~/wanze && cd ~/wanze
+curl -fsSLO https://raw.githubusercontent.com/mmesenasco/wanze/main/examples/make-feed-certs.sh
+sh make-feed-certs.sh 203.0.113.10 consumer
+```
+
+Copy `tls/feed.crt`, `tls/feed.key` and `tls/clients-ca.crt` to `~/wanze/tls/` on the VPS. Keep
+`consumer.crt`, `consumer.key` and `clients-ca.crt` for the consumer, and `ca.key` offline.
+See [the feed](feed.md) for details.
+
+## 6. Configure and start
+
+```sh
+mkdir -p ~/wanze/tls && cd ~/wanze
 curl -fsSLO https://raw.githubusercontent.com/mmesenasco/wanze/main/compose.example.yaml
 curl -fsSL -o wanze.yaml https://raw.githubusercontent.com/mmesenasco/wanze/main/examples/wanze-vps.yaml
+# copy the three feed files into ~/wanze/tls, then let the container user read them:
+sudo chown -R 10001:10001 tls && sudo chmod 600 tls/feed.key
 ip -br link                       # set sensor.interface in wanze.yaml to the public interface
 docker compose -f compose.example.yaml run --rm wanze check-config /etc/wanze/wanze.yaml
 docker compose -f compose.example.yaml up -d
@@ -93,13 +108,24 @@ docker compose -f compose.example.yaml up -d
 The compose file runs wanze as a non-root user with a read-only filesystem, only the
 `NET_RAW` and `NET_BIND_SERVICE` capabilities, and a 256 MB memory limit.
 
-## 6. Check that it works
+## 7. Check that it works
+
+On the VPS:
 
 ```sh
 docker compose -f compose.example.yaml logs --tail 5 wanze      # start and stats lines
-docker compose -f compose.example.yaml exec wanze tail -n 3 /var/lib/wanze/records.jsonl
+```
+
+From the consumer, with its certificate:
+
+```sh
+curl --cacert clients-ca.crt --cert consumer.crt --key consumer.key \
+  "https://203.0.113.10:8843/v1/records?after=0&limit=3"
+curl --cacert clients-ca.crt --cert consumer.crt --key consumer.key \
+  https://203.0.113.10:8843/v1/status
 ```
 
 On a public address the first scans usually arrive within minutes. Each line is one SYN in the
 [`wanze/1` format](output-format.md). The `stats` line on standard error counts what was
-captured, ignored (excluded ports, malformed packets) and dropped.
+captured, ignored (excluded ports, malformed packets), dropped and served. The archive keeps
+7 days (at most 2 GB) and survives restarts: numbering continues where it stopped.

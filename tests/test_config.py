@@ -161,12 +161,14 @@ def test_load_config_errors(tmp_path):
 def test_vps_example_is_valid():
     c = load_config(EXAMPLE.with_name("wanze-vps.yaml"))
     assert 52022 in c.ports.exclude and c.ports.handler_for(22).style.value == "ssh"
-    assert c.debug_output.enabled
+    assert not c.debug_output.enabled and c.feed.client_ca is not None
 
 
-def test_run_needs_an_output(tmp_path, capsys):
+def test_run_reports_missing_certificates(tmp_path, capsys):
     path = tmp_path / "c.yaml"
     path.write_text("ports: {exclude: [8843]}\n"
-                    "feed: {port: 8843, tls_cert: /c, tls_key: /k, client_ca: /ca}\n")
+                    f"archive: {{path: {tmp_path / 'archive'}}}\n"
+                    "feed: {port: 8843, tls_cert: /nonexistent/c, tls_key: /nonexistent/k,"
+                    " client_ca: /nonexistent/ca}\n")
     assert main(["run", str(path)]) == 1
-    assert "debug_output" in capsys.readouterr().err
+    assert "feed certificates" in capsys.readouterr().err

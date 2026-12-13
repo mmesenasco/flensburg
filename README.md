@@ -6,8 +6,9 @@ and probes that hit every public address all day, on ports where no real service
 It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
 whole stack fits in 1 GB of RAM.
 
-> **Status: pre-alpha.** The sensor currently records SYN packets to a local file. Listeners,
-> decoys, tarpits and the feed are being added in small steps (see [Roadmap](#roadmap)).
+> **Status: pre-alpha.** The sensor records SYN packets in a 7-day archive and serves them through
+> the HTTPS feed. Listeners, decoys, tarpits and summaries are being added in small steps (see
+> [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -38,6 +39,8 @@ By default nothing leaves on its own: **consumers pull** from a read-only HTTPS 
 | `GET /v1/status` | version, counters, archive window, health |
 
 The plain address list works as-is with firewall URL aliases and most indicator-feed readers.
+Today `records` and `status` are available; see [`docs/feed.md`](docs/feed.md) for the reading
+loop, access control and a script that creates the certificates.
 
 Pulling means the DMZ never opens a connection towards the internal network: a compromised
 sensor has no path inward and holds no credentials for anything inside. An optional webhook
@@ -81,8 +84,8 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 ## Roadmap
 
 1. Skeleton and configuration model *(done)*
-2. SYN sniffer and raw records *(this release)*
-3. Ring archive and HTTPS feed
+2. SYN sniffer and raw records *(done)*
+3. Ring archive and HTTPS feed *(this release)*
 4. Listeners with protocol detection
 5. OpenCanary container and log reader
 6. Summaries and the address list

@@ -324,8 +324,9 @@ class Config(_Strict):
                 f"feed: add port {self.feed.port} to ports.exclude, so the feed is never "
                 "recorded as a scan and the firewall forward can leave it out"
             )
-        if not self.feed.enabled and not self.push.enabled:
-            raise ValueError("enable the feed, push, or both: otherwise nothing leaves the sensor")
+        if not (self.feed.enabled or self.push.enabled or self.debug_output.enabled):
+            raise ValueError("enable the feed, push or debug_output: otherwise nothing leaves "
+                             "the sensor")
         return self
 
 
