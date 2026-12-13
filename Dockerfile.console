@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+FROM python:3.13-slim AS build
+WORKDIR /src
+COPY pyproject.toml README.md LICENSE NOTICE ./
+COPY src ./src
+RUN pip install --no-cache-dir build && python -m build --wheel --outdir /dist
+
+FROM python:3.13-slim
+LABEL org.opencontainers.image.title="flensburg-console" \
+      org.opencontainers.image.description="Live map and waterfall of flensburg antennas" \
+      org.opencontainers.image.source="https://github.com/mmesenasco/flensburg" \
+      org.opencontainers.image.licenses="Apache-2.0"
+COPY --from=build /dist/*.whl /tmp/
+RUN WHEEL=$(ls /tmp/*.whl) && pip install --no-cache-dir "${WHEEL}[console]" && rm -f /tmp/*.whl \
+    && useradd --system --uid 10001 --home-dir /var/lib/flensburg-console --create-home console \
+    && chmod 700 /var/lib/flensburg-console
+# The console needs no capability: it only connects out and serves one unprivileged port.
+USER 10001
+EXPOSE 8080
+VOLUME ["/var/lib/flensburg-console"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+    CMD ["python", "-c", "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"]
+ENTRYPOINT ["flensburg-console"]
+CMD ["run", "/etc/flensburg-console/console.yaml"]

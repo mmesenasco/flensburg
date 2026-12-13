@@ -8,6 +8,9 @@
 # give clients-ca.crt (to verify the feed) plus <client>.crt and <client>.key to the consumer.
 # Keep ca.key offline: it signs new client certificates.
 #
+# Run it again in the same folder with another client name to add a client (for example
+# "console"): the CA and the feed certificate are kept.
+#
 # The extensions below are needed by strict verifiers such as Python 3.13 and later.
 set -eu
 
@@ -42,7 +45,11 @@ leaf() {  # name, extended key usage, extra extension line
   rm -f "$1.csr" "$1.ext"
 }
 
-leaf feed serverAuth "subjectAltName=$SAN"
+[ -f feed.crt ] || leaf feed serverAuth "subjectAltName=$SAN"
+if [ -f "$CLIENT.crt" ]; then
+  echo "$CLIENT.crt exists already; remove it first to make a new one" >&2
+  exit 1
+fi
 leaf "$CLIENT" clientAuth ""
 
 echo "Written to $(pwd):"

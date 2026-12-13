@@ -28,6 +28,13 @@ whole stack fits in 1 GB of RAM.
 It is not a high-interaction honeypot, not an IDS, and it never blocks, answers back or acts on
 anything outside itself. It never answers UDP.
 
+## Flensburg - Console
+
+The repository also holds the receiver, **Flensburg - Console**: a live world map, a port
+waterfall like a software-defined radio and very granular filters for one or more antennas,
+with geolocation and IoC lists added to every record. It connects out to the antenna feed, so
+it can run at home next to any other consumer. See [`docs/console.md`](docs/console.md).
+
 ## How data leaves the sensor
 
 By default nothing leaves on its own: **consumers pull** from a read-only HTTPS feed.
@@ -37,10 +44,11 @@ By default nothing leaves on its own: **consumers pull** from a read-only HTTPS 
 | `GET /v1/records?after=<seq>&limit=<n>` | raw records, JSON Lines, with a cursor |
 | `GET /v1/summaries?after=<seq>` | per-source summaries |
 | `GET /v1/scanners.txt?window=24h` | plain list of source addresses, one per line |
+| `GET /v1/stream?after=<seq>` | live stream (Server-Sent Events) |
 | `GET /v1/status` | version, counters, archive window, health |
 
 The plain address list works as-is with firewall URL aliases and most indicator-feed readers.
-All four endpoints are available; see [`docs/feed.md`](docs/feed.md) for the reading
+All endpoints are available; see [`docs/feed.md`](docs/feed.md) for the reading
 loop, access control and a script that creates the certificates.
 
 For labs and load tests, records can also be pushed, and recorded traffic replayed at higher
@@ -98,7 +106,8 @@ To try it on a small VPS, see [`docs/deploy-vps.md`](docs/deploy-vps.md).
 6. Summaries and the address list *(done)*
 7. Tarpits *(done)*
 8. Optional push, `flensburg replay`, memory budget test in CI *(done)*
-9. Deployment and hardening guides *(this release)*
+9. Deployment and hardening guides *(done)*
+10. Live stream and Flensburg - Console *(in progress)*
 
 ## License
 

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/vendor/leaflet.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="bar">
+  <button id="toggle-filters" class="icon" title="Filters" aria-label="Show or hide the filters">
+    <img src="/static/logo.svg" alt="" width="26" height="26">
+  </button>
+  <h1>{{title}}</h1>
+  <div id="antennas" class="antennas" aria-label="Antennas"></div>
+  <div class="meters">
+    <span class="meter"><b id="m-rate">0</b><small>events/s</small></span>
+    <span class="meter"><b id="m-shown">0</b><small>matching</small></span>
+    <span class="meter"><b id="m-sources">0</b><small>sources</small></span>
+    <span class="meter ioc"><b id="m-ioc">0</b><small>in IoC lists</small></span>
+    <span class="meter dim"><b id="m-skipped">0</b><small>skipped</small></span>
+  </div>
+  <button id="pause" class="btn" aria-pressed="false">Pause</button>
+  <div class="clock"><span id="clock-local">--:--:--</span><small id="clock-utc">UTC --:--:--</small></div>
+</header>
+
+<main class="layout">
+  <aside id="filters" class="panel filters" aria-label="Filters">
+    <div class="panel-head"><h2>Filters</h2><button id="reset" class="link">Reset</button></div>
+
+    <fieldset><legend>Window</legend>
+      <select id="f-window">
+        <option value="300">Last 5 minutes</option>
+        <option value="900" selected>Last 15 minutes</option>
+        <option value="3600">Last hour</option>
+        <option value="21600">Last 6 hours</option>
+        <option value="0">Everything in memory</option>
+      </select>
+    </fieldset>
+
+    <fieldset><legend>Antennas</legend><div id="f-antennas" class="checks"></div></fieldset>
+
+    <fieldset><legend>Record kinds</legend><div id="f-kinds" class="checks"></div></fieldset>
+
+    <fieldset><legend>Transport</legend><div id="f-proto" class="checks"></div></fieldset>
+
+    <fieldset><legend>IoC lists</legend>
+      <select id="f-ioc">
+        <option value="any">Listed or not</option>
+        <option value="yes">Only listed sources</option>
+        <option value="no">Only unlisted sources</option>
+      </select>
+      <div id="f-iocfeeds" class="checks"></div>
+    </fieldset>
+
+    <fieldset><legend>Destination ports</legend>
+      <label>Only <input id="f-ports" placeholder="22, 80, 8000-8100" spellcheck="false"></label>
+      <label>Never <input id="f-noports" placeholder="443" spellcheck="false"></label>
+    </fieldset>
+
+    <fieldset><legend>Sources</legend>
+      <label>Only <input id="f-src" placeholder="198.51.100.0/24, 2001:db8::" spellcheck="false"></label>
+      <label>Never <input id="f-nosrc" placeholder="203.0.113.7" spellcheck="false"></label>
+    </fieldset>
+
+    <fieldset><legend>Country (ISO code)</legend>
+      <label>Only <input id="f-cc" placeholder="NL, US" spellcheck="false"></label>
+      <label>Never <input id="f-nocc" placeholder="IT" spellcheck="false"></label>
+    </fieldset>
+
+    <fieldset><legend>Network (AS number)</legend>
+      <label>Only <input id="f-asn" placeholder="14061, 16509" spellcheck="false"></label>
+      <label>Never <input id="f-noasn" placeholder="" spellcheck="false"></label>
+    </fieldset>
+
+    <fieldset><legend>Content</legend>
+      <label>Contains <input id="f-text" placeholder="text, or /regex/" spellcheck="false"></label>
+      <label class="inline"><input id="f-payload" type="checkbox"> Only records with data</label>
+    </fieldset>
+
+    <p class="hint">Filters are kept in the address, so a view can be bookmarked or shared.
+    Click a port on the waterfall, or any line in the lists, to filter on it.</p>
+  </aside>
+
+  <section class="center">
+    <div id="map" class="map" aria-label="World map of sources"></div>
+    <div class="legend" aria-hidden="true">
+      <span class="dot listed"></span>in IoC lists
+      <span class="dot unlisted"></span>not listed
+    </div>
+    <div class="spectrum">
+      <div class="scale" id="scale"></div>
+      <canvas id="spectrum" height="70"></canvas>
+      <canvas id="waterfall" height="170"></canvas>
+      <div id="tune" class="tune" hidden></div>
+    </div>
+  </section>
+
+  <aside class="panel side" aria-label="Details">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="live" aria-selected="true">Live</button>
+      <button role="tab" data-tab="tops" aria-selected="false">Top</button>
+      <button role="tab" data-tab="status" aria-selected="false">Status</button>
+    </div>
+    <div id="tab-live" class="tab">
+      <table class="events"><thead><tr><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
+      <tbody id="events"></tbody></table>
+    </div>
+    <div id="tab-tops" class="tab" hidden>
+      <h3>Ports</h3><ol id="top-ports" class="tops"></ol>
+      <h3>Countries</h3><ol id="top-cc" class="tops"></ol>
+      <h3>Networks</h3><ol id="top-asn" class="tops"></ol>
+      <h3>Sources</h3><ol id="top-src" class="tops"></ol>
+      <h3>Protocols seen in data</h3><ol id="top-proto" class="tops"></ol>
+    </div>
+    <div id="tab-status" class="tab" hidden>
+      <h3>Antennas</h3><dl id="st-antennas" class="kv"></dl>
+      <h3>IoC lists</h3><dl id="st-ioc" class="kv"></dl>
+      <h3>Geolocation</h3><dl id="st-geo" class="kv"></dl>
+      <p class="hint">Version <span>{{version}}</span></p>
+    </div>
+  </aside>
+</main>
+
+<dialog id="detail"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <h2 id="detail-title"></h2><dl id="detail-kv" class="kv"></dl><pre id="detail-json"></pre>
+  <div class="detail-actions">
+    <button id="detail-only" class="btn">Only this source</button>
+    <button id="detail-never" class="btn">Hide this source</button>
+  </div>
+</dialog>
+
+<script src="/static/vendor/leaflet.js"></script>
+<script src="/static/vendor/topojson-client.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
