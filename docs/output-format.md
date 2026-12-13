@@ -28,13 +28,12 @@ and bytes are given as escaped text plus base64, never interpreted.
 | `connect` | a listener connection where the client sent nothing: `handler`, `protocol` (`empty`), `bytes` (0), `timed_out`, `duration_ms` |
 | `payload` | a listener connection with data: `handler`, `protocol` (best guess), `bytes`, `truncated`, `timed_out`, `duration_ms`, `text` (escaped, first 256 bytes), `data_b64` (everything read, up to `listener.read_limit_bytes`), `redacted` (when credentials were removed), plus protocol fields below |
 | `decoy` | `handler` (`opencanary`), `module`, `logtype`, `logdata` (OpenCanary's fields, truncated and escaped), `redacted`, `decoy_time` |
-| `tarpit_enter` | `style` |
-| `tarpit_exit` | `style`, `duration_s`, `bytes_sent`, `reason` |
+| `tarpit_enter` | `handler` (`tarpit`), `style` |
+| `tarpit_exit` | `handler`, `style`, `reason` (`client_closed`, `max_duration`, `write_timeout`, `shutdown`), `duration_s`, `bytes_sent`, `bytes_received` |
 | `udp` | `length`, `bytes_b64` (truncated) |
-| `summary` | one per source per window: `window_start`, `window_end`, `first_seen`, `last_seen`, `counts` (records by kind), `ports` (most hit first, at most `summary.max_ports`), `ports_truncated`, `ports_other_hits`, `protocols` (listener guesses), `decoy_modules`. No `src_port`/`dst_port`; `proto` is `tcp`, `udp` or `mixed`. |
+| `summary` | one per source per window: `window_start`, `window_end`, `first_seen`, `last_seen`, `counts` (records by kind), `ports` (most hit first, at most `summary.max_ports`), `ports_truncated`, `ports_other_hits`, `protocols` (listener guesses), `decoy_modules`, `tarpit_s` (seconds held in tarpits). No `src_port`/`dst_port`; `proto` is `tcp`, `udp` or `mixed`. |
 
-Kinds `syn`, `connect`, `payload`, `decoy` and `summary` are produced today; the tarpit kinds
-arrive with the tarpits. `seq` always increases but may skip values: in `summary` mode raw
+All kinds above are produced. `seq` always increases but may skip values: in `summary` mode raw
 records are numbered and summarised but not stored. A connection to a listener port usually gives two records: its `syn` and then its
 `connect` or `payload`.
 

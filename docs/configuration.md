@@ -28,6 +28,26 @@ OpenCanary modules that answer over UDP (`ntp`, `snmp`, `tftp`, `sip`) are not a
 an answering UDP service can be used for amplification. `portscan` is not allowed either: the
 flensburg SYN sniffer does that job.
 
+## Tarpits
+
+A tarpit keeps an automated client busy by answering very slowly and never finishing:
+
+| `style` | what the client receives, one piece every `tarpit.interval_s` |
+|---|---|
+| `ssh` | endless lines before the SSH version string (allowed by RFC 4253) |
+| `http` | `HTTP/1.1 200 OK`, then endless header lines |
+| `smtp` | an endless multi-line `220-` greeting |
+| `banner` | a few random bytes |
+
+Limits: `tarpit.max_connections` in total (512), `tarpit.max_per_source` (4),
+`tarpit.max_duration_s` per connection (1 hour) and `tarpit.max_bytes_per_s` for all tarpits
+together (8 KB/s). Past a connection limit the connection is closed at once and counted
+(`tarpit_refused_limit`); past the bandwidth limit a piece is skipped (`tarpit_throttled`). Each
+connection gives a `tarpit_enter` and a `tarpit_exit` record; summaries add up the seconds.
+
+**Port 22 is a tarpit in the examples:** move the real SSH server to another port (and list it in
+`ports.exclude`) before starting.
+
 ## Listeners
 
 A listener accepts the connection, reads what the client sends (at most
