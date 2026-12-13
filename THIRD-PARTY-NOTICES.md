@@ -1,8 +1,8 @@
 # Third-party notices
 
-metox only copies code from projects whose licenses are compatible with the Apache License 2.0
+wanze only copies code from projects whose licenses are compatible with the Apache License 2.0
 (MIT, BSD, ISC, Apache-2.0, Unlicense). Programs under the GPL are used only as separate,
-optional components and are never copied into or linked with metox.
+optional components and are never copied into or linked with wanze.
 
 ## Runtime dependencies
 
@@ -11,11 +11,11 @@ optional components and are never copied into or linked with metox.
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | configuration validation |
 | [PyYAML](https://github.com/yaml/pyyaml) | MIT | configuration parsing |
 
-## Separate components (not part of the metox package)
+## Separate components (not part of the wanze package)
 
 | Component | License | Use |
 |---|---|---|
-| [OpenCanary](https://github.com/thinkst/opencanary) | BSD-3-Clause | decoy services, run in its own container; metox reads its log |
+| [OpenCanary](https://github.com/thinkst/opencanary) | BSD-3-Clause | decoy services, run in its own container; wanze reads its log |
 
 ## Ideas and code taken from other projects
 

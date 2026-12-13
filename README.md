@@ -1,6 +1,6 @@
-# metox
+# wanze
 
-metox is a small sensor that listens to Internet background noise: the scans, login attempts
+wanze is a small sensor that listens to Internet background noise: the scans, login attempts
 and probes that hit every public address all day, on ports where no real service runs.
 
 It is meant to sit in a DMZ behind a firewall, or on a cheap VPS, and to be cheap itself: the
@@ -46,7 +46,7 @@ push exists for labs and load tests.
 ## Deployment model
 
 ```
-Internet ──► firewall ──(forward all unused TCP ports)──► metox  (DMZ or VPS)
+Internet ──► firewall ──(forward all unused TCP ports)──► wanze  (DMZ or VPS)
                                                             ▲
 internal network ── consumer ──(HTTPS, mutual TLS)──────────┘
 ```
@@ -59,20 +59,20 @@ block outbound traffic from the sensor except NTP and DNS.
 
 | Part | Budget |
 |---|---|
-| metox | 256 MB RAM |
+| wanze | 256 MB RAM |
 | OpenCanary | 192 MB RAM |
 | archive | 7 days, 2 GB on disk |
 
-Limits live in the code and in the compose file. When a limit is reached metox drops and
+Limits live in the code and in the compose file. When a limit is reached wanze drops and
 counts; it never grows without bound.
 
 ## Configuration
 
-See [`examples/metox.yaml`](examples/metox.yaml) and [`docs/configuration.md`](docs/configuration.md).
+See [`examples/wanze.yaml`](examples/wanze.yaml) and [`docs/configuration.md`](docs/configuration.md).
 
 ```sh
 pip install .
-metox check-config examples/metox.yaml
+wanze check-config examples/wanze.yaml
 ```
 
 ## Roadmap
@@ -84,7 +84,7 @@ metox check-config examples/metox.yaml
 5. OpenCanary container and log reader
 6. Summaries and the address list
 7. Tarpits
-8. Optional push, `metox replay`, memory budget test in CI
+8. Optional push, `wanze replay`, memory budget test in CI
 9. Deployment and hardening guides
 
 ## License

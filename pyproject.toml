@@ -3,14 +3,14 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "metox"
+name = "wanze"
 dynamic = ["version"]
 description = "A small sensor that listens to Internet background noise on the ports nobody should touch."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-authors = [{ name = "metox contributors" }]
+authors = [{ name = "wanze contributors" }]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Environment :: No Input/Output (Daemon)",
@@ -32,16 +32,16 @@ dev = [
 ]
 
 [project.scripts]
-metox = "metox.cli:main"
+wanze = "wanze.cli:main"
 
 [project.urls]
-Source = "https://github.com/mmesenasco/metox"
+Source = "https://github.com/mmesenasco/wanze"
 
 [tool.hatch.version]
-path = "src/metox/__init__.py"
+path = "src/wanze/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/metox"]
+packages = ["src/wanze"]
 
 [tool.ruff]
 line-length = 100

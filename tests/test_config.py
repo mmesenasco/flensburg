@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from metox.cli import main
-from metox.config import Config, ConfigError, HandlerKind, load_config, parse_port_spec
+from wanze.cli import main
+from wanze.config import Config, ConfigError, HandlerKind, load_config, parse_port_spec
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "metox.yaml"
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "wanze.yaml"
 
 FEED_OK = {
     "port": 8843,

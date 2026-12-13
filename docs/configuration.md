@@ -1,13 +1,13 @@
 # Configuration
 
-metox reads one YAML file. Unknown keys are rejected and every limit has a bounded default.
+wanze reads one YAML file. Unknown keys are rejected and every limit has a bounded default.
 Check a file with:
 
 ```sh
-metox check-config /etc/metox/metox.yaml
+wanze check-config /etc/wanze/wanze.yaml
 ```
 
-A complete example is in [`examples/metox.yaml`](../examples/metox.yaml).
+A complete example is in [`examples/wanze.yaml`](../examples/wanze.yaml).
 
 ## Ports
 
@@ -20,17 +20,17 @@ Ports accept numbers, `"a-b"` ranges, or lists of both.
 | Handler | Options | What happens |
 |---|---|---|
 | `tarpit` | `style`: `ssh`, `http`, `smtp`, `banner` | the client is kept busy, within the `tarpit` limits |
-| `opencanary` | `module`: one OpenCanary TCP module, one port per rule | OpenCanary answers; metox reads its log |
-| `listener` | – | metox reads the first bytes the client sends and answers little or nothing |
+| `opencanary` | `module`: one OpenCanary TCP module, one port per rule | OpenCanary answers; wanze reads its log |
+| `listener` | – | wanze reads the first bytes the client sends and answers little or nothing |
 | *(none)* | – | the port is recorded from its SYN packets only |
 
 OpenCanary modules that answer over UDP (`ntp`, `snmp`, `tftp`, `sip`) are not allowed, because
 an answering UDP service can be used for amplification. `portscan` is not allowed either: the
-metox SYN sniffer does that job.
+wanze SYN sniffer does that job.
 
 ## UDP
 
-`udp.enabled` (default `false`) records packets on `udp.ports`. metox never answers UDP.
+`udp.enabled` (default `false`) records packets on `udp.ports`. wanze never answers UDP.
 
 ## Limits
 

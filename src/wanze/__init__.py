@@ -1,6 +1,6 @@
-"""metox: a small sensor for Internet background noise."""
+"""wanze: a small sensor for Internet background noise."""
 
 __version__ = "0.0.1.dev0"
 
 #: Version of the output record format. Consumers should reject versions they do not know.
-SCHEMA_VERSION = "metox/1"
+SCHEMA_VERSION = "wanze/1"
