@@ -14,17 +14,25 @@ antenna (VPS or DMZ) ── /v1/stream ──► console ── browser
 ## What it shows
 
 - **Map.** One point per source address, placed with a geolocation database. Red: the address
-  is in at least one IoC list. Yellow: it is not. Points grow with the number of events and fade
-  as they get older. When an antenna's position is set, each new event draws a short line from
-  the source to the antenna. Click a point to show only that source.
+  is in at least one IoC list. Yellow: it is not. Grey: a known research scanner (Censys,
+  Shodan, Shadowserver…) that no list names. Points grow with the number of events and fade as
+  they get older. When an antenna's position is set, each new event draws a short line from the
+  source to the antenna. Click a point to show only that source.
 - **Spectrum and waterfall.** Destination ports across, time downwards (one row every 2 seconds).
   Low ports get more room: 0–1023 take 45% of the width, 1024–9999 30%, the rest 25%. Click to
   filter on the ports around the pointer.
-- **Live list**, newest first, with a detail view of every record (full `detail`, place, network,
-  matching IoC lists).
-- **Top lists** of ports, countries, networks (AS), sources and protocols seen in data. Click a
-  line to add it to the filters.
-- **Status** of each antenna, IoC list and the geolocation database.
+- **Live list**, newest first, with the antenna's colour on each line and a detail view of every
+  record: full `detail`, place, network, IoC lists and score, research scanner, and what Shodan
+  InternetDB knows about the source (open ports, tags, known vulnerabilities), looked up only
+  when you open it.
+- **Top lists** of ports, countries, networks (AS), sources, research scanners and protocols
+  seen in data. Click a line to add it to the filters.
+- **Alerts** (see below), as a list and as short notices on the map.
+- **Status** of each antenna, IoC list, the research scanner list, the geolocation database and
+  the history.
+
+Each antenna has its own colour. With more than one antenna, "only sources seen by more than
+one" shows who scans all of them.
 
 ## Filters
 
@@ -32,18 +40,61 @@ All filters apply to the map, the waterfall, the lists and the counters at once:
 
 | Filter | Values |
 |---|---|
-| Window | last 5 min, 15 min, 1 h, 6 h, or everything in memory |
-| Antennas, record kinds, transport | check boxes |
-| IoC lists | listed or not / only listed / only unlisted, and which lists |
+| Window | last 5 min, 15 min, 1 h, 6 h, 24 h, or everything loaded |
+| Antennas | check boxes, and "only sources seen by more than one" |
+| Record kinds, transport | check boxes |
+| IoC lists | listed or not / only listed / only unlisted, which lists, and a minimum score |
+| Research scanners | show / hide / only |
 | Destination ports | "only" and "never" lists: `22, 80, 8000-8100` |
 | Sources | "only" and "never" lists of addresses and networks: `198.51.100.0/24`, `2001:db8::` |
 | Country | ISO codes, "only" and "never" |
 | Network | AS numbers, "only" and "never" |
 | Content | text found anywhere in the record detail, or `/regex/`; "only records with data" |
 
-Filters live in the address (`#ioc=yes&ports=22`), so a view can be bookmarked or shared. The
-browser keeps up to 60 000 records; the console keeps the last `buffer` records (20 000) for
-browsers that open later.
+Filters live in the address (`#ioc=yes&ports=22`), so a view can be bookmarked or shared.
+**Views** keep a set of filters under a name on the console itself (*Save*, then pick it from
+*Views…*), for everyone who uses it. The page loads up to 50 000 records when it opens and keeps
+up to 60 000.
+
+## Exports and address lists
+
+*Export* gives the records that match the current filters as CSV or JSON (at most 100 000),
+or the list of their source addresses, one per line, most active first:
+
+```
+/api/export/ips.txt?ioc=yes&w=86400          # the filters, as in the page address
+/api/export/ips.txt?view=Listed%20last%20hour # or a saved view
+/api/export/ips.txt?view=...&min=5            # only sources with at least 5 records
+```
+
+The list works as a URL alias in OPNsense or pfSense, and as a feed for most other tools. A
+firewall cannot log in: set `web.export_token_file` to a file with a long random token (at
+least 32 characters) and add `&token=<token>` to the URL. The token opens the address list and
+nothing else. *Copy address list URL* copies the URL of the current view or filters.
+
+Exports read the history, so they cover up to `history.hours` (24 by default), not only what
+the page holds.
+
+## Alerts
+
+Simple and explainable, with no learning beyond a one-hour baseline:
+
+| Alert | When |
+|---|---|
+| New source in IoC lists | a listed address shows up for the first time in the last `history.hours` |
+| Spike on a port | a port gets `spike_factor` times (5) its usual 5-minute volume, and at least `spike_min` (50) records |
+| First data on a port | a listener or decoy records data on a port that never had any before |
+
+The console stays quiet for `alerts.warmup_min` (60) minutes after it starts, and shows at most
+10 alerts of one kind per minute. Alerts are kept for 30 days. Click one to filter on its
+source or port.
+
+## Wall display
+
+*Wall* (or `http://<console>/?wall`, handy for a screen that shows it all the time) hides the
+panels and buttons and leaves the map, the waterfall, the counters, a ticker of the last records
+and the alert notices, full screen. Escape leaves it. Filters still apply: open
+`/?wall#rs=hide&w=3600` to show the last hour without research scanners.
 
 ## Enrichment
 
@@ -60,11 +111,32 @@ under their terms; none is copied into this project.
 |---|---|---|
 | `feodo` | abuse.ch Feodo Tracker botnet C2 addresses | CC0 |
 | `spamhaus-drop` | Spamhaus DROP (networks run by criminals) | free, under the Spamhaus DROP terms of use |
+| `ipsum` | IPsum: addresses with the number of public blocklists that name them (30+ lists) | Unlicense |
 
-Other lists can be added under `ioc.feeds`: a URL, a format (`lines` for one address or network
-per line, `spamhaus-json`), a refresh interval and, for lists that need a key, a header name and
-a file holding the key. The last good copy of each list is kept in `data_dir` and used when the
-publisher does not answer.
+IPsum is a *scored* list: an address counts as listed from score 3 (`min_score`), but its score
+is shown and can be filtered on whatever it is. Other lists can be added under `ioc.feeds`: a
+URL, a format (`lines` for one address or network per line, `spamhaus-json`, `scored`), a
+refresh interval and, for lists that need a key, a header name and a file holding the key. The
+last good copy of each list is kept in `data_dir` and used when the publisher does not answer.
+
+**Research scanners.** The OpenFilters
+[internet-scanners](https://github.com/OpenFilters/internet-scanners) collection (Unlicense)
+names the networks of about 75 organisations that scan the whole Internet for research or
+attack-surface products. It is downloaded once a day as a single archive. Scanners are not
+"bad" or "good": the filter lets you hide them to see what is left, or look only at them.
+
+**Shodan InternetDB.** When you open a record, the console asks InternetDB what is known about
+the source: open ports, tags (for example `compromised`, `self-signed`), hostnames and known
+vulnerabilities. Only public addresses, only on request, cached for 12 hours and at most 30 a
+minute. InternetDB needs no key and is free for non-commercial use under Shodan's terms; switch
+it off with `lookup.internetdb: false`.
+
+## History
+
+Enriched records are kept on disk (SQLite, `console.db` in `data_dir`) for `history.hours`
+(24) and at most `history.max_mb` (300 MB), whichever comes first. After a restart the console
+shows its picture again, resumes each antenna exactly after the last record it stored, and does
+not raise the same alerts twice. `history.enabled: false` keeps everything in memory only.
 
 ## Configuration
 
@@ -78,18 +150,23 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `antennas[].client_cert`, `client_key` | | client certificate for mutual TLS |
 | `antennas[].token_file` | | or a bearer token, for feeds that use tokens |
 | `antennas[].records` | `all` | `all` or `summary` |
-| `antennas[].backlog` | 2000 | records to load from the antenna when the console starts |
+| `antennas[].backlog` | 2000 | records to load from the antenna the very first time |
 | `antennas[].lat`, `lon` | | where the antenna is (optional) |
 | `geo.download` | `dbip` | `dbip` or `none` |
-| `ioc.presets` | `[feodo, spamhaus-drop]` | lists offered without a key |
+| `ioc.presets` | `[feodo, spamhaus-drop, ipsum]` | lists offered without a key |
+| `research.enabled` | true | known research scanners |
+| `lookup.internetdb` | true | Shodan InternetDB lookups from the detail view |
+| `history.hours`, `history.max_mb` | 24, 300 | records kept on disk |
+| `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |
+| `web.export_token_file` | | token that opens the address list for firewalls |
 | `web.max_clients` | 16 | browsers at once |
-| `web.max_rate` | 500 | records per second sent to each browser; the rest is counted as skipped |
-| `buffer` | 20000 | records kept for browsers that open later |
+| `web.max_rate` | 500 | records per second sent to each browser on average; bursts of 20 seconds pass, what is left after that is counted as skipped |
+| `buffer` | 20000 | records kept in memory for browsers that open later |
 
-The console resumes each antenna from the last record it saw after a disconnect, so a network
-break does not lose records (as long as the antenna still has them in its archive).
+The console resumes each antenna from the last record it stored, so neither a network break
+nor a restart loses records (as long as the antenna still has them in its archive).
 
 ## Access
 
@@ -101,7 +178,8 @@ flensburg-console hash-password      # prints the hash to put after "user:"
 ```
 
 The page sends a strict Content-Security-Policy, loads nothing from other sites and needs no
-outbound access from the browser.
+outbound access from the browser. Changes (saving or deleting a view) need a header that only
+the page itself sends, so another site cannot make them through your browser.
 
 ## Deploy with Portainer (GitOps)
 

@@ -36,7 +36,7 @@ def console_cfg(tmp_path, **extra):
 
 def test_config_defaults(tmp_path):
     cfg = console_cfg(tmp_path)
-    assert [f.name for f in cfg.ioc.all_feeds()] == ["feodo", "spamhaus-drop"]
+    assert [f.name for f in cfg.ioc.all_feeds()] == ["feodo", "spamhaus-drop", "ipsum"]
     assert cfg.web.port == 8080 and cfg.geo.download == "dbip"
 
 
@@ -100,7 +100,7 @@ def test_parse_lines_and_match(tmp_path):
 
 
 def test_parse_merges_overlaps():
-    _, ranges, _ = parse_feed("10.0.0.0/24\n10.0.0.128/25\n10.0.1.0/24\n", "lines")
+    _, ranges, _, _ = parse_feed("10.0.0.0/24\n10.0.0.128/25\n10.0.1.0/24\n", "lines")
     store_ranges = sorted(ranges)
     assert len(store_ranges) == 3
     from flensburg.console.ioc import merge_ranges
@@ -149,9 +149,9 @@ def test_enrich_and_buffer(tmp_path):
     hub.publish("vps", rec(1))
     hub.publish("vps", rec(2, ip="192.0.2.9"))
     hub.publish("vps", rec(3, kind="payload", protocol="http", path="/.env"))
-    first = json.loads(sub.queue.get_nowait())
+    first = json.loads(sub.queue.get_nowait()[1])
     assert first["i"] == ["bad"] and first["g"]["cc"] == "NL" and first["dp"] == 22
-    assert "i" not in json.loads(sub.queue.get_nowait())
+    assert "i" not in json.loads(sub.queue.get_nowait()[1])
     assert len(hub.backlog(10)) == 2 and hub.total == 3
     assert json.loads(hub.backlog(1)[0])["x"] == "http /.env"
 

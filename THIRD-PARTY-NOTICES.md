@@ -31,6 +31,9 @@ Data the console downloads at run time from its publishers, and never redistribu
 | [DB-IP Lite](https://db-ip.com/db/lite.php) city and ASN databases | CC BY 4.0; attribution shown on the map |
 | [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/) address list | CC0 |
 | [Spamhaus DROP](https://www.spamhaus.org/drop/) | Spamhaus DROP terms of use |
+| [IPsum](https://github.com/stamparm/ipsum) | Unlicense |
+| [OpenFilters internet-scanners](https://github.com/OpenFilters/internet-scanners) | Unlicense |
+| [Shodan InternetDB](https://internetdb.shodan.io/), one address at a time, on request | free for non-commercial use under Shodan's terms |
 
 ## Separate components (not part of the flensburg package)
 

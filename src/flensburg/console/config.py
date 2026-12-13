@@ -80,14 +80,17 @@ class IocFeed(_Strict):
     """A list of malicious addresses or networks.
 
     Formats: ``lines`` (one address or CIDR per line, ``#`` and ``;`` start comments; the first
-    field of a line counts, so most plain lists work) and ``spamhaus-json`` (one JSON object per
-    line with a ``cidr`` field). ``header`` and ``key_file`` add a header with a key read from a
-    file, for feeds that need one.
+    field of a line counts, so most plain lists work), ``spamhaus-json`` (one JSON object per
+    line with a ``cidr`` field) and ``scored`` (address, then a number: how many lists name it,
+    as in IPsum). For ``scored`` lists, an address counts as listed from ``min_score`` up; its
+    score is shown and can be filtered on either way. ``header`` and ``key_file`` add a header
+    with a key read from a file, for feeds that need one.
     """
 
     name: str
     url: str
-    format: Literal["lines", "spamhaus-json"] = "lines"
+    format: Literal["lines", "spamhaus-json", "scored"] = "lines"
+    min_score: int = Field(1, ge=1, le=100)
     refresh_h: float = Field(6, ge=0.25, le=168)
     header: str | None = None
     key_file: Path | None = None
@@ -130,11 +133,19 @@ PRESETS: dict[str, IocFeed] = {
         refresh_h=12,
         license="Spamhaus DROP, free under the Spamhaus DROP terms of use",
     ),
+    "ipsum": IocFeed(
+        name="ipsum",
+        url="https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt",
+        format="scored",
+        min_score=3,
+        refresh_h=12,
+        license="IPsum (stamparm), Unlicense",
+    ),
 }
 
 
 class IocConfig(_Strict):
-    presets: list[str] = Field(default_factory=lambda: ["feodo", "spamhaus-drop"])
+    presets: list[str] = Field(default_factory=lambda: ["feodo", "spamhaus-drop", "ipsum"])
     feeds: list[IocFeed] = Field(default_factory=list)
     max_entries: int = Field(2_000_000, ge=1000, le=20_000_000)
 
@@ -154,6 +165,60 @@ class IocConfig(_Strict):
         return feeds
 
 
+class ResearchConfig(_Strict):
+    """Known Internet-wide research scanners (Censys, Shodan, Shadowserver and others).
+
+    The list is the OpenFilters "internet-scanners" collection (Unlicense), downloaded at run
+    time as one archive; each network keeps the name of the organisation that scans from it.
+    """
+
+    enabled: bool = True
+    url: str = "https://codeload.github.com/OpenFilters/internet-scanners/tar.gz/refs/heads/main"
+    refresh_h: float = Field(24, ge=1, le=168)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("the scanner list is only fetched over https://")
+        return value
+
+
+class LookupConfig(_Strict):
+    """On-demand lookups from the detail view of a source (never for every record)."""
+
+    # Shodan InternetDB: open ports, tags and known vulnerabilities of an address. No key; free
+    # for non-commercial use under Shodan's terms.
+    internetdb: bool = True
+    cache_size: int = Field(4096, ge=16, le=100_000)
+    cache_h: float = Field(12, ge=0.1, le=168)
+    per_minute: int = Field(30, ge=1, le=600)
+
+
+class HistoryConfig(_Strict):
+    """Enriched records kept on disk (SQLite in data_dir), for restarts, exports and lists."""
+
+    enabled: bool = True
+    hours: int = Field(24, ge=1, le=24 * 30)
+    max_mb: int = Field(300, ge=16, le=100_000)
+
+
+class AlertConfig(_Strict):
+    enabled: bool = True
+    # A source in an IoC list seen for the first time in the last ``history.hours``.
+    new_listed_source: bool = True
+    # A destination port with ``spike_factor`` times its usual 5-minute volume (and at least
+    # ``spike_min`` records).
+    port_spike: bool = True
+    spike_factor: float = Field(5.0, ge=1.5, le=100)
+    spike_min: int = Field(50, ge=5, le=1_000_000)
+    # Data (a listener payload or a decoy) on a port that never had any before.
+    new_data_port: bool = True
+    # No alerts during the first minutes, while the console learns what is normal.
+    warmup_min: int = Field(60, ge=0, le=24 * 60)
+    keep: int = Field(500, ge=10, le=10_000)
+
+
 class WebConfig(_Strict):
     host: str = "0.0.0.0"  # noqa: S104 - published through the stack or a reverse proxy
     port: int = Field(8080, ge=1, le=65535)
@@ -161,8 +226,12 @@ class WebConfig(_Strict):
     # ``flensburg-console hash-password``. Without it, put the console behind a reverse proxy
     # that authenticates.
     users_file: Path | None = None
+    # Optional token that lets firewalls read /api/export/ips.txt without the login
+    # (``?token=``). At least 32 characters, in a file.
+    export_token_file: Path | None = None
     max_clients: int = Field(16, ge=1, le=256)
-    # Records sent to a browser per second at most; the rest is counted as skipped.
+    # Records sent to a browser per second on average; bursts up to 20 seconds' worth pass
+    # through, what is left after that is counted as skipped.
     max_rate: int = Field(500, ge=10, le=10_000)
 
 
@@ -171,6 +240,10 @@ class ConsoleConfig(_Strict):
     antennas: list[AntennaSource] = Field(min_length=1)
     geo: GeoConfig = GeoConfig()
     ioc: IocConfig = IocConfig()
+    research: ResearchConfig = ResearchConfig()
+    lookup: LookupConfig = LookupConfig()
+    history: HistoryConfig = HistoryConfig()
+    alerts: AlertConfig = AlertConfig()
     web: WebConfig = WebConfig()
     data_dir: Path = Path("/var/lib/flensburg-console")
     # Enriched records kept in memory for browsers that connect later.

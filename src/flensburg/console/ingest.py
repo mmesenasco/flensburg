@@ -63,11 +63,13 @@ class AntennaClient:
     """Keeps one stream open, resumes from the last seen record after a disconnect."""
 
     def __init__(self, src: AntennaSource, on_record: Callable[[str, dict[str, Any]], None],
-                 on_gap: Callable[[str, str], None] | None = None) -> None:
+                 on_gap: Callable[[str, str], None] | None = None,
+                 resume: int | None = None) -> None:
         self.src = src
         self.on_record = on_record
         self.on_gap = on_gap
-        self.last_seq: int | None = None
+        # Where the console stopped last time (from its store): resume exactly there.
+        self.last_seq: int | None = resume
         self.connected = False
         self.records = 0
         self.errors = 0

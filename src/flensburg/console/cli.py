@@ -28,6 +28,11 @@ def _check(path: str) -> int:
                                               else f"download {cfg.geo.download}")
     print(f"  geolocation {geo}")
     print(f"  ioc feeds   {', '.join(f.name for f in cfg.ioc.all_feeds()) or '-'}")
+    print(f"  research    {'on' if cfg.research.enabled else 'off'}, "
+          f"internetdb lookups {'on' if cfg.lookup.internetdb else 'off'}")
+    history = (f"{cfg.history.hours} h, max {cfg.history.max_mb} MB" if cfg.history.enabled
+               else "memory only")
+    print(f"  history     {history}; alerts {'on' if cfg.alerts.enabled else 'off'}")
     auth = "basic auth" if cfg.web.users_file else "none (use a reverse proxy)"
     print(f"  web         http://{cfg.web.host}:{cfg.web.port}, login {auth}")
     return 0

@@ -26,7 +26,8 @@ geo:
 
 ioc:
   # Lists downloaded by the console from their publishers, under their terms.
-  presets: [feodo, spamhaus-drop]
+  # ipsum is a scored list: listed from score 3 (how many public blocklists name the address).
+  presets: [feodo, spamhaus-drop, ipsum]
   feeds: []
   # A list of your own, or one that needs a key:
   # feeds:
@@ -37,11 +38,30 @@ ioc:
   #     header: X-Api-Key
   #     key_file: /run/secrets/my_list_key
 
+# Known Internet-wide research scanners (Censys, Shodan, Shadowserver…), refreshed daily.
+research:
+  enabled: true
+
+# Shodan InternetDB, asked only when you open a record (free for non-commercial use).
+lookup:
+  internetdb: true
+
+# Records kept on disk for restarts, exports and address lists.
+history:
+  hours: 24
+  max_mb: 300
+
+alerts:
+  enabled: true
+  warmup_min: 60
+
 web:
   port: 8080
   # Optional basic authentication ("user:hash" lines from `flensburg-console hash-password`).
   # Without it, publish the console only behind a reverse proxy that authenticates.
   # users_file: /run/secrets/flensburg_console_users
+  # Token that lets a firewall read /api/export/ips.txt?token=... (32+ characters).
+  # export_token_file: /run/secrets/flensburg_console_export_token
   max_clients: 16
   max_rate: 500
 
