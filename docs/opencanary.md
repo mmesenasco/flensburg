@@ -10,8 +10,12 @@ Redis, an HTTP login page), flensburg relies on [OpenCanary](https://github.com/
   in `flensburg.yaml`, so the ports never disagree:
 
   ```sh
-  docker compose run --rm --no-deps -T flensburg opencanary-config /etc/flensburg/flensburg.yaml > opencanary.conf
+  docker compose run --rm --no-deps -T flensburg opencanary-config /etc/flensburg/flensburg.yaml \
+    > opencanary.conf.new && mv opencanary.conf.new opencanary.conf
   ```
+
+  The temporary file matters: with a plain `> opencanary.conf`, an error leaves an empty file
+  that OpenCanary cannot read.
 
   Every module not named in the rules is switched off. Modules that answer over UDP (`ntp`,
   `snmp`, `tftp`, `sip`) and `portscan` cannot be enabled. Re-run the command after changing

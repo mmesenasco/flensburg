@@ -1,8 +1,12 @@
 # Example stack. The limits below are the resource budget the project is built to
 # (1 GB of RAM for the whole host).
 #
-# Before the first start, generate the OpenCanary configuration from flensburg.yaml:
-#   docker compose run --rm --no-deps -T flensburg opencanary-config /etc/flensburg/flensburg.yaml > opencanary.conf
+# Before the first start:
+# - make sure flensburg.yaml and tls/ exist: Docker replaces a missing mounted file with an empty
+#   directory;
+# - generate the OpenCanary configuration from flensburg.yaml:
+#     docker compose run --rm --no-deps -T flensburg opencanary-config \
+#       /etc/flensburg/flensburg.yaml > opencanary.conf.new && mv opencanary.conf.new opencanary.conf
 services:
   flensburg:
     image: ghcr.io/mmesenasco/flensburg:edge   # built from main; use a version tag once released
