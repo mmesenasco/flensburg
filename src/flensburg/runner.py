@@ -17,6 +17,7 @@ from .listener import ListenerError, Listeners
 from .opencanary import LogFollower
 from .pipeline import FileSink, Pipeline, Sink, StreamSink
 from .push import Pusher, PushError
+from .recent import RecentRecords
 from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
 from .summary import ScannerTable, Summarizer
@@ -105,8 +106,10 @@ async def run(cfg: Config) -> None:
         except FeedError as exc:
             archive.close()
             raise StartupError(str(exc)) from exc
+        recent = RecentRecords(cfg.feed.stream_buffer)
+        pipeline.on_written.append(recent.add)
         feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower, scanners=scanners,
-                    push=pusher)
+                    push=pusher, recent=recent)
         feed_task = asyncio.create_task(feed.serve(ssl_context), name="feed")
 
     stop = asyncio.Event()

@@ -225,6 +225,10 @@ class FeedConfig(_Strict):
     allow_from: list[str] = Field(default_factory=list)
     max_limit: int = Field(5000, ge=1, le=100_000)
     requests_per_minute: int = Field(120, ge=1, le=10_000)
+    #: Open /v1/stream connections at the same time.
+    max_streams: int = Field(8, ge=1, le=256)
+    #: Most recent records kept in memory to serve streams without reading the archive.
+    stream_buffer: int = Field(20_000, ge=1000, le=500_000)
 
     @field_validator("allow_from")
     @classmethod

@@ -26,6 +26,8 @@ from .config import FeedConfig
 from .pipeline import Pipeline
 
 DEFAULT_LIMIT = 1000
+STREAM_BATCH = 500
+STREAM_KEEPALIVE_S = 15.0
 MIN_TOKEN_LENGTH = 32
 #: Clients remembered by the rate limiter; the least recently seen are forgotten first.
 RATE_TABLE_SIZE = 1024
@@ -102,7 +104,7 @@ def _error(status: int, message: str) -> web.Response:
 class Feed:
     def __init__(self, cfg: FeedConfig, archive: Archive, pipeline: Pipeline,
                  tokens: list[bytes] | None = None, opencanary: Any = None,
-                 scanners: Any = None, push: Any = None) -> None:
+                 scanners: Any = None, push: Any = None, recent: Any = None) -> None:
         self.cfg = cfg
         self.archive = archive
         self.pipeline = pipeline
@@ -113,6 +115,8 @@ class Feed:
         self.opencanary = opencanary
         self.scanners = scanners
         self.push = push
+        self.recent = recent
+        self.streams = 0
 
     # -- application ------------------------------------------------------------------------
 
@@ -120,6 +124,7 @@ class Feed:
         app = web.Application(middlewares=[self._guard], client_max_size=1024)
         app.router.add_get("/v1/records", self.records, allow_head=False)
         app.router.add_get("/v1/summaries", self.summaries, allow_head=False)
+        app.router.add_get("/v1/stream", self.stream, allow_head=False)
         app.router.add_get("/v1/scanners.txt", self.scanners_txt, allow_head=False)
         app.router.add_get("/v1/status", self.status, allow_head=False)
         app.on_response_prepare.append(self._headers)
@@ -191,6 +196,80 @@ class Feed:
 
     async def summaries(self, request: web.Request) -> web.StreamResponse:
         return await self._serve_records(request, (b"summary",))
+
+    async def stream(self, request: web.Request) -> web.StreamResponse:
+        """Server-Sent Events: backlog from the cursor, then every new record as it is stored.
+
+        ``after`` (or the ``Last-Event-ID`` header) sets the cursor; without it the stream starts
+        with new records only. ``kinds=summary`` restricts it to summaries. Each event has the
+        record's ``seq`` as id; ``event: gap`` says records were already gone; a comment line
+        every ``STREAM_KEEPALIVE_S`` keeps idle connections open.
+        """
+        unknown = set(request.query) - {"after", "kinds"}
+        if unknown:
+            raise web.HTTPBadRequest(reason=f"unknown parameter: {sorted(unknown)[0][:32]}")
+        kinds_raw = request.query.getall("kinds", [])
+        if kinds_raw not in ([], ["summary"]):
+            raise web.HTTPBadRequest(reason="kinds can only be 'summary'")
+        kinds = ("summary",) if kinds_raw else None
+        cursor_raw = request.query.getall("after", []) or (
+            [request.headers["Last-Event-ID"]] if "Last-Event-ID" in request.headers else [])
+        if len(cursor_raw) > 1 or (cursor_raw and (not cursor_raw[0].isdigit()
+                                                   or len(cursor_raw[0]) > 20)):
+            raise web.HTTPBadRequest(reason="after must be a non-negative integer")
+        if self.recent is None:
+            raise web.HTTPNotFound(reason="stream not available")
+        if self.streams >= self.cfg.max_streams:
+            self.pipeline.counters["feed_streams_refused"] += 1
+            raise web.HTTPServiceUnavailable(reason="too many streams")
+        after = int(cursor_raw[0]) if cursor_raw else (self.archive.last_seq or 0)
+
+        response = web.StreamResponse(headers={
+            "Content-Type": "text/event-stream",
+            "X-Accel-Buffering": "no",
+            "X-Flensburg-Schema": SCHEMA_VERSION,
+        })
+        self.streams += 1
+        counters = self.pipeline.counters
+        counters["feed_streams_opened"] += 1
+        try:
+            await response.prepare(request)
+            await response.write(b"retry: 5000\n\n")
+            byte_kinds = tuple(k.encode() for k in kinds) if kinds else None
+            while True:
+                if self.recent.covers(after):
+                    lines = self.recent.since(after, STREAM_BATCH, kinds)
+                else:
+                    result = await asyncio.to_thread(self.archive.read, after, STREAM_BATCH,
+                                                     byte_kinds)
+                    lines = result.lines
+                    if result.gap:
+                        await response.write(b"event: gap\ndata: {}\n\n")
+                    if not lines and result.last_seq is not None:
+                        # Nothing of the requested kind up to here: jump to the buffer.
+                        after = max(after, result.last_seq if kinds else after)
+                if lines:
+                    chunks = []
+                    for line in lines:
+                        seq = seq_of(line) or after
+                        chunks.append(b"id: %d\nevent: record\ndata: " % seq
+                                      + line.rstrip(b"\n") + b"\n\n")
+                        after = seq
+                    await response.write(b"".join(chunks))
+                    counters["feed_stream_records"] += len(lines)
+                    if len(lines) >= STREAM_BATCH:
+                        continue
+                if kinds and not lines and self.recent.last_seq is not None:
+                    after = max(after, self.recent.last_seq)  # nothing of that kind yet
+                if self.recent.last_seq is not None and self.recent.last_seq > after:
+                    continue  # something arrived while we were sending
+                if not await self.recent.wait(STREAM_KEEPALIVE_S):
+                    await response.write(b": keepalive\n\n")
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            self.streams -= 1
+        return response
 
     async def scanners_txt(self, request: web.Request) -> web.Response:
         unknown = set(request.query) - {"window"}
