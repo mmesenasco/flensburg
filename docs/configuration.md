@@ -28,6 +28,15 @@ OpenCanary modules that answer over UDP (`ntp`, `snmp`, `tftp`, `sip`) are not a
 an answering UDP service can be used for amplification. `portscan` is not allowed either: the
 wanze SYN sniffer does that job.
 
+## Listeners
+
+A listener accepts the connection, reads what the client sends (at most
+`listener.read_limit_bytes`, for at most `listener.read_timeout_s`), never answers, and closes
+the connection with a reset. Each connection becomes one `payload` or `connect` record. Past
+`listener.max_connections` in total or `listener.max_per_source` from one address, new
+connections are closed at once and counted (`listener_refused_limit`). Credentials are removed
+unless `listener.capture_credentials` is on.
+
 ## UDP
 
 `udp.enabled` (default `false`) records packets on `udp.ports`. wanze never answers UDP.
