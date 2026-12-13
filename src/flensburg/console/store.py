@@ -20,10 +20,11 @@ from .config import HistoryConfig
 
 VIEW_NAME = re.compile(r"^[\w .,()+-]{1,60}$")
 MAX_VIEWS = 200
-MAX_QUERY = 4000
+MAX_QUERY = 16_000
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL,
+                                   ip TEXT);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE TABLE IF NOT EXISTS cursors (antenna TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL);
@@ -43,7 +44,11 @@ class Store:
             self.db.execute("PRAGMA journal_mode = WAL")
             self.db.execute("PRAGMA synchronous = NORMAL")
             self.db.executescript(SCHEMA)
-        self.pending: list[tuple[int, float, str]] = []
+            columns = {r[1] for r in self.db.execute("PRAGMA table_info(events)")}
+            if "ip" not in columns:  # databases made by an earlier version
+                self.db.execute("ALTER TABLE events ADD COLUMN ip TEXT")
+            self.db.execute("CREATE INDEX IF NOT EXISTS events_ip ON events (ip, id)")
+        self.pending: list[tuple[int, float, str, str | None]] = []
         self.pending_cursors: dict[str, int] = {}
 
     def close(self) -> None:
@@ -52,9 +57,9 @@ class Store:
 
     # -- events -------------------------------------------------------------------------------
 
-    def add(self, event_id: int, ts: float, line: str) -> None:
+    def add(self, event_id: int, ts: float, line: str, ip: str | None = None) -> None:
         if self.cfg.enabled:
-            self.pending.append((event_id, ts, line))
+            self.pending.append((event_id, ts, line, ip))
 
     def cursor(self, antenna: str, seq: int) -> None:
         self.pending_cursors[antenna] = seq
@@ -66,7 +71,8 @@ class Store:
             return 0
         with self.lock:
             self.db.execute("BEGIN")
-            self.db.executemany("INSERT OR REPLACE INTO events VALUES (?, ?, ?)", rows)
+            self.db.executemany(
+                "INSERT OR REPLACE INTO events (id, ts, line, ip) VALUES (?, ?, ?, ?)", rows)
             self.db.executemany("INSERT OR REPLACE INTO cursors VALUES (?, ?)",
                                 list(cursors.items()))
             self.db.execute("COMMIT")
@@ -103,6 +109,14 @@ class Store:
                 return
             last = rows[-1][0]
             yield [r[1] for r in rows]
+
+    def records_of(self, ip: str, limit: int = 2000) -> list[str]:
+        """The last ``limit`` records of one source, oldest first."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT line FROM (SELECT id, line FROM events WHERE ip = ? "
+                "ORDER BY id DESC LIMIT ?) ORDER BY id", (ip, limit)).fetchall()
+        return [r[0] for r in rows]
 
     def size_bytes(self) -> int:
         with self.lock:

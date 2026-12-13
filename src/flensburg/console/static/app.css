@@ -203,3 +203,46 @@ body.wall .ticker div { white-space: nowrap; overflow: hidden; text-overflow: el
 body.wall .ticker .listed { color: var(--listed); }
 body.wall .ticker .unlisted { color: var(--unlisted); }
 body.wall .ticker .research { color: var(--research); }
+
+/* --- source profile --------------------------------------------------------------------- */
+dialog.profile { width: min(1120px, 96vw); max-height: 92vh; }
+.profile-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.profile-head h2 { font-family: var(--mono); font-size: 18px; margin: 0; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { border: 1px solid var(--line-2); border-radius: 10px; padding: 1px 8px; font-size: 11.5px; color: var(--text-2); }
+.pill.listed { border-color: var(--listed); color: var(--listed); }
+.pill.unlisted { border-color: #5a5236; color: var(--unlisted); }
+.pill.research { border-color: var(--research); color: var(--research); }
+.pill.dim { color: var(--text-3); }
+.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+.profile-grid h3, dialog.profile > h3 { margin-left: 0; }
+.profile-grid .tops, .profile-grid .kv { padding: 0; }
+#profile-timeline { width: 100%; height: 70px; display: block; border: 1px solid var(--line); margin-bottom: 6px; }
+.samples { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+.samples li { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.samples code { font: 11.5px/1.4 var(--mono); white-space: pre-wrap; word-break: break-all; color: var(--text); }
+.samples .n { color: var(--text-3); font-family: var(--mono); font-size: 11px; }
+.profile-records { max-height: 220px; overflow: auto; border: 1px solid var(--line); }
+#detail-record { margin-top: 10px; }
+#detail-record summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
+.tops li.listed span:first-child { color: var(--listed); }
+
+/* --- patterns --------------------------------------------------------------------------- */
+.seg { display: flex; margin: 10px 12px 4px; border: 1px solid var(--line-2); border-radius: 3px; overflow: hidden; }
+.seg button { flex: 1; background: none; border: 0; padding: 5px 4px; cursor: pointer; color: var(--text-2); font-size: 12px; }
+.seg button + button { border-left: 1px solid var(--line-2); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+.patterns { list-style: none; margin: 0; padding: 0; }
+.pattern { padding: 7px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.pattern:hover, .pattern.open { background: var(--bg-2); }
+.pattern-head { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.pattern-head .label { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.pattern-head .n { font-family: var(--mono); color: var(--text-2); white-space: nowrap; }
+.pattern.has-listed .pattern-head .n { color: var(--listed); }
+.pattern .meta, .pattern-detail .meta { color: var(--text-3); font-size: 11px; margin: 2px 0 0; }
+.pattern-detail { margin-top: 6px; cursor: default; }
+.pattern-detail .tops { padding: 0; }
+.pattern-detail .detail-actions { margin: 6px 0; }
+.profile-records .events td { max-width: none; }
+.pattern-activity { width: 100%; height: 40px; display: block; border: 1px solid var(--line); margin: 4px 0; }
+.tabs button { padding: 9px 4px; font-size: 12.5px; white-space: nowrap; }

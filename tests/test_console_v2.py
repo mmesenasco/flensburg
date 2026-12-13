@@ -371,3 +371,132 @@ def test_summaries_of_raw_antennas_are_not_counted_twice():
         == [1, 3]
     only = Filters.from_query({"w": "0", "k": "summary"}).select(lines(*events), now=NOW)
     assert [e["id"] for e in only] == [2, 3]
+
+
+# -- correlation ----------------------------------------------------------------------------
+
+from flensburg.console.correlate import (  # noqa: E402
+    Correlator,
+    payload_signature,
+    rhythm,
+    sweep,
+    tcp_fingerprint,
+)
+
+
+def syn(n, ip, port, t, ttl=240, window=1024, options=""):
+    return ev(n, ip=ip, dp=port, t=t, d={"ttl": ttl, "window": window, "tcp_options": options},
+              g={"cc": "NL", "asn": 64500, "org": "Example"})
+
+
+def test_fingerprints_and_signatures():
+    assert tcp_fingerprint({"ttl": 243, "window": 1024, "tcp_options": ""})[1].startswith(
+        "masscan-like")
+    assert tcp_fingerprint({"ttl": 40, "window": 1024, "tcp_options": "M1460"})[1].startswith(
+        "nmap")
+    assert "Linux" in tcp_fingerprint({"ttl": 52, "window": 64240,
+                                       "tcp_options": "M1460,S,T,N,W7"})[1]
+    assert "Windows" in tcp_fingerprint({"ttl": 113, "window": 8192, "tcp_options": "M1460"})[1]
+    assert tcp_fingerprint({}) is None
+    http = payload_signature("payload", {"protocol": "http", "method": "GET", "path": "/.env",
+                                         "user_agent": "curl/8"})
+    assert http[0] == "payload" and http[2] == "HTTP GET /.env · curl/8"
+    raw1 = payload_signature("payload", {"protocol": "unknown", "text": "\\x00abc"})
+    raw2 = payload_signature("payload", {"protocol": "unknown", "text": "\\x00abc"})
+    assert raw1 == raw2 and raw1[1] != raw1[2]
+    assert payload_signature("payload", {"protocol": "unknown"}) is None
+    decoy = payload_signature("decoy", {"module": "ssh", "logtype": 4002,
+                                        "logdata": {"USERNAME": "root", "PASSWORD": "[redacted]"}})
+    assert decoy[2] == "ssh decoy · event 4002 · user root"
+
+
+def test_rhythm_and_sweep():
+    assert rhythm([0, 10, 20, 30, 40, 50])["kind"] == "regular (scripted)"
+    assert rhythm([0, 1, 50, 51, 400, 401, 2000])["kind"] == "bursty"
+    assert rhythm([0, 1]) is None
+    assert sweep([1, 2, 3, 5, 8, 13, 21]) == "ascending sweep"
+    assert sweep([80, 22, 443, 23, 3389, 8080, 21]) == "random order"
+    assert sweep([22, 22, 22]) is None
+
+
+def test_correlator_patterns_and_profile():
+    c = Correlator(keep_s=86400, max_sources=1000)
+    # three masscan-like sources on the same two ports, one Linux source with a payload
+    for i, ip in enumerate(["192.0.2.1", "192.0.2.2", "198.51.100.3"]):
+        for j, port in enumerate([23, 2323]):
+            c.observe(syn(i * 10 + j, ip, port, NOW + i + j), now=NOW)
+    c.observe(syn(50, "192.0.2.9", 80, NOW, ttl=52, window=64240, options="M1460,S,T,N,W7"),
+              now=NOW)
+    for n, ip in ((60, "192.0.2.9"), (61, "203.0.113.4")):
+        c.observe(ev(n, ip=ip, k="payload", dp=80, t=NOW,
+                     d={"protocol": "http", "method": "GET", "path": "/.env"}), now=NOW)
+    tcp = c.list_patterns("tcp", 3600, now=NOW + 10)
+    assert len(tcp) == 1 and tcp[0]["sources"] == 3 and tcp[0]["label"].startswith("masscan")
+    assert tcp[0]["countries"] == [["NL", 3]]
+    ports = c.list_patterns("ports", 3600, now=NOW + 10)
+    assert ports[0]["label"] == "2 ports: 23,2323" and ports[0]["sources"] == 3
+    payload = c.list_patterns("payload", 3600, now=NOW + 10)
+    assert payload[0]["label"] == "HTTP GET /.env" and payload[0]["sources"] == 2
+    detail = c.pattern(ports[0]["id"], 3600, now=NOW + 10)
+    assert {m["ip"] for m in detail["members"]} == {"192.0.2.1", "192.0.2.2", "198.51.100.3"}
+    one = c.pattern(tcp[0]["id"], 3600, now=NOW + 10)
+    assert one["records"] == 6 and sum(n for _, n in one["activity"]) == 6
+    assert c.pattern("nope", 3600, now=NOW) is None
+    profile = c.profile("192.0.2.1")
+    assert profile["kinds"] == {"syn": 2} and profile["ports"] == [[23, 1], [2323, 1]]
+    assert {p["kind"] for p in profile["patterns"]} == {"tcp", "ports"}
+    assert [n["ip"] for n in profile["neighbours"]] == ["192.0.2.2", "192.0.2.9"]
+    assert profile["same_network"] == 3
+    c.prune(NOW + 2 * 86400)
+    assert not c.sources and not c.patterns
+
+
+def test_correlator_limits_sources():
+    c = Correlator(keep_s=86400, max_sources=1000)
+    for i in range(1500):
+        c.observe(syn(i, f"10.0.{i // 250}.{i % 250}", 22, NOW + i), now=NOW)
+    c.prune(NOW + 1500)
+    assert len(c.sources) == 1000 and "10.0.0.0" not in c.sources
+
+
+def test_source_and_pattern_endpoints(tmp_path):
+    hub, web = make_web(tmp_path)
+    hub.correlator = web.correlator = Correlator(86400)
+    for i, ip in enumerate(["192.0.2.1", "192.0.2.2"]):
+        r = rec(i + 1, ip=ip, port=23)
+        r["detail"] = {"ttl": 240, "window": 1024, "tcp_options": ""}
+        hub.publish("vps", r)
+
+    async def scenario(client):
+        out = {}
+        out["source"] = await (await client.get("/api/source/192.0.2.1")).json()
+        out["missing"] = (await client.get("/api/source/192.0.2.200")).status
+        out["bad"] = (await client.get("/api/source/nope")).status
+        out["list"] = await (await client.get("/api/patterns?kind=tcp&w=3600")).json()
+        out["badkind"] = (await client.get("/api/patterns?kind=x")).status
+        pid = out["list"][0]["id"]
+        out["one"] = await (await client.get(f"/api/patterns/{pid}")).json()
+        return out
+
+    async def main():
+        async with TestClient(TestServer(web.app())) as client:
+            return await scenario(client)
+
+    out = asyncio.run(main())
+    assert out["source"]["profile"]["n"] == 1 and len(out["source"]["records"]) == 1
+    assert out["missing"] == 404 and out["bad"] == 400 and out["badkind"] == 400
+    assert out["list"][0]["sources"] == 2 and len(out["one"]["members"]) == 2
+
+
+def test_store_upgrades_an_old_database(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "console.db")
+    db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL)")
+    db.execute("INSERT INTO events VALUES (1, 1.0, '{}')")
+    db.commit()
+    db.close()
+    store = Store(HistoryConfig(), tmp_path)
+    store.add(2, 2.0, '{"ip":"192.0.2.1"}', "192.0.2.1")
+    store.flush()
+    assert store.records_of("192.0.2.1") == ['{"ip":"192.0.2.1"}'] and store.count() == 2

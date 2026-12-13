@@ -131,6 +131,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="live" aria-selected="true">Live</button>
       <button role="tab" data-tab="tops" aria-selected="false">Top</button>
+      <button role="tab" data-tab="patterns" aria-selected="false">Patterns</button>
       <button role="tab" data-tab="alerts" aria-selected="false">Alerts <span id="alert-count" class="badge" hidden>0</span></button>
       <button role="tab" data-tab="status" aria-selected="false">Status</button>
     </div>
@@ -145,6 +146,16 @@
       <h3>Sources</h3><ol id="top-src" class="tops"></ol>
       <h3>Research scanners</h3><ol id="top-rs" class="tops"></ol>
       <h3>Protocols seen in data</h3><ol id="top-proto" class="tops"></ol>
+    </div>
+    <div id="tab-patterns" class="tab" hidden>
+      <div class="seg" role="group" aria-label="Kind of pattern">
+        <button data-kind="tcp" aria-pressed="true">TCP</button>
+        <button data-kind="payload" aria-pressed="false">Payload</button>
+        <button data-kind="decoy" aria-pressed="false">Decoy</button>
+        <button data-kind="ports" aria-pressed="false">Port set</button>
+      </div>
+      <p class="hint" id="patterns-hint">Sources that behave the same, over the selected window.</p>
+      <ol id="patterns" class="patterns"></ol>
     </div>
     <div id="tab-alerts" class="tab" hidden>
       <ol id="alerts" class="alerts"></ol>
@@ -161,13 +172,37 @@
   </aside>
 </main>
 
-<dialog id="detail"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
-  <h2 id="detail-title"></h2><dl id="detail-kv" class="kv"></dl>
-  <section id="detail-lookup" class="lookup" hidden>
-    <h3>Shodan InternetDB</h3><dl id="lookup-kv" class="kv"></dl>
-    <p class="hint" id="lookup-note"></p>
-  </section>
-  <pre id="detail-json"></pre>
+<dialog id="detail" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head">
+    <h2 id="detail-title"></h2>
+    <div id="profile-badges" class="badges"></div>
+  </header>
+  <div class="profile-grid">
+    <section>
+      <h3>Activity</h3>
+      <canvas id="profile-timeline" height="70"></canvas>
+      <dl id="profile-activity" class="kv"></dl>
+      <h3>Ports</h3>
+      <ol id="profile-ports" class="tops"></ol>
+      <h3>What it sent</h3>
+      <ol id="profile-payloads" class="samples"></ol>
+    </section>
+    <section>
+      <h3>Patterns it belongs to</h3>
+      <ol id="profile-patterns" class="tops"></ol>
+      <h3>Same /24 (or /48)</h3>
+      <ol id="profile-neighbours" class="tops"></ol>
+      <section id="detail-lookup" class="lookup" hidden>
+        <h3>Shodan InternetDB</h3><dl id="lookup-kv" class="kv"></dl>
+        <p class="hint" id="lookup-note"></p>
+      </section>
+      <details id="detail-record"><summary>The record you clicked</summary>
+        <dl id="detail-kv" class="kv"></dl><pre id="detail-json"></pre>
+      </details>
+    </section>
+  </div>
+  <h3>Last records</h3>
+  <div class="profile-records"><table class="events"><tbody id="profile-records"></tbody></table></div>
   <div class="detail-actions">
     <button id="detail-only" class="btn">Only this source</button>
     <button id="detail-never" class="btn">Hide this source</button>

@@ -12,6 +12,7 @@ from aiohttp import web
 
 from .alerts import Alerts
 from .config import ConsoleConfig
+from .correlate import Correlator
 from .geo import Geo
 from .hub import Hub
 from .ingest import AntennaClient
@@ -36,8 +37,11 @@ class Console:
         self.research = ResearchScanners(cfg.research, cfg.data_dir)
         self.store = Store(cfg.history, cfg.data_dir)
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
+        self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
+                                     cfg.correlation.enabled)
         self.hub = Hub(self.geo, self.ioc, cfg.buffer, research=self.research, store=self.store,
-                       alerts=self.alerting, alerts_keep=cfg.alerts.keep)
+                       alerts=self.alerting, alerts_keep=cfg.alerts.keep,
+                       correlator=self.correlator)
         cursors = self.store.cursors()
         self.clients = [AntennaClient(src, self.hub.publish, self.hub.gap,
                                       resume=cursors.get(src.name))
@@ -51,6 +55,7 @@ class Console:
         self.web = ConsoleWeb(self.hub, title=cfg.title, max_clients=cfg.web.max_clients,
                               max_rate=cfg.web.max_rate, users=users, status=self.status,
                               store=self.store, lookups=Lookups(cfg.lookup),
+                              correlator=self.correlator,
                               export_token=token)
 
     def status(self) -> dict:
@@ -61,6 +66,7 @@ class Console:
                     "attribution": self.geo.attribution},
             "gaps": self.hub.gaps,
             "research": self.research.status(),
+            "correlation": self.correlator.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "max_mb": self.cfg.history.max_mb,
                         "mb": round(self.store.size_bytes() / 1048576, 1)},

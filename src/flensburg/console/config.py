@@ -219,6 +219,16 @@ class AlertConfig(_Strict):
     keep: int = Field(500, ge=10, le=10_000)
 
 
+class CorrelationConfig(_Strict):
+    """Source profiles and patterns (fingerprints, payloads, decoy actions, port sets).
+
+    Kept in memory for ``history.hours``; each source takes about a kilobyte.
+    """
+
+    enabled: bool = True
+    max_sources: int = Field(50_000, ge=1000, le=1_000_000)
+
+
 class WebConfig(_Strict):
     host: str = "0.0.0.0"  # noqa: S104 - published through the stack or a reverse proxy
     port: int = Field(8080, ge=1, le=65535)
@@ -244,6 +254,7 @@ class ConsoleConfig(_Strict):
     lookup: LookupConfig = LookupConfig()
     history: HistoryConfig = HistoryConfig()
     alerts: AlertConfig = AlertConfig()
+    correlation: CorrelationConfig = CorrelationConfig()
     web: WebConfig = WebConfig()
     data_dir: Path = Path("/var/lib/flensburg-console")
     # Enriched records kept in memory for browsers that connect later.
