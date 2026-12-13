@@ -37,6 +37,13 @@ the connection with a reset. Each connection becomes one `payload` or `connect` 
 connections are closed at once and counted (`listener_refused_limit`). Credentials are removed
 unless `listener.capture_credentials` is on.
 
+## OpenCanary
+
+`opencanary.enabled` turns on the decoy rules and the log reader. `opencanary.log_path` is the
+shared log file, `opencanary.log_max_bytes` its rotation size, `opencanary.stale_after_s` the
+silence after which `/v1/status` reports it stale, and `opencanary.capture_credentials` keeps
+usernames and passwords (off by default). See [OpenCanary decoys](opencanary.md).
+
 ## UDP
 
 `udp.enabled` (default `false`) records packets on `udp.ports`. wanze never answers UDP.

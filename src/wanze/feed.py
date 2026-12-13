@@ -90,7 +90,7 @@ def _error(status: int, message: str) -> web.Response:
 
 class Feed:
     def __init__(self, cfg: FeedConfig, archive: Archive, pipeline: Pipeline,
-                 tokens: list[bytes] | None = None) -> None:
+                 tokens: list[bytes] | None = None, opencanary: Any = None) -> None:
         self.cfg = cfg
         self.archive = archive
         self.pipeline = pipeline
@@ -98,6 +98,7 @@ class Feed:
         self.networks = [ipaddress.ip_network(n, strict=False) for n in cfg.allow_from]
         self.limiter = RateLimiter(cfg.requests_per_minute)
         self.started = time.monotonic()
+        self.opencanary = opencanary
 
     # -- application ------------------------------------------------------------------------
 
@@ -208,11 +209,21 @@ class Feed:
                 "retention_days": self.archive.retention_s // 86400,
                 "dropped_records": self.archive.dropped_records,
             },
+            "opencanary": self._opencanary_status(),
             "queue": self.pipeline.queue.qsize(),
             "counters": dict(sorted(self.pipeline.counters.items())),
         }
         return web.Response(text=json.dumps(data, separators=(",", ":")),
                             content_type="application/json")
+
+    def _opencanary_status(self) -> dict[str, Any] | None:
+        if self.opencanary is None:
+            return None
+        last = self.opencanary.last_line_at
+        return {
+            "stale": self.opencanary.stale,
+            "last_line_age_s": None if last is None else int(time.time() - last),
+        }
 
     # -- server -----------------------------------------------------------------------------
 

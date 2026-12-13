@@ -19,7 +19,7 @@ optional components and are never copied into or linked with wanze.
 
 | Component | License | Use |
 |---|---|---|
-| [OpenCanary](https://github.com/thinkst/opencanary) | BSD-3-Clause | decoy services, run in its own container; wanze reads its log |
+| [OpenCanary](https://github.com/thinkst/opencanary) 0.9.10 | BSD-3-Clause | decoy services, in its own image (`opencanary/Dockerfile`, published as `wanze-opencanary`); wanze generates its configuration and reads its log |
 
 ## Ideas and code taken from other projects
 

@@ -47,6 +47,23 @@ def _check_config(path: str) -> int:
     return 0
 
 
+def _opencanary_config(path: str) -> int:
+    import json
+
+    from .opencanary import build_config
+
+    try:
+        cfg = load_config(path)
+    except ConfigError as exc:
+        print(f"invalid configuration: {exc}", file=sys.stderr)
+        return 2
+    if not cfg.opencanary.enabled:
+        print("opencanary.enabled is false in this configuration", file=sys.stderr)
+        return 2
+    print(json.dumps(build_config(cfg), indent=2))
+    return 0
+
+
 def _run(path: str) -> int:
     import asyncio
 
@@ -78,6 +95,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     check = sub.add_parser("check-config", help="validate a configuration file and summarise it")
     check.add_argument("path", help="path to wanze.yaml")
 
+    canary = sub.add_parser("opencanary-config",
+                            help="print the OpenCanary configuration matching wanze.yaml")
+    canary.add_argument("path", help="path to wanze.yaml")
+
     run = sub.add_parser("run", help="start the sensor")
     run.add_argument("path", help="path to wanze.yaml")
 
@@ -86,6 +107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _check_config(args.path)
     if args.command == "run":
         return _run(args.path)
+    if args.command == "opencanary-config":
+        return _opencanary_config(args.path)
     parser.error(f"unknown command {args.command!r}")
     return 2  # pragma: no cover
 
