@@ -1,0 +1,37 @@
+# Changelog
+
+## Unreleased
+
+- **Live stream:** `/v1/stream` sends records as Server-Sent Events as soon as they are stored,
+  resuming from a cursor or `Last-Event-ID`.
+- **Flensburg - Console:** the receiver. A live world map, a port spectrum and waterfall and
+  granular filters for one or more antennas, with geolocation (DB-IP Lite or a MaxMind-format
+  database) and IoC lists (Feodo Tracker, Spamhaus DROP or lists of your own). Image
+  `flensburg-console`; see `docs/console.md`.
+- `make-feed-certs.sh` adds a client to an existing CA without touching the feed certificate.
+
+## 0.1.0 — 2026-12-13
+
+First release: a complete sensor for Internet background noise, tested on a 1 GB VPS.
+
+- **Capture:** passive SYN sniffer with a kernel BPF filter (IPv4 and IPv6) on every forwarded
+  port.
+- **Listeners:** read what clients send on selected ports, never answer; 17 protocols
+  recognised (HTTP, TLS with SNI, SSH, SMB, RDP, S7, Modbus, DNP3, MQTT, Redis, MongoDB,
+  PostgreSQL, EtherNet/IP, SIP, ADB…); credentials removed by default.
+- **Decoys:** OpenCanary in its own container, configuration generated from the port rules,
+  log followed across rotations and restarts.
+- **Tarpits:** SSH, HTTP, SMTP and raw banners, with limits in total, per source, per
+  connection and on bandwidth.
+- **Summaries:** one record per source per window; `raw`, `summary` or `both` modes.
+- **Archive:** 7-day ring of JSON Lines segments (2 GB cap), crash-safe, numbering resumes.
+- **Feed (pull):** `/v1/records`, `/v1/summaries`, `/v1/scanners.txt`, `/v1/status` over TLS
+  with mutual TLS or tokens, rate limits and strict validation; certificate script included.
+- **Push and replay:** optional HTTPS push from the archive with a saved cursor; `flensburg
+  replay` for load tests.
+- **Limits:** memory budget checked in CI (about 171 MB peak under load for a 256 MB budget).
+- **Containers:** multi-arch images `flensburg` and `flensburg-opencanary`, read-only, minimal
+  capabilities.
+- **Guides:** VPS, DMZ behind your own firewall (with an OPNsense example), hardening.
+
+Record format: `flensburg/1`.
