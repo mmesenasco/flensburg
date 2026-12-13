@@ -4,8 +4,8 @@ A VPS is the simplest way to try wanze: the sensor gets its own public address, 
 your own network is exposed. The noise it sees is the noise aimed at the VPS address, which is
 as good as any other for development and load testing.
 
-> This release records SYN packets and listener connections and serves them through the feed
-> (no decoys or tarpits yet). The guide will grow with each release.
+> This release records SYN packets, listener connections and OpenCanary decoy events and serves
+> them through the feed (no tarpits yet). The guide will grow with each release.
 
 ## 1. Pick a server
 
@@ -102,7 +102,9 @@ curl -fsSL -o wanze.yaml https://raw.githubusercontent.com/mmesenasco/wanze/main
 # root without the capability to read files owned by others
 sudo chown -R root:root tls && sudo chmod 600 tls/feed.key
 ip -br link                       # set sensor.interface in wanze.yaml to the public interface
-docker compose -f compose.example.yaml run --rm wanze check-config /etc/wanze/wanze.yaml
+docker compose -f compose.example.yaml run --rm --no-deps wanze check-config /etc/wanze/wanze.yaml
+docker compose -f compose.example.yaml run --rm --no-deps -T wanze \
+  opencanary-config /etc/wanze/wanze.yaml > opencanary.conf
 docker compose -f compose.example.yaml up -d
 ```
 
@@ -116,7 +118,8 @@ other capabilities that root cannot read or change files it does not own.
 On the VPS:
 
 ```sh
-docker compose -f compose.example.yaml logs --tail 5 wanze      # start and stats lines
+docker compose -f compose.example.yaml logs --tail 5 wanze        # start and stats lines
+docker compose -f compose.example.yaml logs --tail 5 opencanary   # "Canary running!!!"
 ```
 
 From the consumer, with its certificate:

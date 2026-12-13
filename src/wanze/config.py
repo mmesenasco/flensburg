@@ -189,8 +189,12 @@ class OpenCanaryConfig(_Strict):
     enabled: bool = False
     #: OpenCanary's JSON log file, shared read-only with wanze.
     log_path: Path = Path("/var/log/opencanary/opencanary.log")
+    #: Size at which OpenCanary rotates its log (one backup is kept).
+    log_max_bytes: int = Field(32 * 1024**2, ge=1024**2, le=1024**3)
     #: How long the log may stay silent before the status reports it as stale.
     stale_after_s: int = Field(3600, ge=60)
+    #: Keep the usernames and passwords that decoys collect. Off unless the operator turns it on.
+    capture_credentials: bool = False
 
 
 class ArchiveConfig(_Strict):

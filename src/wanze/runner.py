@@ -13,6 +13,7 @@ from .archive import Archive
 from .config import Config, HandlerKind
 from .feed import Feed, FeedError, build_ssl_context, load_tokens
 from .listener import ListenerError, Listeners
+from .opencanary import LogFollower
 from .pipeline import FileSink, Pipeline, Sink, StreamSink
 from .records import Sequencer
 from .sniffer import CaptureError, SynSniffer
@@ -64,6 +65,12 @@ async def run(cfg: Config) -> None:
                         Sequencer(archive.next_seq))
     sniffer = SynSniffer(pipeline, cfg.ports.exclude)
 
+    follower = None
+    if cfg.opencanary.enabled:
+        follower = LogFollower(cfg.opencanary.log_path, cfg.archive.path / "opencanary.state",
+                               pipeline, cfg.opencanary.capture_credentials,
+                               cfg.opencanary.stale_after_s)
+
     feed_task = None
     if cfg.feed.enabled:
         try:
@@ -72,7 +79,7 @@ async def run(cfg: Config) -> None:
         except FeedError as exc:
             archive.close()
             raise StartupError(str(exc)) from exc
-        feed = Feed(cfg.feed, archive, pipeline, tokens)
+        feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower)
         feed_task = asyncio.create_task(feed.serve(ssl_context), name="feed")
 
     stop = asyncio.Event()
@@ -90,6 +97,8 @@ async def run(cfg: Config) -> None:
         tasks.append(feed_task)
     listener_ports = [port for rule in cfg.ports.rules if rule.handler is HandlerKind.LISTENER
                       for port in rule.ports]
+    if follower is not None:
+        tasks.append(asyncio.create_task(follower.run(), name="opencanary"))
     if listener_ports:
         listeners = Listeners(listener_ports, cfg.listener, pipeline)
         tasks.append(asyncio.create_task(listeners.run(), name="listeners"))
