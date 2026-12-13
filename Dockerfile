@@ -12,8 +12,10 @@ LABEL org.opencontainers.image.title="wanze" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /dist/*.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl && rm -f /tmp/*.whl \
-    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin wanze \
-    && mkdir -p /var/lib/wanze && chown wanze:wanze /var/lib/wanze
-USER 10001:10001
+    && mkdir -p /var/lib/wanze && chmod 700 /var/lib/wanze
+# wanze runs as root inside the container, but with every capability dropped except NET_RAW and
+# NET_BIND_SERVICE (see compose.example.yaml). Docker does not give added capabilities to a
+# non-root user, and file capabilities do not work together with no-new-privileges. Without
+# CAP_DAC_OVERRIDE, CAP_CHOWN or CAP_FOWNER this root cannot read or change files it does not own.
 ENTRYPOINT ["wanze"]
 CMD ["run", "/etc/wanze/wanze.yaml"]

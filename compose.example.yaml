@@ -7,7 +7,9 @@ services:
     network_mode: host
     restart: unless-stopped
     read_only: true
-    user: "10001:10001"
+    # Root inside the container, but with all capabilities dropped except the two below:
+    # Docker gives added capabilities only to root, not to other users.
+    user: "0:0"
     cap_drop: [ALL]
     cap_add:
       - NET_RAW            # SYN sniffer
