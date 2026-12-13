@@ -156,3 +156,17 @@ def test_load_config_errors(tmp_path):
     not_mapping.write_text("- 1\n")
     with pytest.raises(ConfigError, match="mapping"):
         load_config(not_mapping)
+
+
+def test_vps_example_is_valid():
+    c = load_config(EXAMPLE.with_name("wanze-vps.yaml"))
+    assert 52022 in c.ports.exclude and c.ports.handler_for(22).style.value == "ssh"
+    assert c.debug_output.enabled
+
+
+def test_run_needs_an_output(tmp_path, capsys):
+    path = tmp_path / "c.yaml"
+    path.write_text("ports: {exclude: [8843]}\n"
+                    "feed: {port: 8843, tls_cert: /c, tls_key: /k, client_ca: /ca}\n")
+    assert main(["run", str(path)]) == 1
+    assert "debug_output" in capsys.readouterr().err
