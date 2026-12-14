@@ -15,6 +15,7 @@ from .alerts import Alerts
 from .correlate import Correlator
 from .geo import Geo
 from .ioc import IocStore
+from .memory import LongMemory
 from .scanners import ResearchScanners
 from .store import Store
 
@@ -60,13 +61,15 @@ class Hub:
     def __init__(self, geo: Geo, ioc: IocStore, buffer: int,
                  research: ResearchScanners | None = None, store: Store | None = None,
                  alerts: Alerts | None = None, alerts_keep: int = 500,
-                 correlator: Correlator | None = None) -> None:
+                 correlator: Correlator | None = None,
+                 memory: LongMemory | None = None) -> None:
         self.geo = geo
         self.ioc = ioc
         self.research = research
         self.store = store
         self.alerting = alerts
         self.correlator = correlator
+        self.memory = memory
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -141,7 +144,9 @@ class Hub:
                 self.store.cursor(antenna, event["seq"])
         self._send("batch", line)
         if self.correlator is not None:
-            self.correlator.observe(event)
+            joined = self.correlator.observe(event)
+            if self.memory is not None:
+                self.memory.observe(event, joined)
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])

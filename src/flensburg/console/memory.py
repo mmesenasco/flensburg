@@ -1,0 +1,327 @@
+"""Long memory: one line per source per day, and per pattern per day, kept for weeks.
+
+The full records stay for ``history.hours``; this keeps what an investigation needs over a
+longer time, in a separate database (``memory.db`` in ``data_dir``): on which days a source came
+back, what it touched, which patterns it was part of, when a pattern was first seen.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .config import MemoryConfig
+
+DAY = 86400
+MAX_PORTS = 32
+MAX_PATTERNS = 16
+MAX_DAY_MEMBERS = 20_000
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS source_days (
+    ip TEXT NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, first REAL, last REAL,
+    kinds TEXT, ports TEXT, patterns TEXT, antennas TEXT,
+    cc TEXT, asn INTEGER, org TEXT, listed TEXT, research TEXT,
+    PRIMARY KEY (ip, day));
+CREATE INDEX IF NOT EXISTS source_days_day ON source_days (day);
+CREATE TABLE IF NOT EXISTS pattern_days (
+    id TEXT NOT NULL, day INTEGER NOT NULL, sources INTEGER NOT NULL, records INTEGER NOT NULL,
+    PRIMARY KEY (id, day));
+CREATE INDEX IF NOT EXISTS pattern_days_day ON pattern_days (day);
+CREATE TABLE IF NOT EXISTS patterns_seen (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, first REAL NOT NULL,
+    last REAL NOT NULL, alerted INTEGER NOT NULL DEFAULT 0);
+"""
+
+
+def day_of(t: float) -> int:
+    return int(t // DAY)
+
+
+@dataclass
+class SourceDay:
+    n: int = 0
+    first: float = 0.0
+    last: float = 0.0
+    kinds: Counter = field(default_factory=Counter)
+    ports: Counter = field(default_factory=Counter)
+    patterns: set = field(default_factory=set)
+    antennas: set = field(default_factory=set)
+    cc: str | None = None
+    asn: int | None = None
+    org: str | None = None
+    listed: set = field(default_factory=set)
+    research: str | None = None
+
+
+@dataclass
+class PatternDay:
+    kind: str
+    label: str
+    members: set = field(default_factory=set)
+    records: int = 0
+    first: float = 0.0
+    last: float = 0.0
+
+
+class LongMemory:
+    def __init__(self, cfg: MemoryConfig, data_dir: Path) -> None:
+        self.cfg = cfg
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(data_dir / "memory.db", check_same_thread=False,
+                                  isolation_level=None)
+        self.lock = threading.Lock()
+        with self.lock:
+            self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
+            self.db.execute("PRAGMA journal_mode = WAL")
+            self.db.execute("PRAGMA synchronous = NORMAL")
+            self.db.executescript(SCHEMA)
+        self.sources: dict[tuple[str, int], SourceDay] = {}
+        self.patterns: dict[tuple[str, int], PatternDay] = {}
+        self.dirty_sources: set[tuple[str, int]] = set()
+        self.dirty_patterns: set[tuple[str, int]] = set()
+        self.first_seen: dict[str, float] = {}
+        self.alerted: set[str] = set()
+        self.started_day: int | None = None
+        self._load_today()
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+    # -- feeding --------------------------------------------------------------------------
+
+    def observe(self, e: dict[str, Any], joined: list[tuple[str, str, str]]) -> None:
+        """Count one enriched record (not summaries) and the patterns it joined."""
+        if not self.cfg.enabled or e.get("k") == "summary" or not e.get("ip"):
+            return
+        t = float(e.get("t", time.time()))
+        day = day_of(t)
+        if self.started_day is None or day < self.started_day:
+            self.started_day = day
+        key = (e["ip"], day)
+        s = self.sources.get(key)
+        if s is None:
+            s = self.sources[key] = SourceDay(first=t, last=t)
+        s.n += 1
+        s.first, s.last = min(s.first, t), max(s.last, t)
+        s.kinds[e.get("k", "")] += 1
+        port = e.get("dp")
+        if isinstance(port, int) and (port in s.ports or len(s.ports) < MAX_PORTS):
+            s.ports[port] += 1
+        s.antennas.add(e.get("a", ""))
+        geo = e.get("g") or {}
+        if geo:
+            s.cc, s.asn, s.org = geo.get("cc"), geo.get("asn"), geo.get("org")
+        s.listed.update(e.get("i") or ())
+        if e.get("rs"):
+            s.research = e["rs"]
+        self.dirty_sources.add(key)
+        for pid, kind, label in joined:
+            if len(s.patterns) < MAX_PATTERNS:
+                s.patterns.add(pid)
+            pkey = (pid, day)
+            p = self.patterns.get(pkey)
+            if p is None:
+                p = self.patterns[pkey] = PatternDay(kind, label, first=t, last=t)
+            p.records += 1
+            p.first, p.last = min(p.first, t), max(p.last, t)
+            if len(p.members) < MAX_DAY_MEMBERS:
+                p.members.add(e["ip"])
+            self.dirty_patterns.add(pkey)
+            if pid not in self.first_seen:
+                self.first_seen[pid] = t
+
+    def observe_port_sets(self, port_sets: dict[str, tuple[str, list[str], int]],
+                          now: float) -> None:
+        """Port-set patterns are found by grouping, not per record: count today's members."""
+        day = day_of(now)
+        for pid, (label, members, records) in port_sets.items():
+            pkey = (pid, day)
+            p = self.patterns.get(pkey)
+            if p is None:
+                p = self.patterns[pkey] = PatternDay("ports", label, first=now, last=now)
+            p.members.update(members[:MAX_DAY_MEMBERS])
+            p.records = max(p.records, records)
+            p.last = now
+            self.dirty_patterns.add(pkey)
+            self.first_seen.setdefault(pid, now)
+
+    # -- persistence ----------------------------------------------------------------------
+
+    def _load_today(self) -> None:
+        """Continue today's counts after a restart, and know which patterns are old."""
+        today = day_of(time.time())
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM source_days WHERE day >= ?",
+                                   (today - 1,)).fetchall()
+            prow = self.db.execute("SELECT id, day, records FROM pattern_days WHERE day >= ?",
+                                   (today - 1,)).fetchall()
+            seen = self.db.execute("SELECT id, kind, label, first, alerted FROM patterns_seen"
+                                   ).fetchall()
+            first_day = self.db.execute("SELECT min(day) FROM source_days").fetchone()[0]
+        self.started_day = first_day if first_day is not None else today
+        labels = {}
+        for pid, kind, label, first, alerted in seen:
+            self.first_seen[pid] = first
+            labels[pid] = (kind, label)
+            if alerted:
+                self.alerted.add(pid)
+        for (ip, day, n, first, last, kinds, ports, patterns, antennas, cc, asn, org, listed,
+             research) in rows:
+            s = SourceDay(n=n, first=first, last=last, kinds=Counter(json.loads(kinds or "{}")),
+                          ports=Counter({int(k): v for k, v in json.loads(ports or "{}").items()}),
+                          patterns=set(json.loads(patterns or "[]")),
+                          antennas=set(json.loads(antennas or "[]")), cc=cc, asn=asn, org=org,
+                          listed=set(json.loads(listed or "[]")), research=research)
+            self.sources[(ip, day)] = s
+            for pid in s.patterns:
+                kind, label = labels.get(pid, ("", ""))
+                p = self.patterns.setdefault((pid, day), PatternDay(kind, label, first=first,
+                                                                    last=last))
+                p.members.add(ip)
+        for pid, day, records in prow:
+            p = self.patterns.get((pid, day))
+            if p is not None:
+                p.records = max(p.records, records)
+
+    def flush(self) -> None:
+        self.write(self.collect())
+
+    def collect(self) -> tuple[list, list, list]:
+        """Rows to write for what changed (call from the thread that feeds the memory)."""
+        skeys, self.dirty_sources = self.dirty_sources, set()
+        pkeys, self.dirty_patterns = self.dirty_patterns, set()
+        srows = []
+        for key in skeys:
+            s = self.sources.get(key)
+            if s is None:
+                continue
+            srows.append((key[0], key[1], s.n, s.first, s.last, json.dumps(dict(s.kinds)),
+                          json.dumps({str(p): c for p, c in s.ports.most_common()}),
+                          json.dumps(sorted(s.patterns)), json.dumps(sorted(s.antennas)),
+                          s.cc, s.asn, s.org, json.dumps(sorted(s.listed)), s.research))
+        prows, seen = [], []
+        for key in pkeys:
+            p = self.patterns.get(key)
+            if p is None:
+                continue
+            prows.append((key[0], key[1], len(p.members), p.records))
+            seen.append((key[0], p.kind, p.label, self.first_seen.get(key[0], p.first), p.last))
+        # Keep only today and yesterday in memory: older days are complete on disk.
+        today = day_of(time.time())
+        self.sources = {k: v for k, v in self.sources.items() if k[1] >= today - 1}
+        self.patterns = {k: v for k, v in self.patterns.items() if k[1] >= today - 1}
+        return srows, prows, seen
+
+    def write(self, rows: tuple[list, list, list]) -> None:
+        srows, prows, seen = rows
+        if not srows and not prows:
+            return
+        with self.lock:
+            self.db.execute("BEGIN")
+            self.db.executemany(
+                "INSERT OR REPLACE INTO source_days VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", srows)
+            self.db.executemany("INSERT OR REPLACE INTO pattern_days VALUES (?,?,?,?)", prows)
+            self.db.executemany(
+                "INSERT INTO patterns_seen (id, kind, label, first, last) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET last = max(last, excluded.last), "
+                "first = min(first, excluded.first)", seen)
+            self.db.execute("COMMIT")
+
+    def mark_alerted(self, pid: str) -> None:
+        self.alerted.add(pid)
+        with self.lock:
+            self.db.execute("UPDATE patterns_seen SET alerted = 1 WHERE id = ?", (pid,))
+
+    def enforce_retention(self, now: float | None = None) -> int:
+        now = time.time() if now is None else now
+        oldest = day_of(now) - self.cfg.days
+        with self.lock:
+            removed = self.db.execute("DELETE FROM source_days WHERE day < ?", (oldest,)).rowcount
+            removed += self.db.execute("DELETE FROM pattern_days WHERE day < ?",
+                                       (oldest,)).rowcount
+            self.db.execute("DELETE FROM patterns_seen WHERE last < ?", (oldest * DAY,))
+        limit = self.cfg.max_mb * 1024 * 1024
+        while self.size_bytes() > limit:
+            with self.lock:
+                first = self.db.execute("SELECT min(day) FROM source_days").fetchone()[0]
+                if first is None or first >= day_of(now):
+                    break
+                removed += self.db.execute("DELETE FROM source_days WHERE day = ?",
+                                           (first,)).rowcount
+                self.db.execute("DELETE FROM pattern_days WHERE day <= ?", (first,))
+        if removed:
+            with self.lock:
+                self.db.execute("PRAGMA incremental_vacuum")
+                first = self.db.execute("SELECT min(day) FROM source_days").fetchone()[0]
+            self.started_day = first if first is not None else day_of(now)
+        return removed
+
+    def size_bytes(self) -> int:
+        with self.lock:
+            pages = self.db.execute("PRAGMA page_count").fetchone()[0]
+            free = self.db.execute("PRAGMA freelist_count").fetchone()[0]
+            size = self.db.execute("PRAGMA page_size").fetchone()[0]
+        return (pages - free) * size
+
+    # -- questions ------------------------------------------------------------------------
+
+    def source_history(self, ip: str) -> dict[str, Any]:
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT day, n, first, last, kinds, ports, patterns, antennas, listed "
+                "FROM source_days WHERE ip = ? ORDER BY day", (ip,)).fetchall()
+        days = [{"day": day * DAY, "n": n, "first": first, "last": last,
+                 "kinds": json.loads(kinds or "{}"),
+                 "ports": [[int(p), c] for p, c in json.loads(ports or "{}").items()][:8],
+                 "patterns": len(json.loads(patterns or "[]")),
+                 "antennas": json.loads(antennas or "[]"),
+                 "listed": json.loads(listed or "[]")}
+                for day, n, first, last, kinds, ports, patterns, antennas, listed in rows]
+        return {"days": days, "since": (self.started_day or 0) * DAY,
+                "first": days[0]["first"] if days else None,
+                "last": days[-1]["last"] if days else None,
+                "active_days": len(days), "records": sum(d["n"] for d in days)}
+
+    def pattern_history(self, pid: str) -> dict[str, Any]:
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT day, sources, records FROM pattern_days WHERE id = ? ORDER BY day",
+                (pid,)).fetchall()
+            seen = self.db.execute("SELECT first, last FROM patterns_seen WHERE id = ?",
+                                   (pid,)).fetchone()
+        return {"days": [{"day": d * DAY, "sources": s, "records": r} for d, s, r in rows],
+                "first_seen": seen[0] if seen else self.first_seen.get(pid),
+                "since": (self.started_day or 0) * DAY}
+
+    def source_days(self, ips: list[str]) -> dict[str, int]:
+        """On how many days each source was seen."""
+        out: dict[str, int] = {}
+        with self.lock:
+            for i in range(0, len(ips), 500):
+                chunk = ips[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                for ip, n in self.db.execute(
+                        f"SELECT ip, count(*) FROM source_days WHERE ip IN ({marks}) "  # noqa: S608
+                        "GROUP BY ip", chunk):
+                    out[ip] = n
+        return out
+
+    def is_new(self, pid: str, now: float, hours: float) -> bool:
+        """First seen in the last ``hours``, and memory goes back further than that."""
+        first = self.first_seen.get(pid)
+        if first is None or self.started_day is None:
+            return False
+        return now - first <= hours * 3600 and self.started_day * DAY < first - hours * 3600
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": self.cfg.enabled, "days": self.cfg.days, "max_mb": self.cfg.max_mb,
+                "since": (self.started_day or 0) * DAY,
+                "mb": round(self.size_bytes() / 1048576, 1)}

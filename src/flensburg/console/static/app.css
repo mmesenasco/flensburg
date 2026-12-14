@@ -246,3 +246,19 @@ dialog.profile { width: min(1120px, 96vw); max-height: 92vh; }
 .profile-records .events td { max-width: none; }
 .pattern-activity { width: 100%; height: 40px; display: block; border: 1px solid var(--line); margin: 4px 0; }
 .tabs button { padding: 9px 4px; font-size: 12.5px; white-space: nowrap; }
+
+/* --- notes, labels, long memory --------------------------------------------------------- */
+.tag { display: inline-block; border: 1px solid var(--line-2); border-radius: 3px; padding: 0 4px; font-size: 10px; color: var(--accent); font-family: var(--sans); }
+.pill.new { border-color: var(--accent); color: var(--bg); background: var(--accent); font-size: 10px; padding: 0 6px; }
+.note-form { display: grid; gap: 4px; margin: 4px 0 8px; }
+.note-form input, .note-form textarea {
+  background: var(--bg); border: 1px solid var(--line-2); border-radius: 3px; padding: 4px 6px;
+  font: 12px var(--sans); color: var(--text); resize: vertical;
+}
+.note-form .btn { justify-self: start; }
+.days { display: flex; align-items: flex-end; gap: 2px; height: 34px; margin: 4px 0; border-bottom: 1px solid var(--line); }
+.days .day { flex: 1; min-width: 3px; height: 3px; background: var(--line); }
+.days .day.on { height: var(--h); background: var(--unlisted); }
+.days .day.listed { height: var(--h); background: var(--listed); }
+.seg.small button { padding: 3px 4px; font-size: 11px; }
+.filters label input[type=number] { flex: 0 0 70px; }

@@ -191,12 +191,14 @@ class Correlator:
 
     # -- feeding --------------------------------------------------------------------------
 
-    def observe(self, e: dict[str, Any], now: float | None = None) -> None:
+    def observe(self, e: dict[str, Any], now: float | None = None) -> list[tuple[str, str, str]]:
+        """Take in one record; return the patterns it counted for, as (id, kind, label)."""
+        joined: list[tuple[str, str, str]] = []
         if not self.enabled:
-            return
+            return joined
         ip = e.get("ip")
         if not ip:
-            return
+            return joined
         t = float(e.get("t", now or time.time()))
         s = self.sources.get(ip)
         if s is None:
@@ -228,7 +230,7 @@ class Correlator:
                 for k, v in counts.items():
                     if isinstance(v, int):
                         s.kinds[k] += v
-            return
+            return joined
         s.n += 1
         s.kinds[kind] += 1
         s.times.append(t)
@@ -240,17 +242,18 @@ class Correlator:
         if kind == "syn":
             fp = tcp_fingerprint(detail)
             if fp:
-                self._join(s, "tcp", fp[0], fp[1], t)
+                joined.append(self._join(s, "tcp", fp[0], fp[1], t))
         elif kind in ("payload", "decoy"):
             sig = payload_signature(kind, detail)
             if sig:
-                self._join(s, sig[0], sig[1], sig[2], t)
+                joined.append(self._join(s, sig[0], sig[1], sig[2], t))
         elif kind == "tarpit_exit":
             held = detail.get("duration_s")
             if isinstance(held, int | float):
                 s.tarpit_s += float(held)
         if (now or t) - self.last_prune > 60:
             self.prune(now or time.time())
+        return joined
 
     def _port(self, s: Source, port: int) -> None:
         if port in s.ports or len(s.ports) < MAX_PORTS:
@@ -258,7 +261,8 @@ class Correlator:
         else:
             s.ports_other += 1
 
-    def _join(self, s: Source, kind: str, key: str, label: str, t: float) -> None:
+    def _join(self, s: Source, kind: str, key: str, label: str,
+              t: float) -> tuple[str, str, str]:
         pid = pattern_id(kind, key)
         p = self.patterns.get(pid)
         if p is None:
@@ -270,6 +274,7 @@ class Correlator:
             p.members.add(s.ip)
         if len(s.patterns) < MAX_SIGS:
             s.patterns.add(pid)
+        return pid, kind, p.label
 
     def prune(self, now: float) -> None:
         self.last_prune = now
@@ -316,6 +321,17 @@ class Correlator:
             if s.last >= cutoff and not s.ports_other and 2 <= len(s.ports) <= 32:
                 groups.setdefault(tuple(sorted(s.ports)), []).append(s)
         return groups
+
+    def port_set_patterns(self, cutoff: float) -> dict[str, tuple[str, list[str], int]]:
+        """Port-set patterns with at least two sources: id -> (label, members, records)."""
+        out = {}
+        for ports, members in self.port_sets(cutoff).items():
+            if len(members) >= 2:
+                key = ",".join(map(str, ports))
+                out[pattern_id("ports", key)] = (f"{len(ports)} ports: {key}"[:160],
+                                                [m.ip for m in members],
+                                                sum(m.n for m in members))
+        return out
 
     def list_patterns(self, kind: str, window_s: float, min_sources: int = 2,
                       limit: int = 200, now: float | None = None) -> list[dict[str, Any]]:

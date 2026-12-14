@@ -56,6 +56,21 @@ The profile shows:
 - Shodan InternetDB, the badges (place, AS, IoC lists and score, research scanner, antennas),
   and its last 100 records.
 
+**Long memory.** Besides the full records of the last `history.hours`, the console keeps one
+line per source per day and one per pattern per day for `memory.days` (30), in its own database
+(`memory.db`, at most `memory.max_mb`). The profile shows on which days a source came back and
+what it did each day; a pattern shows how many sources it had each day and when it was first
+seen. Pattern members show on how many days they were seen.
+
+**Your notes and labels.** Every source and every pattern can have a label (up to 40
+characters, for example "telnet botnet") and a note. Labels show in the live list, on the map
+and in patterns, and *Your labels* filters on them (any labelled source, none, or one label).
+Notes are kept on the console, so they outlive the history.
+
+**Reverse DNS.** The profile shows the PTR name of the source and whether it resolves back to
+the same address (✓). Anyone can set a PTR name, so only a confirmed one means much. The
+console asks its own resolver, only when a profile opens; `lookup.rdns: false` switches it off.
+
 **Patterns** (side panel). Sources grouped by what they have in common, largest first:
 
 | Pattern | Sources that share |
@@ -71,6 +86,11 @@ Click a pattern to see:
 - its activity in ten-minute steps;
 - its members, each opening its profile;
 - *Show these sources*, which narrows the map, the waterfall and the lists to the members.
+
+*Newest* orders patterns by when they were first seen; a *new* tag marks those first seen in
+the last `memory.new_hours` (24), once the memory goes back further than that. An alert fires
+when a new pattern reaches `memory.new_pattern_alert` (10) sources. *Copy address list URL*
+gives `/api/export/ips.txt?pattern=<id>`, the members of a pattern, for a firewall alias.
 
 A botnet usually shows up as many sources with one port set, one payload and the same TCP
 fingerprint. A campaign shows up as a burst in the activity of one pattern.
@@ -98,6 +118,8 @@ All filters apply to the map, the waterfall, the lists and the counters at once:
 | Record kinds, transport | check boxes |
 | IoC lists | listed or not / only listed / only unlisted, which lists, and a minimum score |
 | Research scanners | show / hide / only |
+| Activity per source | at least / at most so many records in the window |
+| Your labels | any source, only labelled ones, only unlabelled ones, or one label |
 | Destination ports | "only" and "never" lists: `22, 80, 8000-8100` |
 | Sources | "only" and "never" lists of addresses and networks: `198.51.100.0/24`, `2001:db8::` |
 | Country | ISO codes, "only" and "never" |
@@ -140,6 +162,7 @@ Simple and explainable, with no learning beyond a one-hour baseline:
 
 | Alert | When |
 |---|---|
+| New pattern | a pattern first seen in the last `memory.new_hours` reaches `memory.new_pattern_alert` sources |
 | New source in IoC lists | a listed address shows up for the first time in the last `history.hours` |
 | Spike on a port | a port gets `spike_factor` times (5) its usual 5-minute volume, and at least `spike_min` (50) records |
 | First data on a port | a listener or decoy records data on a port that never had any before |
@@ -216,6 +239,9 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `research.enabled` | true | known research scanners |
 | `lookup.internetdb` | true | Shodan InternetDB lookups from the detail view |
 | `history.hours`, `history.max_mb` | 24, 300 | records kept on disk |
+| `memory.days`, `memory.max_mb` | 30, 300 | one line per source and pattern per day |
+| `memory.new_hours`, `memory.new_pattern_alert` | 24, 10 | when a pattern is new, and when it raises an alert |
+| `lookup.rdns` | true | reverse DNS in the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |

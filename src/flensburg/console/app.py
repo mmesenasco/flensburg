@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import signal
+import time
 
 import aiohttp
 from aiohttp import web
@@ -18,6 +19,7 @@ from .hub import Hub
 from .ingest import AntennaClient
 from .ioc import IocStore
 from .lookup import Lookups
+from .memory import LongMemory
 from .scanners import ResearchScanners
 from .store import Store, run_store
 from .web import ConsoleWeb, load_users
@@ -39,9 +41,11 @@ class Console:
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
                                      cfg.correlation.enabled)
+        self.memory = LongMemory(cfg.memory, cfg.data_dir)
         self.hub = Hub(self.geo, self.ioc, cfg.buffer, research=self.research, store=self.store,
                        alerts=self.alerting, alerts_keep=cfg.alerts.keep,
-                       correlator=self.correlator)
+                       correlator=self.correlator,
+                       memory=self.memory if cfg.memory.enabled else None)
         cursors = self.store.cursors()
         self.clients = [AntennaClient(src, self.hub.publish, self.hub.gap,
                                       resume=cursors.get(src.name))
@@ -56,6 +60,7 @@ class Console:
                               max_rate=cfg.web.max_rate, users=users, status=self.status,
                               store=self.store, lookups=Lookups(cfg.lookup),
                               correlator=self.correlator,
+                              memory=self.memory if cfg.memory.enabled else None,
                               export_token=token)
 
     def status(self) -> dict:
@@ -67,6 +72,7 @@ class Console:
             "gaps": self.hub.gaps,
             "research": self.research.status(),
             "correlation": self.correlator.status(),
+            "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "max_mb": self.cfg.history.max_mb,
                         "mb": round(self.store.size_bytes() / 1048576, 1)},
@@ -100,6 +106,45 @@ class Console:
             await asyncio.wait_for(asyncio.gather(*(e.wait() for e in ready)), START_WAIT_S)
         await asyncio.gather(*(c.run(session) for c in self.clients))
 
+    def _memory_tick(self, now: float) -> tuple[list, list, list]:
+        """Count port-set patterns, raise new-pattern alerts, collect the day's lines.
+
+        Runs on the event loop, like everything that feeds the correlation; only the database
+        write goes to a thread."""
+        cutoff = now - 86400
+        port_sets = self.correlator.port_set_patterns(cutoff)
+        self.memory.observe_port_sets(port_sets, now)
+        threshold = self.cfg.memory.new_pattern_alert
+        if threshold and self.cfg.alerts.enabled:
+            sizes = {pid: (label, len(members), "ports")
+                     for pid, (label, members, _) in port_sets.items()}
+            for p in self.correlator.patterns.values():
+                if p.last >= cutoff:
+                    sizes[p.id] = (p.label, len(p.members), p.kind)
+            for pid, (label, n, kind) in sizes.items():
+                if (n >= threshold and pid not in self.memory.alerted
+                        and self.memory.is_new(pid, now, self.cfg.memory.new_hours)):
+                    self.memory.mark_alerted(pid)
+                    self.hub.raise_alert({"type": "new_pattern", "pattern": pid, "kind": kind,
+                                          "title": f"New pattern with {n} sources",
+                                          "detail": label}, now)
+        return self.memory.collect()
+
+    async def _memory_loop(self) -> None:
+        last_retention = 0.0
+        try:
+            while True:
+                await asyncio.sleep(60)
+                now = time.time()
+                rows = self._memory_tick(now)
+                await asyncio.to_thread(self.memory.write, rows)
+                if now - last_retention > 3600:
+                    last_retention = now
+                    await asyncio.to_thread(self.memory.enforce_retention, now)
+        finally:
+            with contextlib.suppress(Exception):
+                self.memory.flush()
+
     async def run(self) -> None:
         self.cfg.data_dir.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(self.hub.restore)
@@ -122,6 +167,8 @@ class Console:
                      asyncio.create_task(self._ioc_loop(outside, ready[1])),
                      asyncio.create_task(self._antennas(feeds, ready)),
                      asyncio.create_task(run_store(self.store))]
+            if self.cfg.memory.enabled:
+                tasks.append(asyncio.create_task(self._memory_loop()))
             try:
                 await stop.wait()
             finally:
@@ -130,3 +177,4 @@ class Console:
                 await asyncio.gather(*tasks, return_exceptions=True)
                 await runner.cleanup()
                 self.store.close()
+                self.memory.close()

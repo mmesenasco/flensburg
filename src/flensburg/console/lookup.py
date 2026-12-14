@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import socket
 import time
 from collections import OrderedDict
 from typing import Any
@@ -37,6 +39,42 @@ class Lookups:
         self.cfg = cfg
         self.cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
         self.calls: list[float] = []
+        self.dns_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+        self.dns_calls: list[float] = []
+
+    async def rdns(self, ip: str) -> dict:
+        """PTR name of a public address, and whether that name resolves back to it."""
+        if not self.cfg.rdns:
+            raise LookupError_("reverse DNS is switched off (lookup.rdns)")
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            raise LookupError_("not an address") from None
+        if not addr.is_global:
+            raise LookupError_("only public addresses are looked up")
+        key = str(addr)
+        now = time.time()
+        hit = self.dns_cache.get(key)
+        if hit is not None and now - hit[0] < self.cfg.cache_h * 3600:
+            return {**hit[1], "cached": True}
+        self.dns_calls = [t for t in self.dns_calls if now - t < 60]
+        if len(self.dns_calls) >= self.cfg.per_minute:
+            raise LookupError_("too many lookups this minute, try again shortly")
+        self.dns_calls.append(now)
+        loop = asyncio.get_running_loop()
+        result: dict = {"name": None, "confirmed": False}
+        try:
+            name, _ = await asyncio.wait_for(
+                loop.getnameinfo((key, 0), socket.NI_NAMEREQD), timeout=5)
+            result["name"] = name[:253]
+            infos = await asyncio.wait_for(loop.getaddrinfo(name, None), timeout=5)
+            result["confirmed"] = any(info[4][0] == key for info in infos)
+        except (OSError, TimeoutError, UnicodeError):
+            pass
+        self.dns_cache[key] = (now, result)
+        if len(self.dns_cache) > self.cfg.cache_size:
+            self.dns_cache.popitem(last=False)
+        return {**result, "cached": False}
 
     async def internetdb(self, session: aiohttp.ClientSession, ip: str) -> dict:
         if not self.cfg.internetdb:

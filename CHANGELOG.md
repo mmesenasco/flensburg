@@ -30,6 +30,14 @@
   - patterns of sources that share a TCP fingerprint (with hints such as masscan-like), a
     payload, a decoy action or a port set, with members, activity and "show these sources";
   - records indexed by source in the history.
+- **Console, memory:**
+  - 30 days of daily lines per source and per pattern (`memory.db`): days a source came back,
+    sources per day of a pattern, first seen;
+  - your notes and labels on sources and patterns, with a label filter;
+  - activity per source filter (at least / at most so many records);
+  - reverse DNS in the profile, checked forward;
+  - new patterns: sort, tag and alert;
+  - address list of a pattern's members (`ips.txt?pattern=`).
 
 ## 0.1.0 — 2026-12-13
 
