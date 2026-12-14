@@ -221,6 +221,13 @@ class AlertConfig(_Strict):
     keep: int = Field(500, ge=10, le=10_000)
 
 
+class IntelConfig(_Strict):
+    """Reading payloads: indicators and known exploits are always on; this is the catalogue."""
+
+    # CISA Known Exploited Vulnerabilities, downloaded daily (public domain).
+    kev: bool = True
+
+
 class MemoryConfig(_Strict):
     """Long memory: one line per source and per pattern per day (``memory.db``)."""
 
@@ -270,6 +277,7 @@ class ConsoleConfig(_Strict):
     alerts: AlertConfig = AlertConfig()
     correlation: CorrelationConfig = CorrelationConfig()
     memory: MemoryConfig = MemoryConfig()
+    intel: IntelConfig = IntelConfig()
     web: WebConfig = WebConfig()
     data_dir: Path = Path("/var/lib/flensburg-console")
     # Enriched records kept in memory for browsers that connect later.

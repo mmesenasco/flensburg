@@ -278,3 +278,7 @@ canvas.timing { width: 100%; display: block; border: 1px solid var(--line); marg
 .events td:nth-child(2) { max-width: 64px; }
 .events td:nth-child(3) { max-width: 120px; }
 .events td:last-child { max-width: 160px; }
+.tag.ex { color: var(--unlisted); border-color: #5a5236; }
+.tag.kev { color: var(--listed); border-color: var(--listed); }
+.seg + .seg { margin-top: 4px; }
+#f-exploit { margin-top: 6px; }

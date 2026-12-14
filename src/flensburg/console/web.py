@@ -26,6 +26,7 @@ from .. import __version__
 from .correlate import KINDS, Correlator, Investigations
 from .filters import FilterError, Filters
 from .hub import Hub
+from .intel import SIGNATURES, Kev
 from .lookup import LookupError_, Lookups
 from .memory import LongMemory
 from .store import Store, check_note
@@ -90,7 +91,7 @@ class ConsoleWeb:
                  users: dict[str, str] | None = None, status: Any = None,
                  store: Store | None = None, lookups: Lookups | None = None,
                  export_token: str | None = None, correlator: Correlator | None = None,
-                 memory: LongMemory | None = None) -> None:
+                 memory: LongMemory | None = None, kev: Kev | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -102,6 +103,7 @@ class ConsoleWeb:
         self.export_token = export_token
         self.correlator = correlator
         self.memory = memory
+        self.kev = kev
         self.clients = 0
         self._verified: dict[str, float] = {}
         self._session: aiohttp.ClientSession | None = None
@@ -126,6 +128,7 @@ class ConsoleWeb:
         app.router.add_get("/api/network", self.network)
         app.router.add_get("/api/rdns/{ip}", self.rdns)
         app.router.add_get("/api/notes", self.list_notes)
+        app.router.add_get("/api/exploits", self.exploits)
         app.router.add_put("/api/notes/{target}", self.put_note)
         app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
         app.router.add_get("/api/export/ips.txt", self.export_ips)
@@ -483,6 +486,20 @@ class ConsoleWeb:
             return web.json_response(await self.lookups.rdns(request.match_info["ip"]))
         except LookupError_ as exc:
             raise web.HTTPBadRequest(text=str(exc)) from None
+
+    async def exploits(self, request: web.Request) -> web.Response:
+        """The known-exploit list, with what the CISA catalogue says about each CVE."""
+        out = []
+        for sig in SIGNATURES:
+            cves = []
+            for cve in sig.cves:
+                entry = self.kev.get(cve) if self.kev is not None else None
+                cves.append({"id": cve, "kev": entry is not None,
+                             "kev_name": entry["name"] if entry else None,
+                             "kev_added": entry["added"] if entry else None,
+                             "ransomware": entry["ransomware"] if entry else None})
+            out.append({"id": sig.id, "name": sig.name, "kind": sig.kind, "cves": cves})
+        return web.json_response(out)
 
     # -- notes and labels -----------------------------------------------------------------
 

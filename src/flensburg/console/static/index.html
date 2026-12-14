@@ -116,6 +116,12 @@
 
     <fieldset><legend>Content</legend>
       <label>Contains <input id="f-text" placeholder="text, or /regex/" spellcheck="false"></label>
+      <select id="f-exploit" aria-label="Known exploits">
+        <option value="">Any record</option>
+        <option value="any">Only known exploits and probes</option>
+        <option value="exploit">Only known exploits</option>
+        <option value="recon">Only probes (secrets, admin pages)</option>
+      </select>
       <label class="inline"><input id="f-payload" type="checkbox"> Only records with data</label>
     </fieldset>
 
@@ -164,6 +170,10 @@
       <div class="seg" role="group" aria-label="Kind of pattern">
         <button data-kind="tcp" aria-pressed="true">TCP</button>
         <button data-kind="http" aria-pressed="false">HTTP</button>
+        <button data-kind="exploit" aria-pressed="false">Exploit</button>
+        <button data-kind="host" aria-pressed="false">Points to</button>
+      </div>
+      <div class="seg" role="group" aria-label="Kind of pattern">
         <button data-kind="payload" aria-pressed="false">Payload</button>
         <button data-kind="decoy" aria-pressed="false">Decoy</button>
         <button data-kind="ports" aria-pressed="false">Port set</button>
@@ -184,6 +194,7 @@
       <h3>IoC lists</h3><dl id="st-ioc" class="kv"></dl>
       <h3>Research scanners</h3><dl id="st-research" class="kv"></dl>
       <h3>Geolocation</h3><dl id="st-geo" class="kv"></dl>
+      <h3>Known exploited vulnerabilities</h3><dl id="st-kev" class="kv"></dl>
       <h3>History</h3><dl id="st-history" class="kv"></dl>
       <p class="hint">Version <span>{{version}}</span></p>
     </div>
@@ -213,6 +224,12 @@
       <dl id="profile-activity" class="kv"></dl>
       <h3>Ports</h3>
       <ol id="profile-ports" class="tops"></ol>
+      <div id="profile-intel-box" hidden>
+        <h3>Known exploits and probes</h3>
+        <ol id="profile-exploits" class="tops"></ol>
+        <h3>Where its payloads point</h3>
+        <ol id="profile-hosts" class="samples"></ol>
+      </div>
       <h3>What it sent</h3>
       <ol id="profile-payloads" class="samples"></ol>
     </section>
