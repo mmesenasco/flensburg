@@ -637,8 +637,73 @@
     return !!(x && x.cves.some((c) => c.kev));
   }
 
+  // Interest: icons and sentences for the reasons the console gives with each record.
+  const WHY_ICON = { new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
+    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠" };
+  const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
+
+  function whyText(code) {
+    const [k, ...rest] = code.split(":");
+    const v = rest.join(":");
+    switch (k) {
+      case "new": return "first time this source is seen";
+      case "back": return `back after ${v} days away`;
+      case "exploit": return `known exploit: ${exploitName(v)}`;
+      case "kev": return "its CVE is in CISA KEV";
+      case "probe": return `probe: ${exploitName(v)}`;
+      case "login": return "tried to log in";
+      case "shell": return "typed commands in the shell";
+      case "dropper": return "tries to download and run a program";
+      case "targeted": return "password made for this antenna";
+      case "newpattern": return `starts a ${KIND_LABELS[v] || v} pattern never seen before`;
+      case "group": return `shares a distinctive pattern with ${v} sources`;
+      case "tool": return `tool: ${v}`;
+      case "noise": return "declared research scanner";
+      default: return code;
+    }
+  }
+
+  function whySentence(e) {
+    return (e.why || []).filter((w) => w !== "noise").map(whyText).join(" · ");
+  }
+
+  function whyIcons(e) {
+    const out = [];
+    for (const w of e.why || []) {
+      const k = w.split(":")[0];
+      const icon = WHY_ICON[k];
+      if (icon && !out.includes(icon)) out.push(icon);
+    }
+    return out.join("");
+  }
+
+  function tdInterest(e) {
+    const c = document.createElement("td");
+    c.className = "iv iv" + (e.iv || 0);
+    c.textContent = e.iv ? "●".repeat(e.iv) : "";
+    return c;
+  }
+
+  // What tells this record apart, most telling first.
+  function detailText(e) {
+    if (e.k === "session" || e.k === "payload" || e.k === "decoy") return e.x || "";
+    const tool = (e.tg || []).find((t) => t.startsWith("tool:") && !COMMON_TOOL_NAMES.has(t.slice(5)));
+    const parts = [];
+    if (tool) parts.push(tool.slice(5));
+    if (e.k === "syn" && e.np > 1) parts.push(`port #${e.np}`);
+    parts.push(e.x || (e.rs ? e.rs : e.g ? e.g.cc || "" : ""));
+    return parts.filter(Boolean).join(" · ");
+  }
+
   function tdDetail(e) {
-    const c = td(e.x || (e.rs ? e.rs : e.g ? e.g.cc || "" : ""), "");
+    const c = td(detailText(e), "");
+    const icons = whyIcons(e);
+    if (icons) {
+      const s = document.createElement("span");
+      s.className = "why" + ((e.why || []).includes("kev") ? " kev" : "");
+      s.textContent = icons;
+      c.prepend(s, " ");
+    }
     if (e.ex && e.ex.length) {
       const tag = document.createElement("span");
       const kev = e.ex.some(isKev);
@@ -649,13 +714,70 @@
     return c;
   }
 
+  let groupRepeats = false;
+  let dimNoise = true;
+
+  function rowClass(e) {
+    if ((e.iv || 0) >= 2) return "hot" + (e.iv >= 3 ? " hot3" : "");
+    if (dimNoise && !e.iv && (e.rs || e.k === "syn" || e.k === "summary")) return "quiet";
+    return "";
+  }
+
+  // One row per source: the newest record, with how many and which ports since.
+  function groupedRows(list) {
+    const groups = new Map();
+    const order = [];
+    for (let i = list.length - 1; i >= 0 && order.length < LIST_ROWS; i--) {
+      const e = list[i];
+      let g = groups.get(e.ip);
+      if (!g) {
+        g = { e, n: 0, ports: new Set(), iv: 0, why: new Set(), kinds: new Set() };
+        groups.set(e.ip, g);
+        order.push(g);
+      }
+      g.n += 1;
+      for (const p of eventPorts(e)) g.ports.add(p);
+      g.kinds.add(e.k);
+      if ((e.iv || 0) > g.iv) g.iv = e.iv;
+      for (const w of e.why || []) g.why.add(w);
+    }
+    return order;
+  }
+
   function renderList(list) {
     const body = $("events");
     const frag = document.createDocumentFragment();
+    if (groupRepeats) {
+      for (const g of groupedRows(list.slice(-5000))) {
+        const e = { ...g.e, iv: g.iv, why: [...g.why] };
+        const tr = document.createElement("tr");
+        const ant = document.createElement("td");
+        const sw = document.createElement("span");
+        sw.className = "swatch";
+        sw.style.background = antennaColor(e.a);
+        ant.append(sw);
+        const ports = [...g.ports];
+        tr.append(ant, tdInterest(e), td(timeOf(e._t), "dim"), tdSource(e),
+          td(ports.length === 1 ? ports[0] : ports.length ? `${ports.length} ports` : "", ""),
+          td(g.n > 1 ? `×${g.n}` : e.k, "dim"), tdDetail(e));
+        const cls = rowClass(e);
+        if (cls) tr.className = cls;
+        const why = whySentence(e);
+        tr.title = why ? `${why}\n${[...g.kinds].join(", ")}` : [...g.kinds].join(", ");
+        tr.addEventListener("click", () => openDetail(g.e));
+        frag.append(tr);
+      }
+      body.replaceChildren(frag);
+      return;
+    }
     const start = Math.max(0, list.length - LIST_ROWS);
     for (let i = list.length - 1; i >= start; i--) {
       const e = list[i];
       const tr = document.createElement("tr");
+      const cls = rowClass(e);
+      if (cls) tr.className = cls;
+      const why = whySentence(e);
+      if (why) tr.title = why;
       const ports = eventPorts(e);
       const ant = document.createElement("td");
       const sw = document.createElement("span");
@@ -665,6 +787,7 @@
       ant.append(sw);
       tr.append(
         ant,
+        tdInterest(e),
         td(timeOf(e._t), "dim"),
         tdSource(e),
         td(ports.length === 1 ? ports[0] : ports.length ? ports.length + " ports" : "", ""),
@@ -1759,6 +1882,52 @@
   $("open-changes").addEventListener("click", openChanges);
   $("changes-day").addEventListener("change", openChanges);
 
+  /* ------------------------------------------------------------ highlights */
+
+  function renderHighlights() {
+    const min = +$("hl-level").value;
+    const out = [];
+    for (let i = matching.length - 1; i >= 0 && out.length < 200; i--) {
+      if ((matching[i].iv || 0) >= min) out.push(matching[i]);
+    }
+    $("hl-count").textContent = `${out.length}${out.length === 200 ? "+" : ""} in the window`;
+    $("highlights").replaceChildren(...out.map((e) => {
+      const item = document.createElement("li");
+      item.className = "iv" + e.iv;
+      const head = document.createElement("div");
+      head.className = "hl-head";
+      const dots = Object.assign(document.createElement("span"), { className: "iv iv" + e.iv, textContent: "●".repeat(e.iv) });
+      const src = Object.assign(document.createElement("span"), { className: "src " + (e.i ? "listed" : e.rs ? "research" : "unlisted"), textContent: e.ip });
+      const meta = Object.assign(document.createElement("span"), { className: "dim", textContent: ` ${timeOf(e._t)} · ${eventPorts(e).join(",") || "-"} · ${e.k}${e.g && e.g.cc ? " · " + e.g.cc : ""}` });
+      head.append(dots, " ", src, meta);
+      const why = Object.assign(document.createElement("div"), { className: "hl-why", textContent: `${whyIcons(e)} ${whySentence(e)}` });
+      item.append(head, why);
+      if (e.x) item.append(Object.assign(document.createElement("div"), { className: "hl-x", textContent: e.x }));
+      item.addEventListener("click", () => openDetail(e));
+      return item;
+    }));
+    if (!out.length) $("highlights").append(Object.assign(document.createElement("li"), { className: "hint", textContent: "Nothing above this level in the window yet." }));
+  }
+  $("hl-level").addEventListener("change", renderHighlights);
+  $("group-repeats").addEventListener("click", (ev) => {
+    groupRepeats = !groupRepeats;
+    ev.currentTarget.setAttribute("aria-pressed", String(groupRepeats));
+    try { localStorage.setItem("flensburg.group", groupRepeats ? "1" : "0"); } catch (err) { /* none */ }
+    renderList(matching);
+  });
+  $("dim-noise").addEventListener("click", (ev) => {
+    dimNoise = !dimNoise;
+    ev.currentTarget.setAttribute("aria-pressed", String(dimNoise));
+    try { localStorage.setItem("flensburg.dim", dimNoise ? "1" : "0"); } catch (err) { /* none */ }
+    renderList(matching);
+  });
+  try {
+    groupRepeats = localStorage.getItem("flensburg.group") === "1";
+    dimNoise = localStorage.getItem("flensburg.dim") !== "0";
+    $("group-repeats").setAttribute("aria-pressed", String(groupRepeats));
+    $("dim-noise").setAttribute("aria-pressed", String(dimNoise));
+  } catch (err) { /* defaults */ }
+
   /* ------------------------------------------------------------ tags */
 
   const tagInfo = new Map();
@@ -2472,6 +2641,7 @@
   function paint(all) {
     if (state.paused && !all) return;
     renderList(matching);
+    if (!$("tab-highlights").hidden) renderHighlights();
     $("m-shown").textContent = matching.length.toLocaleString();
     $("m-sources").textContent = sources.size.toLocaleString();
     let listed = 0;
@@ -3028,6 +3198,7 @@
     if (name === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
     if (name === "patterns") loadPatterns();
     if (name === "tarpit") loadTarpit();
+    if (name === "highlights") renderHighlights();
     if (name === "status" && $("st-mirror").children.length <= 1 && !$("st-mirror").dataset.loaded) { $("st-mirror").dataset.loaded = "1"; loadMirror(false); }
   }
   for (const tab of document.querySelectorAll(".tabs button")) {

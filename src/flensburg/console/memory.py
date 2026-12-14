@@ -111,6 +111,9 @@ class LongMemory:
         self.patterns: dict[tuple[str, int], PatternDay] = {}
         self.dirty_sources: set[tuple[str, int]] = set()
         self.dirty_patterns: set[tuple[str, int]] = set()
+        # Each source's first sighting and last day in memory, to tell new and returning ones.
+        self.ip_first: dict[str, float] = {}
+        self.ip_last_day: dict[str, int] = {}
         # (epoch hour, key) -> [records, sources]; key is "*", "cc:XX" or "as:N"
         self.hours: dict[tuple[int, str], list] = {}
         self.dirty_hours: set[tuple[int, str]] = set()
@@ -134,6 +137,7 @@ class LongMemory:
             log.error("memory.db cannot be read (%s): starting a new one", exc)
             self.sources, self.patterns = {}, {}
             self.first_seen, self.alerted = {}, set()
+            self.ip_first, self.ip_last_day = {}, {}
             self._open()
             self._load_today()
 
@@ -162,6 +166,10 @@ class LongMemory:
         day = day_of(t)
         if self.started_day is None or day < self.started_day:
             self.started_day = day
+        if e["ip"] not in self.ip_first or t < self.ip_first[e["ip"]]:
+            self.ip_first[e["ip"]] = t
+        if day > self.ip_last_day.get(e["ip"], -1):
+            self.ip_last_day[e["ip"]] = day
         key = (e["ip"], day)
         s = self.sources.get(key)
         if s is None:
@@ -239,6 +247,12 @@ class LongMemory:
             seen = self.db.execute("SELECT id, kind, label, first, alerted FROM patterns_seen"
                                    ).fetchall()
             first_day = self.db.execute("SELECT min(day) FROM source_days").fetchone()[0]
+            known = self.db.execute("SELECT ip, min(first), max(day) FROM source_days "
+                                    "GROUP BY ip").fetchall()
+        for ip, first, last in known:
+            self.ip_first[ip] = first
+            self.ip_last_day[ip] = last
+
         self.started_day = first_day if first_day is not None else today
         labels = {}
         for pid, kind, label, first, alerted in seen:
@@ -559,6 +573,14 @@ class LongMemory:
             "new_patterns": new_patterns[:limit],
             "patterns": pattern_moves[:limit],
         }
+
+    def peek(self, ip: str) -> tuple[float | None, int | None]:
+        """When a source was first seen and the last day it was seen, before this record."""
+        return self.ip_first.get(ip), self.ip_last_day.get(ip)
+
+    @property
+    def since(self) -> float | None:
+        return self.started_day * DAY if self.started_day is not None else None
 
     def is_new(self, pid: str, now: float, hours: float) -> bool:
         """First seen in the last ``hours``, and memory goes back further than that."""
