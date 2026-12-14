@@ -6,8 +6,10 @@ import asyncio
 import contextlib
 import logging
 import signal
+import socket
 import sqlite3
 import time
+import urllib.parse
 
 import aiohttp
 from aiohttp import web
@@ -22,7 +24,9 @@ from .intel import Epss, Kev
 from .ioc import IocStore
 from .lookup import Lookups
 from .memory import LongMemory
+from .mirror import resolve
 from .networks import CloudRanges, TorExits
+from .passwords import PwnedPasswords, antenna_tokens
 from .scanners import ResearchScanners
 from .sql import SqlConsole
 from .store import Store, run_store
@@ -79,7 +83,32 @@ class Console:
                               memory=self.memory if cfg.memory.enabled else None,
                               export_token=token, antennas=self.antenna_counters,
                               sources=self.antenna_sources,
-                              cyberchef_url=cfg.web.cyberchef_url or None)
+                              cyberchef_url=cfg.web.cyberchef_url or None,
+                              pwned=PwnedPasswords(cfg.lookup.pwned_passwords))
+
+    async def _tokens_loop(self) -> None:
+        """Learn our antennas' names, addresses and host names, to spot passwords made for
+        them. Waits a little for the antennas' status, then refreshes every six hours."""
+        await asyncio.sleep(90)
+        while True:
+            names, addresses, hostnames = [], [], []
+            for c in self.clients:
+                names.append(c.src.name)
+                if c.sensor_status and c.sensor_status.get("sensor"):
+                    names.append(str(c.sensor_status["sensor"]))
+                ip = await resolve(c.src.url)
+                if ip:
+                    addresses.append(ip)
+                    try:
+                        host = (await asyncio.to_thread(socket.gethostbyaddr, ip))[0]
+                        hostnames.append(host)
+                    except OSError:
+                        pass
+                host = urllib.parse.urlsplit(c.src.url).hostname
+                if host and not host.replace(".", "").isdigit():
+                    hostnames.append(host)
+            self.hub.cred_tokens = antenna_tokens(names, addresses, hostnames)
+            await asyncio.sleep(6 * 3600)
 
     def antenna_sources(self) -> list[dict]:
         return [{"name": c.src.name, "url": c.src.url, "status": c.sensor_status}
@@ -232,6 +261,7 @@ class Console:
                      asyncio.create_task(run_store(self.store))]
             if self.cfg.memory.enabled:
                 tasks.append(asyncio.create_task(self._memory_loop()))
+            tasks.append(asyncio.create_task(self._tokens_loop()))
             try:
                 await stop.wait()
             finally:

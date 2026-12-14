@@ -34,6 +34,8 @@ from .knowledge import glossary, scanner_cards
 from .lookup import LookupError_, Lookups
 from .memory import LongMemory
 from .mirror import compare, resolve
+from .passwords import PwnedPasswords
+from .passwords import analyse as analyse_passwords
 from .sql import QueryError, SqlConsole
 from .store import Store, check_note
 from .tags import VERDICTS, describe
@@ -103,7 +105,8 @@ class ConsoleWeb:
                  sql: SqlConsole | None = None, epss: Epss | None = None,
                  antennas: Callable[[], dict[str, dict]] | None = None,
                  sources: Callable[[], list[dict]] | None = None,
-                 cyberchef_url: str | None = None) -> None:
+                 cyberchef_url: str | None = None,
+                 pwned: PwnedPasswords | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -121,6 +124,7 @@ class ConsoleWeb:
         self.antennas = antennas
         self.sources = sources
         self.cyberchef_url = cyberchef_url
+        self.pwned = pwned
         self.mirror_cache: tuple[float, dict] | None = None
         self.sql_running = asyncio.Semaphore(2)
         self.clients = 0
@@ -152,6 +156,7 @@ class ConsoleWeb:
         app.router.add_get("/api/tarpit", self.tarpit)
         app.router.add_get("/api/mirror", self.mirror)
         app.router.add_get("/api/trends", self.trends)
+        app.router.add_get("/api/passwords", self.passwords)
         app.router.add_get("/api/tags", self.tag_info)
         app.router.add_get("/api/curiosities", self.curiosities)
         app.router.add_get("/api/analysis/campaigns", self.campaigns)
@@ -467,6 +472,23 @@ class ConsoleWeb:
             mem.first_seen.get if mem is not None else (lambda _pid: None),
             (mem.started_day or 0) * 86400 if mem is not None and mem.started_day else None)
         return web.json_response(rows)
+
+    async def passwords(self, request: web.Request) -> web.Response:
+        """The shape of the passwords tried, those made for our antennas, and how often the
+        most tried ones appear in breaches."""
+        corr = self._need_correlator()
+        pairs = corr.credential_pairs(self._window(request))
+        result = analyse_passwords(pairs, self.hub.cred_tokens)
+        checked = {}
+        if self.pwned is not None and self.pwned.enabled and result["top"]:
+            if self._session is None:
+                self._session = aiohttp.ClientSession()
+            checked = await self.pwned.counts(self._session, [p for p, _, _ in result["top"][:40]])
+        result["top"] = [[p, s, n, checked.get(p)] for p, s, n in result["top"]]
+        result["pwned"] = {"enabled": bool(self.pwned and self.pwned.enabled),
+                           "error": self.pwned.error if self.pwned else None,
+                           "source": "Have I Been Pwned, Pwned Passwords"}
+        return web.json_response(result)
 
     async def trends(self, request: web.Request) -> web.Response:
         """Sources per tag per day over the last week, with the tags that stand out today."""

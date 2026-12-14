@@ -197,6 +197,9 @@ class LookupConfig(_Strict):
     urlhaus_key_file: Path | None = None
     # RIPEstat (RIPE NCC, free): announced prefix, origin, RPKI, abuse contact, on request.
     ripestat: bool = True
+    # Have I Been Pwned's Pwned Passwords: how often the passwords scanners try appear in
+    # breaches. Only the first five characters of each password's SHA-1 hash are sent.
+    pwned_passwords: bool = True
     cache_size: int = Field(4096, ge=16, le=100_000)
     cache_h: float = Field(12, ge=0.1, le=168)
     per_minute: int = Field(30, ge=1, le=600)

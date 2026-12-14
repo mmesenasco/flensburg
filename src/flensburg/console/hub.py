@@ -19,6 +19,7 @@ from .intel import credentials, indicators, match_exploits
 from .ioc import IocStore
 from .memory import LongMemory
 from .networks import CloudRanges, TorExits
+from .passwords import targeted
 from .scanners import ResearchScanners
 from .store import Store
 from .tags import event_tags
@@ -77,6 +78,10 @@ class Hub:
         self.memory = memory
         self.cloud = cloud
         self.tor = tor
+        # Strings that would only appear in a password made for one of our antennas (their
+        # names, addresses, host names); filled in by the console now and then.
+        self.cred_tokens: list[str] = []
+        self.targeted_seen: set[tuple[str, str]] = set()
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -189,6 +194,21 @@ class Hub:
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
+            if self.cred_tokens and event.get("cr"):
+                self._targeted(event)
+
+    def _targeted(self, event: dict[str, Any]) -> None:
+        for _service, user, password in event["cr"]:
+            if not password:
+                continue
+            token = targeted(password, self.cred_tokens)
+            key = (event["ip"], password)
+            if token and key not in self.targeted_seen and len(self.targeted_seen) < 10_000:
+                self.targeted_seen.add(key)
+                self.raise_alert({"type": "targeted_password", "ip": event["ip"],
+                                  "title": f"Password made for this antenna from {event['ip']}",
+                                  "detail": f"{user or ''} / {password} contains \"{token}\""},
+                                 event["t"])
 
     def raise_alert(self, alert: dict[str, Any], t: float) -> None:
         alert = {"id": next(self.ids), "t": round(t, 3), **alert}

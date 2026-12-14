@@ -354,6 +354,23 @@ class Correlator:
             out.append(self._join(s, "wordlist", key, label[:160], t))
         return out
 
+    def credential_pairs(self, window_s: float, now: float | None = None,
+                         limit: int = 20_000) -> list[tuple[str | None, str | None, int, int]]:
+        """Every (user, password) tried in the window, with sources and attempts."""
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        pairs: dict[tuple, list[int]] = {}
+        for s in self.sources.values():
+            if not s.creds or s.last < cutoff:
+                continue
+            for pair, n in s.creds.items():
+                row = pairs.setdefault(pair, [0, 0])
+                row[0] += 1
+                row[1] += n
+                if len(pairs) >= limit:
+                    break
+        return [(u, p, srcs, n) for (u, p), (srcs, n) in pairs.items()]
+
     def credentials(self, window_s: float, now: float | None = None,
                     limit: int = 40) -> dict[str, Any]:
         """The usernames and passwords tried in the window: how many sources, how many times."""

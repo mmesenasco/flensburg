@@ -336,6 +336,22 @@ each. The source profile lists what that source tried, in order. In Patterns, *L
 sources by the pair they tried. *Wordlist* groups sources by the first three pairs they tried
 in order, which tends to identify one dictionary, and so one family of bots.
 
+**What the passwords say.** Under the lists in *Logins*, the console reads the passwords:
+
+- **Shape and length** of the attempts: empty, the same as the user name, digits only,
+  lowercase letters, letters and digits, with symbols. Factory defaults ("admin", "1234") and
+  dictionaries of human passwords look different.
+- **Made for this antenna.** The console learns each antenna's name, the sensor name it
+  reports, its address and its host names (reverse DNS and the feed URL). Passwords that
+  contain one of them are listed apart and raise an alert, once per source and password:
+  someone looked at this host before trying.
+- **In breaches.** For the 40 most tried passwords, the console asks Have I Been Pwned's
+  Pwned Passwords how often each appears in breaches. It uses k-anonymity: only the first five
+  characters of the password's SHA-1 hash are sent, the service answers with every hash that
+  starts with them (padded, so even the size says nothing), and the match is made in the
+  console. Answers are cached for a week. A short reading sums it up: mostly leaked dictionaries,
+  mostly factory defaults, or a mix. Switch it off with `lookup.pwned_passwords: false`.
+
 ## What changed
 
 *Changes* in the top bar compares one day with the day before, from the long memory. It shows:
@@ -586,6 +602,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `intel.cloud` | all five | cloud providers whose ranges are downloaded: `aws`, `gcp`, `oracle`, `digitalocean`, `linode` |
 | `intel.tor` | true | Tor exit relays |
 | `intel.epss` | true | FIRST EPSS scores for the known exploits' CVEs, daily |
+| `lookup.pwned_passwords` | true | breach counts for the most tried passwords (k-anonymity, hash prefixes only) |
 | `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
