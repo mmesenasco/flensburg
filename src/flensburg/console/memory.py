@@ -7,7 +7,9 @@ back, what it touched, which patterns it was part of, when a pattern was first s
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -17,6 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from .config import MemoryConfig
+from .store import set_aside
+
+log = logging.getLogger(__name__)
 
 DAY = 86400
 MAX_PORTS = 32
@@ -74,14 +79,10 @@ class LongMemory:
     def __init__(self, cfg: MemoryConfig, data_dir: Path) -> None:
         self.cfg = cfg
         data_dir.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(data_dir / "memory.db", check_same_thread=False,
-                                  isolation_level=None)
+        self.path = data_dir / "memory.db"
         self.lock = threading.Lock()
-        with self.lock:
-            self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
-            self.db.execute("PRAGMA journal_mode = WAL")
-            self.db.execute("PRAGMA synchronous = NORMAL")
-            self.db.executescript(SCHEMA)
+        self.reset_reason: str | None = None
+        self.db: sqlite3.Connection | None = None
         self.sources: dict[tuple[str, int], SourceDay] = {}
         self.patterns: dict[tuple[str, int], PatternDay] = {}
         self.dirty_sources: set[tuple[str, int]] = set()
@@ -89,7 +90,33 @@ class LongMemory:
         self.first_seen: dict[str, float] = {}
         self.alerted: set[str] = set()
         self.started_day: int | None = None
-        self._load_today()
+        try:
+            self._open()
+            self._load_today()
+        except sqlite3.DatabaseError as exc:
+            # Start a new memory when the old one cannot be read (it is kept aside).
+            with contextlib.suppress(Exception):
+                if self.db is not None:
+                    self.db.close()
+            moved = set_aside(self.path)
+            kept = moved[0].name if moved else "-"
+            self.reset_reason = f"{exc}; the old file was moved to {kept}"
+            log.error("memory.db cannot be read (%s): starting a new one", exc)
+            self.sources, self.patterns = {}, {}
+            self.first_seen, self.alerted = {}, set()
+            self._open()
+            self._load_today()
+
+    def _open(self) -> None:
+        self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        with self.lock:
+            self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
+            self.db.execute("PRAGMA journal_mode = WAL")
+            self.db.execute("PRAGMA synchronous = NORMAL")
+            # Sorts and temporary tables in memory: the container's root file system,
+            # /tmp included, may be read-only.
+            self.db.execute("PRAGMA temp_store = MEMORY")
+            self.db.executescript(SCHEMA)
 
     def close(self) -> None:
         with self.lock:

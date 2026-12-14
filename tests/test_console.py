@@ -248,6 +248,7 @@ def test_web_pages_auth_and_stream(tmp_path):
     out = asyncio.run(main())
     assert out["anon"] == 401 and out["health"] == 200 and out["js"] == 200
     assert "Test &lt;console&gt;" in out["page"] and "<console>" not in out["page"]
+    assert '/static/app.js?v=' in out["page"] and '/static/app.css?v=' in out["page"]
     assert "script-src" not in out["csp"] and "default-src 'self'" in out["csp"]
     assert out["status"]["total"] == 3 and out["status"]["title"] == "Test <console>"
     assert out["busy"] == 503

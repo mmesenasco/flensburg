@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
+import functools
 import hashlib
 import hmac
 import html
@@ -185,6 +186,9 @@ class ConsoleWeb:
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         page = page.replace("{{title}}", html.escape(self.title)).replace("{{version}}",
                                                                            __version__)
+        # Browsers keep static files; a new image must not run with yesterday's script.
+        for name in ("app.js", "app.css", "logo.svg"):
+            page = page.replace(f'"/static/{name}"', f'"/static/{name}?v={_asset_hash(name)}"')
         return web.Response(text=page, content_type="text/html",
                             headers={"Cache-Control": "no-store"})
 
@@ -587,6 +591,11 @@ def _cell(value: Any) -> Any:
     if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
         return "'" + value
     return value
+
+
+@functools.cache
+def _asset_hash(name: str) -> str:
+    return hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
 
 
 def _parse_query(text: str) -> dict[str, str]:

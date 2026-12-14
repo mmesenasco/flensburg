@@ -190,3 +190,26 @@ def test_memory_endpoints(tmp_path):
     assert out["labelled"].splitlines()[1:] == ["192.0.2.1"]
     assert out["nopattern"] == 404
     assert isinstance(web, ConsoleWeb) and json.dumps(out["rows"])
+
+
+def test_damaged_databases_are_set_aside(tmp_path):
+    (tmp_path / "console.db").write_bytes(b"this is not a database" * 100)
+    (tmp_path / "memory.db").write_bytes(b"neither is this" * 100)
+    store = Store(HistoryConfig(), tmp_path)
+    store.add(1, 1.0, "{}", None)
+    store.flush()
+    assert store.count() == 1 and "moved to console.db.broken-" in store.reset_reason
+    mem = LongMemory(MemoryConfig(), tmp_path)
+    assert mem.reset_reason and mem.source_history("x")["days"] == []
+    assert len(list(tmp_path.glob("*.broken-*"))) == 2
+
+
+def test_databases_keep_temporary_data_in_memory(tmp_path):
+    store = Store(HistoryConfig(), tmp_path)
+    mem = LongMemory(MemoryConfig(), tmp_path)
+    assert store.db.execute("PRAGMA temp_store").fetchone()[0] == 2
+    assert mem.db.execute("PRAGMA temp_store").fetchone()[0] == 2
+    for i in range(1, 30):
+        store.add(i, float(i), f'{{"id":{i}}}', None)
+    store.flush()
+    assert [json.loads(x)["id"] for x in store.recent(3)] == [27, 28, 29]

@@ -1721,6 +1721,7 @@
       fillKv($("st-history"), h.enabled ? [
         ["kept", `${h.hours} h, at most ${h.max_mb} MB`],
         ["size", `${h.mb} MB`],
+        ["  started again", h.reset || "", "bad"],
         ["alerts", st.alerts && st.alerts.enabled ? `on, quiet for the first ${st.alerts.warmup_min} min` : "off"],
         ["  not shown", st.alerts && st.alerts.suppressed ? `${st.alerts.suppressed} (more than 10 a minute of one kind)` : ""],
       ] : [["kept", "in memory only"]]);

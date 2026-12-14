@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import signal
+import sqlite3
 import time
 
 import aiohttp
@@ -74,6 +75,7 @@ class Console:
             "correlation": self.correlator.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
+                        "reset": self.store.reset_reason or self.memory.reset_reason,
                         "max_mb": self.cfg.history.max_mb,
                         "mb": round(self.store.size_bytes() / 1048576, 1)},
             "alerts": {"enabled": self.cfg.alerts.enabled,
@@ -147,7 +149,13 @@ class Console:
 
     async def run(self) -> None:
         self.cfg.data_dir.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(self.hub.restore)
+        try:
+            await asyncio.to_thread(self.hub.restore)
+        except sqlite3.DatabaseError as exc:
+            # A damaged history must not keep the console down: start a new one.
+            self.store.reset(exc)
+            self.hub.buffer.clear()
+            self.hub.alerts.clear()
         log.info("restored %d records and %d alerts", len(self.hub.buffer), len(self.hub.alerts))
         runner = web.AppRunner(self.web.app(), access_log=None)
         await runner.setup()

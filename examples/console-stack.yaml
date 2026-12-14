@@ -37,13 +37,16 @@ services:
         mode: 0400
     volumes:
       - console-data:/var/lib/flensburg-console
+      # "tmpfs:" is ignored by docker stack deploy; a tmpfs mount works in Swarm.
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
     ports:
       - target: 8080
         published: ${FLENSBURG_CONSOLE_PORT:-8098}
         protocol: tcp
     read_only: true
-    tmpfs:
-      - /tmp
     deploy:
       replicas: 1
       placement:

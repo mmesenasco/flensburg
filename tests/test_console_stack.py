@@ -28,3 +28,10 @@ def test_stack_is_pinned_to_a_node():
     stack = yaml.safe_load(STACK.read_text())
     constraints = stack["services"]["console"]["deploy"]["placement"]["constraints"]
     assert any(c.startswith("node.hostname ==") for c in constraints)
+
+
+def test_stack_mounts_a_writable_tmp():
+    # docker stack deploy ignores the "tmpfs:" service key; only a mount of type tmpfs works.
+    service = yaml.safe_load(STACK.read_text())["services"]["console"]
+    assert "tmpfs" not in service
+    assert {"type": "tmpfs", "target": "/tmp", "tmpfs": {"size": 67108864}} in service["volumes"]

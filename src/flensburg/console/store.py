@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 import sqlite3
 import threading
@@ -17,6 +18,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .config import HistoryConfig
+
+log = logging.getLogger(__name__)
 
 VIEW_NAME = re.compile(r"^[\w .,()+-]{1,60}$")
 LABEL = re.compile(r"^[\w .:/+-]{0,40}$")
@@ -38,24 +41,58 @@ CREATE TABLE IF NOT EXISTS notes (target TEXT PRIMARY KEY, label TEXT NOT NULL, 
 """
 
 
+def set_aside(path: Path) -> list[Path]:
+    """Move a damaged database and its WAL files out of the way, keeping them for a look."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    moved = []
+    for suffix in ("", "-wal", "-shm"):
+        f = path.with_name(path.name + suffix)
+        if f.exists():
+            target = f.with_name(f"{f.name}.broken-{stamp}")
+            f.replace(target)
+            moved.append(target)
+    return moved
+
+
 class Store:
     def __init__(self, cfg: HistoryConfig, data_dir: Path) -> None:
         self.cfg = cfg
         data_dir.mkdir(parents=True, exist_ok=True)
         self.path = data_dir / "console.db"
-        self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self.lock = threading.Lock()
+        self.reset_reason: str | None = None
+        try:
+            self._open()
+            self.cursors()  # read something, so a damaged file shows now
+        except sqlite3.DatabaseError as exc:
+            self.reset(exc)
+        self.pending: list[tuple[int, float, str, str | None]] = []
+        self.pending_cursors: dict[str, int] = {}
+
+    def _open(self) -> None:
+        self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         with self.lock:
             self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
             self.db.execute("PRAGMA journal_mode = WAL")
             self.db.execute("PRAGMA synchronous = NORMAL")
+            # Sorts and temporary tables in memory: the container's root file system,
+            # /tmp included, may be read-only.
+            self.db.execute("PRAGMA temp_store = MEMORY")
             self.db.executescript(SCHEMA)
             columns = {r[1] for r in self.db.execute("PRAGMA table_info(events)")}
             if "ip" not in columns:  # databases made by an earlier version
                 self.db.execute("ALTER TABLE events ADD COLUMN ip TEXT")
             self.db.execute("CREATE INDEX IF NOT EXISTS events_ip ON events (ip, id)")
-        self.pending: list[tuple[int, float, str, str | None]] = []
-        self.pending_cursors: dict[str, int] = {}
+
+    def reset(self, exc: Exception) -> None:
+        """Start a new database when the old one cannot be read (it is kept aside)."""
+        with contextlib.suppress(Exception):
+            self.db.close()
+        moved = set_aside(self.path)
+        self.reset_reason = f"{exc}; the old file was moved to {moved[0].name if moved else '-'}"
+        log.error("console.db cannot be read (%s): starting a new one, old file kept as %s",
+                  exc, ", ".join(m.name for m in moved) or "-")
+        self._open()
 
     def close(self) -> None:
         with self.lock:
@@ -98,10 +135,9 @@ class Store:
     def recent(self, limit: int) -> list[str]:
         """The last ``limit`` records, oldest first."""
         with self.lock:
-            rows = self.db.execute(
-                "SELECT line FROM (SELECT id, line FROM events ORDER BY id DESC LIMIT ?) "
-                "ORDER BY id", (limit,)).fetchall()
-        return [r[0] for r in rows]
+            rows = self.db.execute("SELECT line FROM events ORDER BY id DESC LIMIT ?",
+                                   (limit,)).fetchall()
+        return [r[0] for r in reversed(rows)]
 
     def since(self, ts: float, batch: int = 5000) -> Iterator[list[str]]:
         """Records from ``ts`` on, oldest first, in batches."""
