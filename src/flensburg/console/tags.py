@@ -1,0 +1,197 @@
+"""Tags and a verdict for each source, in the spirit of GreyNoise's classification.
+
+Tags come in four families:
+- **tool**: what software sent the traffic, from the TCP fingerprint, HTTP user agents and the
+  SSH client banner;
+- **activity**: what it did (a known exploit, a probe, logins, a download-and-run);
+- **actor**: who it is when that is known (a declared research scanner);
+- **network**: where it comes from (a cloud provider, a Tor exit).
+
+The verdict follows from the tags:
+- a declared research scanner that did nothing aggressive is **benign**;
+- a declared scanner that did is **suspicious**, because declared scanners should not;
+- anything else with an aggressive tag is **malicious**;
+- everything else (most of the traffic, scanning only) is **unknown**.
+
+The rules are written here by hand. Tool tags are hints: a user agent can be forged.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .intel import BY_ID
+
+
+@dataclass(frozen=True)
+class Tool:
+    id: str
+    name: str
+    pattern: re.Pattern
+    about: str
+
+
+def _p(text: str) -> re.Pattern:
+    return re.compile(text, re.IGNORECASE)
+
+
+# HTTP user agents of well-known tools and libraries.
+HTTP_TOOLS = (
+    Tool("zgrab", "ZGrab", _p(r"zgrab"), "Banner grabber of the ZMap project, used by research "
+         "scanners and by many others."),
+    Tool("nmap", "Nmap", _p(r"nmap scripting engine|\bnmap\b"), "The network scanner Nmap, "
+         "running its scripts."),
+    Tool("masscan", "masscan", _p(r"masscan"), "The fast port scanner masscan, grabbing "
+         "banners."),
+    Tool("nuclei", "Nuclei", _p(r"nuclei"), "ProjectDiscovery's vulnerability scanner, which "
+         "runs community templates for known CVEs."),
+    Tool("sqlmap", "sqlmap", _p(r"sqlmap"), "SQL injection tool."),
+    Tool("nikto", "Nikto", _p(r"nikto"), "Old-school web server scanner."),
+    Tool("wpscan", "WPScan", _p(r"wpscan"), "WordPress scanner."),
+    Tool("python", "Python HTTP library", _p(r"python-requests|python-urllib|aiohttp|httpx/|"
+         r"python/\d"), "A script written in Python."),
+    Tool("go", "Go HTTP client", _p(r"go-http-client|\bgo\b/\d|fasthttp"),
+         "A program written in Go: many scanners and botnets are."),
+    Tool("curl", "curl", _p(r"^curl/"), "The command-line tool curl."),
+    Tool("wget", "Wget", _p(r"^wget/|busybox wget"), "The command-line tool Wget, often from "
+         "an infected router or camera."),
+    Tool("perl", "Perl LWP", _p(r"libwww-perl|lwp::"), "A Perl script."),
+    Tool("java", "Java HTTP client", _p(r"^java/|apache-httpclient|okhttp"), "A Java program."),
+    Tool("node", "Node.js HTTP client", _p(r"axios/|node-fetch|undici"), "A Node.js program."),
+    Tool("headless", "Headless browser", _p(r"headlesschrome|phantomjs"), "A scripted "
+         "browser."),
+)
+
+# SSH client banners.
+SSH_TOOLS = (
+    Tool("libssh", "libssh", _p(r"libssh"), "The libssh library, used by many brute-forcing "
+         "bots."),
+    Tool("paramiko", "Paramiko", _p(r"paramiko"), "Python's SSH library: a script."),
+    Tool("go-ssh", "Go SSH", _p(r"SSH-2\.0-Go"), "Go's SSH library: many brute-forcing bots "
+         "are written in Go."),
+    Tool("openssh", "OpenSSH", _p(r"OpenSSH"), "The standard OpenSSH client, or something "
+         "claiming to be it."),
+    Tool("putty", "PuTTY", _p(r"PuTTY"), "The PuTTY client, or something claiming to be it."),
+    Tool("asyncssh", "AsyncSSH", _p(r"AsyncSSH"), "Python's AsyncSSH library."),
+    Tool("jsch", "JSch", _p(r"JSCH"), "Java's JSch library."),
+)
+
+# TCP fingerprint hints (correlate.tcp_fingerprint) that point to a tool.
+TCP_TOOLS = {
+    "masscan-like": ("masscan-like", "masscan-like packets", "Window 1024 and no options: "
+                     "masscan and similar fast scanners."),
+    "nmap SYN scan-like": ("nmap-syn", "Nmap SYN scan", "Window 1024 with only a maximum "
+                           "segment size: Nmap's SYN scan."),
+    "crafted packet": ("crafted", "Crafted packets", "No TCP options at all: a scanner "
+                       "writing its own packets."),
+}
+
+ACTIVITY = {
+    "login": ("Logins", "malicious", "Tried user names and passwords."),
+    "dropper": ("Download and run", "malicious", "Sent a payload that downloads and runs a "
+                "program."),
+    "tarpit": ("Caught in a tarpit", "unknown", "Connected to a tarpit and got stuck."),
+    "payload": ("Sent data", "unknown", "Connected and sent something after the handshake."),
+}
+
+INTENTS = ("malicious", "unknown", "benign")
+VERDICTS = {
+    "malicious": "Did something aggressive: a known exploit, logins, or a download-and-run.",
+    "suspicious": "A declared research scanner that did something aggressive. Declared "
+                  "scanners normally only look.",
+    "benign": "A declared research scanner that only looked.",
+    "unknown": "Only scanned or probed: most of the Internet's background noise.",
+}
+
+
+def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
+    """Tags for one enriched record."""
+    tags: list[str] = []
+    kind = e.get("k")
+    d = e.get("d") or {}
+    if kind == "syn" and tcp_label:
+        for hint, (tid, _, _) in TCP_TOOLS.items():
+            if tcp_label.startswith(hint):
+                tags.append(f"tool:{tid}")
+    ua = d.get("user_agent")
+    if isinstance(ua, str) and ua:
+        for tool in HTTP_TOOLS:
+            if tool.pattern.search(ua):
+                tags.append(f"tool:{tool.id}")
+                break
+    dx = e.get("dx") or {}
+    if dx.get("id") == "ssh":
+        banner = next((v for k, v in dx.get("fields", []) if k == "version"), "")
+        for tool in SSH_TOOLS:
+            if tool.pattern.search(banner):
+                tags.append(f"tool:{tool.id}")
+                break
+    for sid in e.get("ex") or ():
+        sig = BY_ID.get(sid)
+        if sig is not None:
+            tags.append(f"{'exploit' if sig.kind == 'exploit' else 'probe'}:{sid}")
+    if e.get("cr"):
+        tags.append("activity:login")
+    if (e.get("ix") or {}).get("dropper"):
+        tags.append("activity:dropper")
+    if kind == "tarpit_enter":
+        tags.append("activity:tarpit")
+    elif kind == "payload":
+        tags.append("activity:payload")
+    if e.get("rs"):
+        tags.append(f"actor:{e['rs']}")
+    if e.get("tor"):
+        tags.append("network:tor")
+    if e.get("cl"):
+        tags.append(f"network:cloud:{str(e['cl']).split(' ')[0].lower()}")
+    return tags
+
+
+def intent(tag: str) -> str:
+    family, _, rest = tag.partition(":")
+    if family == "exploit":
+        return "malicious"
+    if family == "activity":
+        return ACTIVITY.get(rest, ("", "unknown", ""))[1]
+    if family == "actor":
+        return "benign"
+    return "unknown"
+
+
+def verdict(tags: Any, research: str | None = None) -> str:
+    aggressive = any(intent(t) == "malicious" for t in tags)
+    if research or any(t.startswith("actor:") for t in tags):
+        return "suspicious" if aggressive else "benign"
+    return "malicious" if aggressive else "unknown"
+
+
+def describe(tag: str) -> dict[str, str]:
+    """Name, family, intent and a sentence for a tag."""
+    family, _, rest = tag.partition(":")
+    name, about = rest, ""
+    if family == "tool":
+        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS) if t.id == rest), None)
+        if tool is not None:
+            name, about = tool.name, tool.about
+        else:
+            hint = next((v for v in TCP_TOOLS.values() if v[0] == rest), None)
+            if hint is not None:
+                name, about = hint[1], hint[2]
+    elif family in ("exploit", "probe"):
+        sig = BY_ID.get(rest)
+        if sig is not None:
+            name = sig.name
+            about = ("Known exploit" if family == "exploit" else "Probe") + (
+                f" ({', '.join(sig.cves)})" if sig.cves else "")
+    elif family == "activity":
+        name, _, about = ACTIVITY.get(rest, (rest, "", ""))
+    elif family == "actor":
+        name, about = rest, "Declared research scanner (OpenFilters)."
+    elif family == "network":
+        if rest == "tor":
+            name, about = "Tor exit", "Traffic from a Tor exit relay."
+        elif rest.startswith("cloud:"):
+            name, about = f"Cloud: {rest[6:]}", "A rented server of a cloud provider."
+    return {"tag": tag, "family": family, "name": name, "intent": intent(tag), "about": about}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Console, verdicts and tags:**
+  - tool, exploit, activity, actor and network tags on every record;
+  - a verdict per source (benign, suspicious, malicious, unknown) with filters;
+  - top tags;
+  - daily tag counts with trend alerts and an *Analysis → Trends* view.
+
 - **Antenna:** `/v1/status` lists the services it exposes (`services`, `feed_port`).
 - **Console:**
   - *CyberChef* links on payloads;

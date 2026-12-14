@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from .alerts import Alerts
-from .correlate import Correlator
+from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
 from .geo import Geo
 from .intel import credentials, indicators, match_exploits
@@ -21,6 +21,7 @@ from .memory import LongMemory
 from .networks import CloudRanges, TorExits
 from .scanners import ResearchScanners
 from .store import Store
+from .tags import event_tags
 
 QUEUE_MAX = 20_000
 
@@ -165,6 +166,10 @@ class Hub:
                 event["cl"] = cloud
         if self.tor is not None and self.tor.match(ip):
             event["tor"] = 1
+        tcp = tcp_fingerprint(event["d"]) if event["k"] == "syn" else None
+        tags = event_tags(event, tcp[1] if tcp else None)
+        if tags:
+            event["tg"] = tags
         return event
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:

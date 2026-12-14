@@ -141,6 +141,17 @@
       <label>Never <input id="f-noasn" placeholder="" spellcheck="false"></label>
     </fieldset>
 
+    <fieldset><legend>Verdict and tags</legend>
+      <select id="f-verdict" aria-label="Verdict">
+        <option value="">Any verdict</option>
+        <option value="malicious">Malicious: exploits, logins, droppers</option>
+        <option value="suspicious">Suspicious: declared scanners that attacked</option>
+        <option value="unknown">Unknown: scanning only</option>
+        <option value="benign">Benign: declared scanners that only looked</option>
+      </select>
+      <label>Tag <input id="f-tag" placeholder="tool:zgrab, exploit, actor:censys" spellcheck="false"></label>
+    </fieldset>
+
     <fieldset><legend>Content</legend>
       <label>Contains <input id="f-text" placeholder="text, or /regex/" spellcheck="false"></label>
       <select id="f-exploit" aria-label="Known exploits">
@@ -191,6 +202,7 @@
       <h3>Countries</h3><ol id="top-cc" class="tops"></ol>
       <h3>Networks</h3><ol id="top-asn" class="tops"></ol>
       <h3>Sources</h3><ol id="top-src" class="tops"></ol>
+      <h3>Tags (sources)</h3><ol id="top-tags" class="tops"></ol>
       <h3>Research scanners</h3><ol id="top-rs" class="tops"></ol>
       <h3>Protocols seen in data</h3><ol id="top-proto" class="tops"></ol>
     </div>
@@ -416,6 +428,7 @@
       <button data-view="rhythm" aria-pressed="false">Rhythm</button>
       <button data-view="scanners" aria-pressed="false">Undeclared scanners</button>
       <button data-view="exploits" aria-pressed="false">Exploits and KEV</button>
+      <button data-view="trends" aria-pressed="false">Trends</button>
     </div>
     <span id="an-state" class="hint"></span></header>
 
@@ -457,6 +470,11 @@
       <ol id="an-undeclared" class="tops an-list"></ol>
       <div><h3>Networks with three or more of them</h3><ol id="an-undeclared-nets" class="tops"></ol></div>
     </div>
+  </section>
+
+  <section id="an-trends" class="an-view" hidden>
+    <p class="hint">Sources per tag per day over the last week. A tag stands out when today it has at least 5 sources and three times its usual number (the median of the days before); those raise an alert. Today is still being counted.</p>
+    <table id="an-trend-table" class="tp-table"></table>
   </section>
 
   <section id="an-exploits" class="an-view" hidden>

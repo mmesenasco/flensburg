@@ -26,6 +26,7 @@ from typing import Any
 
 from .dissect import source_port_habit
 from .intel import BY_ID
+from .tags import describe, verdict
 
 KINDS = ("tcp", "http", "tls", "exploit", "host", "cred", "wordlist", "payload", "decoy",
          "ports")
@@ -152,7 +153,7 @@ class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
-                 "hops", "sports")
+                 "hops", "sports", "tags")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -176,6 +177,7 @@ class Source:
         self.services: Counter = Counter()
         self.hops: Counter = Counter()
         self.sports: deque[int] = deque(maxlen=TIMES)
+        self.tags: Counter = Counter()
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -281,6 +283,9 @@ class Correlator:
             return joined
         s.n += 1
         s.kinds[kind] += 1
+        for tag in e.get("tg") or ():
+            if tag in s.tags or len(s.tags) < 64:
+                s.tags[tag] += 1
         s.times.append(t)
         port = e.get("dp")
         if isinstance(port, int):
@@ -585,6 +590,8 @@ class Correlator:
             "services": dict(s.services),
             "rhythm": rhythm(list(s.times)),
             "hops": [[h, n] for h, n in s.hops.most_common(5)],
+            "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()],
+            "verdict": verdict(s.tags, s.research),
             "source_ports": source_port_habit(list(s.sports)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,

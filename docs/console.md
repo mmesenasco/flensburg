@@ -150,6 +150,39 @@ colour or a badge does not have to be taken on faith:
 - **The TCP hint, known exploits in KEV, "download and run", wordlists, and each record
   kind**, in a sentence each.
 
+## Verdicts and tags
+
+Each record gets tags, in the spirit of GreyNoise's classification. The rules are written by
+hand in `console/tags.py`:
+
+| Family | From | Examples |
+|---|---|---|
+| tool | TCP fingerprint, HTTP user agent, SSH client banner | `tool:masscan-like`, `tool:zgrab`, `tool:nuclei`, `tool:python`, `tool:go-ssh` |
+| exploit / probe | the known exploits and probes | `exploit:huawei-hg532`, `probe:env-hunt` |
+| activity | what it did | `activity:login`, `activity:dropper`, `activity:tarpit`, `activity:payload` |
+| actor | declared research scanners | `actor:censys` |
+| network | where it comes from | `network:tor`, `network:cloud:aws` |
+
+Tool tags are hints: a user agent is easy to forge.
+
+Each source then gets a verdict:
+
+| Verdict | Meaning |
+|---|---|
+| benign | a declared research scanner that only looked |
+| suspicious | a declared research scanner that did something aggressive |
+| malicious | anything else that did something aggressive: a known exploit, logins, a download-and-run |
+| unknown | the rest, mostly scanning |
+
+The profile shows the verdict and the tags; a tag opens the filter on it. *Verdict and tags* in
+the filters (`vd=`, `tag=`) works on whole sources over the window: `tag=tool` matches every
+tool, `tag=tool:zgrab` only ZGrab. *Top* lists the tags by number of sources.
+
+**Trends.** The long memory counts the sources per tag per day. *Analysis → Trends* shows the
+last days of each tag. A tag stands out when today it has at least 5 sources and three times its
+usual number (the median of the days before, counted only over days the memory has). That
+raises an alert, once a day per tag; switch it off with `memory.trend_alert: false`.
+
 ## What the protocol says
 
 Listeners keep the first bytes a client sends. For the protocols below, the console reads
@@ -562,6 +595,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `web.export_token_file` | | token that opens the address list for firewalls |
 | `web.max_clients` | 16 | browsers at once |
 | `web.sql` | true | read-only SQL from the page (*Query*) |
+| `memory.trend_alert` | true | alert when a tag stands out against its usual number |
 | `web.cyberchef_url` | the public CyberChef | where *CyberChef* links point; empty removes them |
 | `web.max_rate` | 500 | records per second sent to each browser on average; bursts of 20 seconds pass, what is left after that is counted as skipped |
 | `buffer` | 20000 | records kept in memory for browsers that open later |

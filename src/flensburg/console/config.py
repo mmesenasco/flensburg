@@ -259,6 +259,9 @@ class MemoryConfig(_Strict):
     new_hours: float = Field(24, ge=1, le=24 * 30)
     # Alert when a new pattern reaches this many sources (0: never).
     new_pattern_alert: int = Field(10, ge=0, le=1_000_000)
+    # Alert when a tag (an exploit, a tool, logins...) has today at least 5 sources and three
+    # times its usual number.
+    trend_alert: bool = True
 
 
 class CorrelationConfig(_Strict):
