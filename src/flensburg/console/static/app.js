@@ -1120,7 +1120,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;

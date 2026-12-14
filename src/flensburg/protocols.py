@@ -13,6 +13,8 @@ from typing import Any
 
 FIELD_MAX = 256
 TEXT_MAX = 256
+HEADER_NAMES_MAX = 32
+HEADER_NAME_MAX = 40
 
 _HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"CONNECT ",
                  b"PATCH ", b"TRACE ", b"PROPFIND ")
@@ -44,15 +46,22 @@ def _http(data: bytes) -> dict[str, Any]:
         info["path"] = _cut(request[1])
     if len(request) > 2:
         info["version"] = _cut(request[2])
+    names: list[str] = []
     for line in lines[1:40]:
         name, sep, value = line.partition(b":")
         if not sep:
             continue
+        if len(names) < HEADER_NAMES_MAX:
+            # Header names in the order and case the client sent them: a fingerprint of the
+            # HTTP library or tool, often more telling than the user agent it claims.
+            names.append(printable(name.strip(), HEADER_NAME_MAX))
         key = name.strip().lower()
         if key == b"host":
             info["host"] = _cut(value.strip())
         elif key == b"user-agent":
             info["user_agent"] = _cut(value.strip())
+    if names:
+        info["headers"] = names
     return info
 
 

@@ -92,6 +92,7 @@ tool.
 | Pattern | Sources that share |
 |---|---|
 | TCP | the TCP fingerprint of their SYN packets: initial TTL, window and TCP options |
+| HTTP client | the header names of their HTTP requests, in the order and case sent (needs an antenna that records them) |
 | Payload | the same HTTP request (method, path, user agent), TLS hello (SNI, ALPN), SSH banner, or the same first bytes |
 | Decoy | the same OpenCanary module and event, with the user name tried |
 | Port set | exactly the same set of destination ports (2 to 32 ports) |
@@ -110,6 +111,11 @@ gives `/api/export/ips.txt?pattern=<id>`, the members of a pattern, for a firewa
 
 A botnet usually shows up as many sources with one port set, one payload and the same TCP
 fingerprint. A campaign shows up as a burst in the activity of one pattern.
+
+The HTTP client pattern groups requests by how they are written rather than by what they claim:
+two tools can send the same user agent, but libraries put their headers in a fixed order and
+case. A request with all names in lower case, or without a Host header, is usually a custom
+tool.
 
 The TCP fingerprint comes with a hint, read from the fields:
 
