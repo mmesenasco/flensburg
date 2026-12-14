@@ -34,6 +34,8 @@
         <button id="copy-ips">Copy address list URL</button>
       </div>
     </div>
+    <button id="open-creds" class="btn" title="Usernames and passwords tried against the antennas">Logins</button>
+    <button id="open-changes" class="btn" title="What changed from one day to the next">Changes</button>
     <button id="pause" class="btn" aria-pressed="false">Pause</button>
     <button id="ops" class="btn" title="Full-screen view for an operations room">Wall</button>
   </div>
@@ -56,7 +58,11 @@
     </fieldset>
 
     <fieldset><legend>Antennas</legend><div id="f-antennas" class="checks"></div>
-      <label class="inline"><input id="f-multi" type="checkbox"> Only sources seen by more than one</label>
+      <select id="f-seen" aria-label="Sources seen by">
+        <option value="">Sources seen by any antenna</option>
+        <option value="multi">Only sources seen by more than one</option>
+        <option value="one">Only here: sources seen by one antenna only</option>
+      </select>
     </fieldset>
 
     <fieldset><legend>Record kinds</legend><div id="f-kinds" class="checks"></div></fieldset>
@@ -230,6 +236,10 @@
         <h3>Where its payloads point</h3>
         <ol id="profile-hosts" class="samples"></ol>
       </div>
+      <div id="profile-creds-box" hidden>
+        <h3>Logins it tried, in order</h3>
+        <ol id="profile-creds" class="tops creds"></ol>
+      </div>
       <h3>What it sent</h3>
       <ol id="profile-payloads" class="samples"></ol>
     </section>
@@ -283,6 +293,44 @@
     </section>
   </div>
   <div class="detail-actions"><button id="network-show" class="btn">Show these sources</button></div>
+</dialog>
+
+<dialog id="creds" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Logins tried</h2><div id="creds-badges" class="badges"></div></header>
+  <p id="creds-empty" class="hint" hidden>No usernames or passwords in this window. Antennas keep them only with
+    <code>capture_credentials: true</code> (for the listener and for the decoys).</p>
+  <div class="profile-grid three">
+    <section><h3>Usernames</h3><ol id="creds-users" class="tops creds"></ol></section>
+    <section><h3>Passwords</h3><ol id="creds-passwords" class="tops creds"></ol></section>
+    <section><h3>Pairs</h3><ol id="creds-pairs" class="tops creds"></ol>
+      <h3>Services</h3><ol id="creds-services" class="tops"></ol></section>
+  </div>
+</dialog>
+
+<dialog id="changes" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>What changed</h2>
+    <select id="changes-day" aria-label="Day">
+      <option value="1">Yesterday, against the day before</option>
+      <option value="0">Today so far, against yesterday</option>
+      <option value="2">Two days ago</option>
+      <option value="7">A week ago</option>
+    </select>
+    <div id="changes-badges" class="badges"></div></header>
+  <div class="profile-grid three">
+    <section>
+      <h3>Ports nobody touched in the week before</h3><ol id="changes-new-ports" class="tops"></ol>
+      <h3>Ports with more sources</h3><ol id="changes-ports-up" class="tops"></ol>
+      <h3>Ports with fewer sources</h3><ol id="changes-ports-down" class="tops"></ol>
+    </section>
+    <section>
+      <h3>New patterns</h3><ol id="changes-new-patterns" class="tops"></ol>
+      <h3>Patterns that grew or shrank</h3><ol id="changes-patterns" class="tops"></ol>
+    </section>
+    <section>
+      <h3>Countries</h3><ol id="changes-countries" class="tops"></ol>
+      <h3>Networks</h3><ol id="changes-networks" class="tops"></ol>
+    </section>
+  </div>
 </dialog>
 
 <dialog id="view-dialog"><form id="view-form" method="dialog">

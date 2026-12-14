@@ -88,17 +88,21 @@ class Filters:
     research: str = "show"
     min_score: int = 0
     multi: bool = False
+    # Only sources that a single antenna has seen in the window, whatever the other filters.
+    single: bool = False
     min_n: int = 0
     max_n: int = 0
     label: str | None = None
     exploit: str | None = None  # "any", "exploit", "recon", or a signature id
     # Labels of sources ("ip" -> label), set by the caller when the label filter is used.
     labels: dict[str, str] = field(default_factory=dict)
+    # Antennas that saw each source in the window, filled while records are read.
+    seen_by: dict[str, set] = field(default_factory=dict)
 
     @property
     def per_source(self) -> bool:
         """Filters that need every matching record of a source before deciding."""
-        return self.multi or bool(self.min_n) or bool(self.max_n)
+        return self.multi or self.single or bool(self.min_n) or bool(self.max_n)
 
     @classmethod
     def from_query(cls, q: Mapping[str, str]) -> Filters:
@@ -149,6 +153,9 @@ class Filters:
         if f.research not in ("show", "hide", "only"):
             raise FilterError("rs is show, hide or only")
         f.multi = q.get("multi") == "1"
+        f.single = q.get("one") == "1"
+        if f.multi and f.single:
+            raise FilterError("multi and one cannot both be set")
         return f
 
     @staticmethod
@@ -218,8 +225,9 @@ class Filters:
                 return False
         if self.text or self.regex:
             blob = (str(e.get("x", "")) + " "
-                    + json.dumps(e.get("d") or {}, separators=(",", ":"),
-                                 ensure_ascii=False)).lower()
+                    + json.dumps(e.get("d") or {}, separators=(",", ":"), ensure_ascii=False)
+                    + (" " + json.dumps(e["cr"], ensure_ascii=False) if e.get("cr") else "")
+                    ).lower()
             if self.regex is not None and not self.regex.search(blob):
                 return False
             if self.text and self.text not in blob:
@@ -250,6 +258,9 @@ class Filters:
                     raw.add(e.get("a"))
                 elif e.get("a") in raw and not only_summaries:
                     continue
+                if self.single and e.get("ip") and (
+                        not self.window or now - float(e.get("t", 0)) <= self.window):
+                    self.seen_by.setdefault(e["ip"], set()).add(e.get("a"))
                 if self.matches(e, now):
                     yield e
 
@@ -271,6 +282,8 @@ class Filters:
 
     def _keep(self, ip: str, seen: dict[str, set], counts: dict[str, int]) -> bool:
         if self.multi and len(seen.get(ip, ())) < 2:
+            return False
+        if self.single and len(self.seen_by.get(ip, ())) != 1:
             return False
         n = counts.get(ip, 0)
         if self.min_n and n < self.min_n:

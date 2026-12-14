@@ -282,3 +282,7 @@ canvas.timing { width: 100%; display: block; border: 1px solid var(--line); marg
 .tag.kev { color: var(--listed); border-color: var(--listed); }
 .seg + .seg { margin-top: 4px; }
 #f-exploit { margin-top: 6px; }
+.profile-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .profile-grid.three { grid-template-columns: 1fr; } }
+.tops.creds li span:first-child { font-family: ui-monospace, monospace; word-break: break-all; }
+#changes-day { margin-left: 12px; }

@@ -107,7 +107,8 @@
     return {
       window: +$("f-window").value,
       antennas: checkedValues($("f-antennas")),
-      multi: $("f-multi").checked,
+      multi: $("f-seen").value === "multi",
+      single: $("f-seen").value === "one",
       kinds: checkedValues($("f-kinds")),
       protos: checkedValues($("f-proto")),
       ioc: $("f-ioc").value,
@@ -189,7 +190,7 @@
       if (f.label === "*" ? !lab : f.label === "-" ? lab : lab !== f.label.toLowerCase()) return false;
     }
     if (f.text || f.re) {
-      if (e._s === undefined) e._s = (e.x + " " + JSON.stringify(e.d)).toLowerCase();
+      if (e._s === undefined) e._s = (e.x + " " + JSON.stringify(e.d) + (e.cr ? " " + JSON.stringify(e.cr) : "")).toLowerCase();
       if (f.re ? !f.re.test(e._s) : !e._s.includes(f.text)) return false;
     }
     return true;
@@ -207,7 +208,8 @@
     if ($("f-research").value !== "show") q.set("rs", $("f-research").value);
     if (+$("f-score").value) q.set("sc", String(+$("f-score").value));
     if ($("f-payload").checked) q.set("data", "1");
-    if ($("f-multi").checked) q.set("multi", "1");
+    if ($("f-seen").value === "multi") q.set("multi", "1");
+    if ($("f-seen").value === "one") q.set("one", "1");
     if (+$("f-minn").value) q.set("minn", String(+$("f-minn").value));
     if (+$("f-maxn").value) q.set("maxn", String(+$("f-maxn").value));
     if ($("f-label").value) q.set("lab", $("f-label").value);
@@ -235,7 +237,7 @@
     $("f-research").value = q.get("rs") || "show";
     $("f-score").value = q.get("sc") || "";
     $("f-payload").checked = q.get("data") === "1";
-    $("f-multi").checked = q.get("multi") === "1";
+    $("f-seen").value = q.get("multi") === "1" ? "multi" : q.get("one") === "1" ? "one" : "";
     $("f-minn").value = q.get("minn") || "";
     $("f-maxn").value = q.get("maxn") || "";
     const lab = q.get("lab") || "";
@@ -974,6 +976,10 @@
     }));
     if (!samples.size) sampleList.append(li("nothing but connection attempts", ""));
 
+    const creds = p.credentials || [];
+    $("profile-creds-box").hidden = !creds.length;
+    $("profile-creds").replaceChildren(...creds.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
+
     $("profile-patterns").replaceChildren(...(p.patterns || []).map((pt) =>
       li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}`, pt.sources,
          () => { $("detail").close(); showPattern(pt.kind, pt.id); })));
@@ -1171,9 +1177,75 @@
     ctx.fillText("now", w - 24, h - 2);
   }
 
+  /* ---------------------------------------------------- logins and changes */
+
+  function credLabel(u, pw) {
+    const show = (v) => v === null || v === undefined ? "(not recorded)" : v === "" ? "(empty)" : v;
+    return `${show(u)} / ${show(pw)}`;
+  }
+
+  function searchFor(text) {
+    for (const d of ["creds", "changes"]) if ($(d).open) $(d).close();
+    $("f-text").value = text;
+    filtersChanged();
+  }
+
+  async function openCreds() {
+    const r = await fetch(`/api/credentials?w=${windowSeconds()}`);
+    if (!r.ok) { toast({ type: "info", title: "Logins", detail: await r.text() }); return; }
+    const d = await r.json();
+    $("creds-empty").hidden = d.sources > 0;
+    $("creds-badges").replaceChildren(badge(`${d.sources} sources`),
+      badge(`${d.distinct.users} usernames`), badge(`${d.distinct.passwords} passwords`),
+      badge(`${d.distinct.pairs} pairs`));
+    const row = ([v, srcs, n]) => li(v === "" ? "(empty)" : v, `${srcs} src · ${n}`, () => searchFor(v));
+    $("creds-users").replaceChildren(...d.users.map(row));
+    $("creds-passwords").replaceChildren(...d.passwords.map(row));
+    $("creds-pairs").replaceChildren(...d.pairs.map(([u, pw, srcs, n, id]) =>
+      li(credLabel(u, pw), `${srcs} src · ${n}`, () => { $("creds").close(); showPattern("cred", id); })));
+    $("creds-services").replaceChildren(...d.services.map(([sv, n]) => li(sv, n)));
+    if (!$("creds").open) $("creds").showModal();
+  }
+  $("open-creds").addEventListener("click", openCreds);
+
+  function delta(a, b) {
+    const d = a - b;
+    return `${a} (${d > 0 ? "+" : ""}${d})`;
+  }
+
+  async function openChanges() {
+    const r = await fetch(`/api/changes?ago=${$("changes-day").value}`);
+    if (!r.ok) { toast({ type: "info", title: "Changes", detail: await r.text() }); return; }
+    const d = await r.json();
+    const day = new Date(d.day * 1000).toISOString().slice(0, 10);
+    const b = [badge(day), badge(`sources ${delta(d.sources[0], d.sources[1])}`),
+      badge(`records ${delta(d.records[0], d.records[1])}`),
+      badge(`${d.new_sources} never seen before`), badge(`${d.returning_sources} back after a pause`),
+      badge(`${d.gone_sources} not seen again`, "dim")];
+    if (d.since > d.previous) b.push(badge("memory starts later than the day before: little to compare", "dim"));
+    $("changes-badges").replaceChildren(...b);
+    const port = ([p, a, bb]) => li(String(p), bb === undefined ? `${a} src` : `${a} ← ${bb}`, () => { $("changes").close(); setField("f-ports", String(p), false); });
+    $("changes-new-ports").replaceChildren(...d.new_ports.map(([p, n]) => port([p, n])));
+    $("changes-ports-up").replaceChildren(...d.ports.up.map(port));
+    $("changes-ports-down").replaceChildren(...d.ports.down.map(port));
+    const pat = (p) => li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, p.before ? `${p.sources} ← ${p.before}` : p.sources,
+      () => { $("changes").close(); showPattern(p.kind, p.id); });
+    $("changes-new-patterns").replaceChildren(...d.new_patterns.map(pat));
+    $("changes-patterns").replaceChildren(...d.patterns.map(pat));
+    const moves = (m, onClick) => [...m.up, ...m.down].map(([k, a, bb]) => li(String(k), `${a} ← ${bb}`, () => onClick(k), a > bb ? "" : "dim"));
+    $("changes-countries").replaceChildren(...moves(d.countries, (k) => { $("changes").close(); setField("f-cc", k, false); }));
+    $("changes-networks").replaceChildren(...moves(d.networks, (k) => { $("changes").close(); openNetwork({ asn: String(k).split(" ")[0] }); }));
+    for (const id of ["changes-new-ports", "changes-ports-up", "changes-ports-down", "changes-new-patterns", "changes-patterns", "changes-countries", "changes-networks"]) {
+      if (!$(id).children.length) $(id).append(li("nothing", ""));
+    }
+    if (!$("changes").open) $("changes").showModal();
+  }
+  $("open-changes").addEventListener("click", openChanges);
+  $("changes-day").addEventListener("change", openChanges);
+
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", exploit: "Exploit", host: "Points to", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -1374,10 +1446,23 @@
 
   let matching = [];
 
-  function perSource(f) { return f.multi || f.minn || f.maxn; }
+  function perSource(f) { return f.multi || f.single || f.minn || f.maxn; }
+
+  // Antennas that saw each source in the window, whatever the other filters say.
+  function seenByAll(f, now) {
+    const out = new Map();
+    for (const e of state.events) {
+      if (f.window && now - e._t > f.window * 1000) continue;
+      let s = out.get(e.ip);
+      if (!s) { s = new Set(); out.set(e.ip, s); }
+      s.add(e.a);
+    }
+    return out;
+  }
 
   function perSourceFilter(list, f) {
     const seen = new Map(), counts = new Map();
+    const all = f.single ? seenByAll(f, Date.now()) : null;
     for (const e of list) {
       let s = seen.get(e.ip);
       if (!s) { s = new Set(); seen.set(e.ip, s); }
@@ -1386,6 +1471,7 @@
     }
     return list.filter((e) => {
       if (f.multi && seen.get(e.ip).size < 2) return false;
+      if (all && (all.get(e.ip) || new Set()).size !== 1) return false;
       const n = counts.get(e.ip);
       if (f.minn && n < f.minn) return false;
       return !(f.maxn && n > f.maxn);
@@ -1803,7 +1889,7 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", "f-multi", "f-score", "f-research", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-seen", "f-score", "f-research", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }

@@ -14,7 +14,7 @@ from typing import Any
 from .alerts import Alerts
 from .correlate import Correlator
 from .geo import Geo
-from .intel import indicators, match_exploits
+from .intel import credentials, indicators, match_exploits
 from .ioc import IocStore
 from .memory import LongMemory
 from .scanners import ResearchScanners
@@ -125,6 +125,9 @@ class Hub:
             sigs = match_exploits(event["d"], event.get("dp"))
             if sigs:
                 event["ex"] = [sig.id for sig in sigs]
+            creds = credentials(event["k"], event["d"])
+            if creds:
+                event["cr"] = creds
         if not ip:
             return event
         geo = self.geo.lookup(ip)

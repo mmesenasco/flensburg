@@ -25,10 +25,12 @@ from typing import Any
 
 from .intel import BY_ID
 
-KINDS = ("tcp", "http", "exploit", "host", "payload", "decoy", "ports")
+KINDS = ("tcp", "http", "exploit", "host", "cred", "wordlist", "payload", "decoy", "ports")
 KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "exploit": "Known exploit",
-              "host": "Points to", "payload": "Payload", "decoy": "Decoy action",
-              "ports": "Port set"}
+              "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
+              "payload": "Payload", "decoy": "Decoy action", "ports": "Port set"}
+MAX_CREDS = 64  # distinct username and password pairs kept per source
+WORDLIST_OPENING = 3  # the first pairs a source tries, in order, identify its list
 MAX_PORTS = 64
 MAX_SIGS = 16
 MAX_MEMBERS = 20_000
@@ -127,6 +129,15 @@ def http_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
     return key, label[:200]
 
 
+def cred_label(user: str | None, password: str | None) -> str:
+    """root / admin, with the parts the antenna did not record shown as such."""
+    def show(v: str | None) -> str:
+        if v is None:
+            return "(not recorded)"
+        return v if v else "(empty)"
+    return f"{show(user)} / {show(password)}"[:120]
+
+
 def pattern_id(kind: str, key: str) -> str:
     return hashlib.blake2b(f"{kind}\0{key}".encode()).hexdigest()[:16]
 
@@ -134,7 +145,7 @@ def pattern_id(kind: str, key: str) -> str:
 class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
-                 "times", "sequence", "tarpit_s", "summaries")
+                 "times", "sequence", "tarpit_s", "summaries", "creds", "services")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -154,6 +165,8 @@ class Source:
         self.sequence: deque[int] = deque(maxlen=TIMES)
         self.tarpit_s = 0.0
         self.summaries = 0
+        self.creds: dict[tuple[str | None, str | None], int] = {}
+        self.services: Counter = Counter()
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -286,6 +299,8 @@ class Correlator:
             for host in (ind.get("hosts") or [])[:4]:
                 label = f"{host}{' · download and run' if ind.get('dropper') else ''}"
                 joined.append(self._join(s, "host", host, label, t))
+            for service, user, password in e.get("cr") or ():
+                joined.extend(self._credential(s, service, user, password, t))
         elif kind == "tarpit_exit":
             held = detail.get("duration_s")
             if isinstance(held, int | float):
@@ -293,6 +308,66 @@ class Correlator:
         if (now or t) - self.last_prune > 60:
             self.prune(now or time.time())
         return joined
+
+    def _credential(self, s: Source, service: str | None, user: str | None,
+                    password: str | None, t: float) -> list[tuple[str, str, str]]:
+        if user is None and password is None:
+            return []
+        s.services[service or "?"] += 1
+        pair = (user, password)
+        if pair in s.creds:
+            s.creds[pair] += 1
+        elif len(s.creds) < MAX_CREDS:
+            s.creds[pair] = 1
+        else:
+            return []
+        out = [self._join(s, "cred", f"{user}\0{password}", cred_label(user, password), t)]
+        if len(s.creds) == WORDLIST_OPENING and s.creds[pair] == 1:
+            opening = list(s.creds)[:WORDLIST_OPENING]
+            key = "\n".join(f"{u}\0{p}" for u, p in opening)
+            label = "opens with " + ", ".join(cred_label(u, p) for u, p in opening)
+            out.append(self._join(s, "wordlist", key, label[:160], t))
+        return out
+
+    def credentials(self, window_s: float, now: float | None = None,
+                    limit: int = 40) -> dict[str, Any]:
+        """The usernames and passwords tried in the window: how many sources, how many times."""
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        users: dict[str, list] = {}
+        passwords: dict[str, list] = {}
+        pairs: dict[tuple, list] = {}
+        services: Counter = Counter()
+        sources = 0
+        for s in self.sources.values():
+            if not s.creds or s.last < cutoff:
+                continue
+            sources += 1
+            services.update(s.services)
+            mine: tuple[Counter, Counter, Counter] = (Counter(), Counter(), Counter())
+            for (user, password), n in s.creds.items():
+                if user is not None:
+                    mine[0][user] += n
+                if password is not None:
+                    mine[1][password] += n
+                if (user, password) != (None, None):
+                    mine[2][(user, password)] += n
+            for table, counts in zip((users, passwords, pairs), mine, strict=True):
+                for key, n in counts.items():
+                    row = table.setdefault(key, [0, 0])
+                    row[0] += 1
+                    row[1] += n
+
+        def top(table: dict) -> list:
+            rows = sorted(table.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[:limit]
+            return [[k if not isinstance(k, tuple) else list(k), v[0], v[1]] for k, v in rows]
+
+        return {"sources": sources, "users": top(users), "passwords": top(passwords),
+                "pairs": [[*k, srcs, n, pattern_id("cred", f"{k[0]}\0{k[1]}")]
+                          for k, srcs, n in top(pairs)],
+                "services": services.most_common(),
+                "distinct": {"users": len(users), "passwords": len(passwords),
+                             "pairs": len(pairs)}}
 
     def _port(self, s: Source, port: int) -> None:
         if port in s.ports or len(s.ports) < MAX_PORTS:
@@ -456,6 +531,8 @@ class Correlator:
             "antennas": sorted(s.antennas),
             "score": s.score,
             "tarpit_s": round(s.tarpit_s, 1),
+            "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
+            "services": dict(s.services),
             "rhythm": rhythm(list(s.times)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,
