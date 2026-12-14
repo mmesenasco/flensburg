@@ -190,3 +190,15 @@ def test_memory_endpoints(tmp_path):
     assert out["labelled"].splitlines()[1:] == ["192.0.2.1"]
     assert out["nopattern"] == 404
     assert isinstance(web, ConsoleWeb) and json.dumps(out["rows"])
+
+
+def test_damaged_databases_are_set_aside(tmp_path):
+    (tmp_path / "console.db").write_bytes(b"this is not a database" * 100)
+    (tmp_path / "memory.db").write_bytes(b"neither is this" * 100)
+    store = Store(HistoryConfig(), tmp_path)
+    store.add(1, 1.0, "{}", None)
+    store.flush()
+    assert store.count() == 1 and "moved to console.db.broken-" in store.reset_reason
+    mem = LongMemory(MemoryConfig(), tmp_path)
+    assert mem.reset_reason and mem.source_history("x")["days"] == []
+    assert len(list(tmp_path.glob("*.broken-*"))) == 2
