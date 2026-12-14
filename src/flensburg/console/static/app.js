@@ -974,6 +974,34 @@
       checkUrlhaus(h, item, ip);
       return item;
     }));
+    const dxs = new Map();
+    for (const r of records) {
+      if (!r.dx) continue;
+      const key = JSON.stringify([r.dx.protocol, r.dx.fields, r.dx.ja4 || ""]);
+      const seen = dxs.get(key);
+      if (seen) seen.n += 1; else dxs.set(key, { dx: r.dx, n: 1, port: r.dp });
+    }
+    $("profile-dx-box").hidden = !dxs.size;
+    $("profile-dx").replaceChildren(...[...dxs.values()].slice(0, 12).map(({ dx, n, port }) => {
+      const item = document.createElement("li");
+      const head = document.createElement("div");
+      head.className = "dx-head";
+      head.textContent = `${dx.protocol}${port ? " · port " + port : ""}${n > 1 ? ` · ×${n}` : ""}`;
+      const dl = document.createElement("dl");
+      dl.className = "kv";
+      const fields = [...dx.fields];
+      if (dx.ja4) fields.push(["JA4", dx.ja4]);
+      fillKv(dl, fields);
+      item.append(head, dl);
+      const tlsPattern = dx.ja4 && (p.patterns || []).find((pt) => pt.kind === "tls" && pt.label.startsWith("JA4 " + dx.ja4));
+      if (tlsPattern) {
+        const a = Object.assign(document.createElement("button"), { className: "btn small", textContent: `Sources with this JA4 (${tlsPattern.sources})` });
+        a.addEventListener("click", () => { $("detail").close(); showPattern("tls", tlsPattern.id); });
+        item.append(a);
+      }
+      if (dx.hint) item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: dx.hint }));
+      return item;
+    }));
     const sampleList = $("profile-payloads");
     sampleList.replaceChildren(...[...samples.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, n]) => {
       const item = document.createElement("li");
@@ -1279,6 +1307,37 @@
     } catch (err) { tag.textContent = "URLhaus did not answer"; }
   }
 
+  function km(lat1, lon1, lat2, lon2) {
+    const r = Math.PI / 180;
+    const a = Math.sin((lat2 - lat1) * r / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin((lon2 - lon1) * r / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(a));
+  }
+
+  // What the TTL says about the path: hops travelled, and whether that fits where the
+  // address is supposed to be.
+  function explainHops(p, last) {
+    const hops = p.hops || [];
+    if (!hops.length) return null;
+    const main = hops[0][0];
+    const parts = [`The TTL left in its packets says they crossed about ${main} routers to reach the antenna.`];
+    const spread = Math.max(...hops.map((h) => h[0])) - Math.min(...hops.map((h) => h[0]));
+    if (hops.length > 1 && spread > 6) {
+      parts.push("The count changes a lot between packets: several machines behind one address, or packets with forged addresses.");
+    }
+    const ant = ((state.status && state.status.antennas) || []).find((a) => a.name === last.a);
+    const g = last.g || {};
+    if (ant && ant.lat !== null && ant.lat !== undefined && g.lat !== undefined) {
+      const dist = Math.round(km(ant.lat, ant.lon, g.lat, g.lon));
+      parts.push(`It is placed ${dist.toLocaleString()} km from the antenna.`);
+      if (main <= 5 && dist > 2500) {
+        parts.push("Very few hops for that distance: the location is probably wrong (an address moved to another country, anycast, or a VPN exit), or the packets are forged.");
+      } else if (main >= 25 && dist < 1500) {
+        parts.push("Many hops for a nearby address: traffic going round through a tunnel or a distant network.");
+      }
+    }
+    return parts.join(" ");
+  }
+
   function explainSource(p, records, last, feeds, cloudLabel) {
     urlhausChecks = 0;
     const box = $("profile-explain-box");
@@ -1317,6 +1376,9 @@
       const hint = Object.keys(k.tcp_hints).find((h) => tcp.label.startsWith(h));
       if (hint) add(`TCP: ${hint}`, k.tcp_hints[hint]);
     }
+    const hopText = explainHops(p, last);
+    if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
+    if (p.source_ports) add("Source ports", p.source_ports.text);
     if (records.some((r) => (r.ex || []).some(isKev))) add("KEV", k.badges.kev);
     if (records.some((r) => r.ix && r.ix.dropper)) add("Download and run", k.badges.dropper);
     if ((p.patterns || []).some((x) => x.kind === "wordlist")) add("Wordlist", k.badges.wordlist);
@@ -1491,7 +1553,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -1503,15 +1565,25 @@
 
   async function loadPatterns() {
     const list = $("patterns");
+    const curious = patternSort === "curious";
     let rows;
     try {
-      const r = await fetch(`/api/patterns?kind=${patternKind}&w=${windowSeconds()}&sort=${patternSort}`);
+      const url = curious ? `/api/curiosities?w=${windowSeconds()}`
+        : `/api/patterns?kind=${patternKind}&w=${windowSeconds()}&sort=${patternSort}`;
+      const r = await fetch(url);
       if (!r.ok) { $("patterns-hint").textContent = await r.text(); list.replaceChildren(); return; }
       rows = await r.json();
     } catch (err) { return; }
-    $("patterns-hint").textContent = rows.length
-      ? `${rows.length} patterns shared by two sources or more, ${$("f-window").selectedOptions[0].text.toLowerCase()}.`
-      : "No pattern shared by two sources yet in this window.";
+    if (curious) {
+      $("patterns-hint").textContent = rows.length
+        ? "Never seen before this window, and no more than three sources: exploits, download servers, payloads, TLS and HTTP clients, wordlists, decoy actions. Rarest first."
+        : "Nothing new and rare in this window. The longer the memory, the more this list means.";
+      for (const row of rows) row.label_tag = KIND_LABELS[row.kind] || row.kind;
+    } else {
+      $("patterns-hint").textContent = rows.length
+        ? `${rows.length} patterns shared by two sources or more, ${$("f-window").selectedOptions[0].text.toLowerCase()}.`
+        : "No pattern shared by two sources yet in this window.";
+    }
     list.replaceChildren(...rows.map((row) => {
       const item = document.createElement("li");
       item.className = "pattern" + (row.listed ? " has-listed" : "");
@@ -1533,7 +1605,10 @@
                      row.antennas > 1 ? `${row.antennas} antennas` : ""].filter(Boolean).join(" · ");
       meta.textContent = `${row.records.toLocaleString()} records · ${cc}${extra ? " · " + extra : ""}`;
       item.append(head, meta);
-      item.addEventListener("click", () => showPattern(row.kind, row.id));
+      item.addEventListener("click", () => {
+        if (curious && row.ips.length === 1) openProfile(row.ips[0]);
+        else showPattern(row.kind, row.id);
+      });
       if (openPattern === row.id) item.classList.add("open");
       return item;
     }));

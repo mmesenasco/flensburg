@@ -150,6 +150,46 @@ colour or a badge does not have to be taken on faith:
 - **The TCP hint, known exploits in KEV, "download and run", wordlists, and each record
   kind**, in a sentence each.
 
+## What the protocol says
+
+Listeners keep the first bytes a client sends. For the protocols below, the console reads
+them and shows the fields in the source profile, under *What the protocol says*, with a
+sentence on what they usually mean:
+
+| Protocol | What is shown |
+|---|---|
+| TLS (any port) | version, server name asked for (SNI), ALPN, number of cipher suites and extensions, and the JA4 fingerprint |
+| RDP | the user name in the `mstshash` cookie, and the security protocols asked for |
+| SMB | the dialects offered; SMB1 alone points to old tools and worms of the EternalBlue era |
+| MQTT | version, client id, user and password |
+| Redis | the commands, flagging replication attacks and `CONFIG SET dir` tricks |
+| Docker Engine API | the request, image, command, privileged mode and host mounts |
+| SSH | the client's version string |
+
+User names from RDP and user names and passwords from MQTT join the *Logins*. Parsing never
+answers the client and stops at the first byte that does not fit.
+
+**JA4.** The TLS ClientHello gives a JA4 fingerprint (FoxIO's JA4, TLS client fingerprinting,
+BSD 3-Clause; implemented here from the published specification). Clients built with the same
+library and options share it. *TLS* in Patterns groups sources by JA4. Only JA4 itself is used:
+the rest of the JA4+ family has a different, non-commercial licence.
+
+**Hops and source ports.** The TTL left in each SYN says roughly how many routers the packet
+crossed. The profile compares that with the distance between the antenna and where the address
+is placed. Very few hops for thousands of kilometres means the location is wrong (anycast, a VPN
+exit, an address moved to another country) or the packets are forged. Hop counts that jump
+between packets mean several machines behind one address. How a source picks its source ports
+tells the tool:
+- the same port for every SYN: masscan-like;
+- ports spread over the whole range: zmap-like;
+- ports going up one after another, or inside the Linux or Windows ranges: connections opened
+  through the operating system.
+
+**Curious.** In Patterns, *Curious* lists what showed up for the first time in the window and
+is shared by three sources at most. It covers exploits, download servers, payloads, TLS and HTTP
+clients, wordlists and decoy actions, rarest first. "First time" comes from the long memory,
+so the list gets better as the memory grows; nothing older than the memory is called new.
+
 ## Kinds of network
 
 | Source | What | Refreshed |

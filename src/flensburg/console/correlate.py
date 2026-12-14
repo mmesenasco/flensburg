@@ -21,14 +21,20 @@ import ipaddress
 import statistics
 import time
 from collections import Counter, deque
+from collections.abc import Callable
 from typing import Any
 
+from .dissect import source_port_habit
 from .intel import BY_ID
 
-KINDS = ("tcp", "http", "exploit", "host", "cred", "wordlist", "payload", "decoy", "ports")
-KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "exploit": "Known exploit",
+KINDS = ("tcp", "http", "tls", "exploit", "host", "cred", "wordlist", "payload", "decoy",
+         "ports")
+KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS client (JA4)",
+              "exploit": "Known exploit",
               "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
               "payload": "Payload", "decoy": "Decoy action", "ports": "Port set"}
+# Kinds where something never seen before is worth a look, most interesting first.
+CURIOUS_KINDS = ("exploit", "host", "payload", "tls", "http", "wordlist", "decoy")
 MAX_CREDS = 64  # distinct username and password pairs kept per source
 WORDLIST_OPENING = 3  # the first pairs a source tries, in order, identify its list
 MAX_PORTS = 64
@@ -145,7 +151,8 @@ def pattern_id(kind: str, key: str) -> str:
 class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
-                 "times", "sequence", "tarpit_s", "summaries", "creds", "services")
+                 "times", "sequence", "tarpit_s", "summaries", "creds", "services",
+                 "hops", "sports")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -167,6 +174,8 @@ class Source:
         self.summaries = 0
         self.creds: dict[tuple[str | None, str | None], int] = {}
         self.services: Counter = Counter()
+        self.hops: Counter = Counter()
+        self.sports: deque[int] = deque(maxlen=TIMES)
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -282,6 +291,10 @@ class Correlator:
             fp = tcp_fingerprint(detail)
             if fp:
                 joined.append(self._join(s, "tcp", fp[0], fp[1], t))
+            if isinstance(e.get("hop"), int):
+                s.hops[e["hop"]] += 1
+            if isinstance(e.get("sp"), int):
+                s.sports.append(e["sp"])
         elif kind in ("payload", "decoy"):
             sig = payload_signature(kind, detail)
             if sig:
@@ -290,6 +303,13 @@ class Correlator:
                 fp = http_fingerprint(detail)
                 if fp:
                     joined.append(self._join(s, "http", fp[0], fp[1], t))
+            dx = e.get("dx") or {}
+            if dx.get("ja4"):
+                sni = next((v for k, v in dx.get("fields", []) if k.startswith("server name")),
+                           "")
+                label = f"JA4 {dx['ja4']}" + (f" · SNI {sni}" if sni and not
+                                               sni.startswith("none") else "")
+                joined.append(self._join(s, "tls", dx["ja4"], label[:160], t))
             for sid in e.get("ex") or ():
                 sig = BY_ID.get(sid)
                 if sig is not None:
@@ -472,6 +492,36 @@ class Correlator:
         rows.sort(key=lambda r: (-r["sources"], -r["records"]))
         return rows[:limit]
 
+    def curiosities(self, window_s: float, first_seen: Callable[[str], float | None],
+                    since: float | None, now: float | None = None,
+                    limit: int = 60) -> list[dict[str, Any]]:
+        """What showed up for the first time in the window and is still rare.
+
+        ``first_seen`` gives when a pattern was first seen ever (from the long memory, which
+        goes back further); ``since`` is when that memory starts, so nothing is called new
+        just because the memory is young.
+        """
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        if since is not None and since > cutoff:
+            cutoff = since  # before that, "first seen" means nothing
+        rows = []
+        for p in self.patterns.values():
+            if p.kind not in CURIOUS_KINDS or p.last < cutoff:
+                continue
+            first = first_seen(p.id) or p.first
+            if first < cutoff:
+                continue
+            members = self._alive(p.members, cutoff)
+            if not members or len(members) > 3:
+                continue
+            rows.append({"id": p.id, "kind": p.kind, "label": p.label, "records": p.n,
+                         "first": first, "ips": [s.ip for s in members],
+                         **self._summary(members)})
+        weight = {k: i for i, k in enumerate(CURIOUS_KINDS)}
+        rows.sort(key=lambda r: (r["sources"], weight[r["kind"]], -r["first"]))
+        return rows[:limit]
+
     def pattern(self, pid: str, window_s: float, now: float | None = None,
                 limit: int = 1000) -> dict[str, Any] | None:
         now = time.time() if now is None else now
@@ -534,6 +584,8 @@ class Correlator:
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.services),
             "rhythm": rhythm(list(s.times)),
+            "hops": [[h, n] for h, n in s.hops.most_common(5)],
+            "source_ports": source_port_habit(list(s.sports)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,
             "neighbours": self.neighbours(ip),

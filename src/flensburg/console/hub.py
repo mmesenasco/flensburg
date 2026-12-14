@@ -13,6 +13,7 @@ from typing import Any
 
 from .alerts import Alerts
 from .correlate import Correlator
+from .dissect import dissect, hops
 from .geo import Geo
 from .intel import credentials, indicators, match_exploits
 from .ioc import IocStore
@@ -130,8 +131,20 @@ class Hub:
             if sigs:
                 event["ex"] = [sig.id for sig in sigs]
             creds = credentials(event["k"], event["d"])
+            dx = dissect(event["d"], event.get("dp")) if event["k"] == "payload" else None
+            if dx:
+                user = dx.pop("user", None)
+                password = dx.pop("password", None)
+                dx.pop("attack", None)
+                if user is not None or password is not None:
+                    creds = [*creds, [dx["id"], user, password]][:5]
+                event["dx"] = dx
             if creds:
                 event["cr"] = creds
+        elif event["k"] == "syn":
+            hop = hops(event["d"].get("ttl"))
+            if hop:
+                event["hop"] = hop[1]
         if not ip:
             return event
         geo = self.geo.lookup(ip)

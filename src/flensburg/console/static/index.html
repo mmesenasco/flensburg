@@ -187,6 +187,7 @@
       <div class="seg" role="group" aria-label="Kind of pattern">
         <button data-kind="tcp" aria-pressed="true">TCP</button>
         <button data-kind="http" aria-pressed="false">HTTP</button>
+        <button data-kind="tls" aria-pressed="false">TLS</button>
         <button data-kind="exploit" aria-pressed="false">Exploit</button>
         <button data-kind="host" aria-pressed="false">Points to</button>
       </div>
@@ -202,6 +203,7 @@
       <div class="seg small" role="group" aria-label="Order">
         <button data-sort="size" aria-pressed="true">Largest</button>
         <button data-sort="new" aria-pressed="false">Newest</button>
+        <button data-sort="curious" aria-pressed="false" title="First seen ever in this window, and shared by three sources at most, all kinds together">Curious</button>
       </div>
       <p class="hint" id="patterns-hint">Sources that behave the same, over the selected window.</p>
       <ol id="patterns" class="patterns"></ol>
@@ -276,6 +278,10 @@
       <div id="profile-creds-box" hidden>
         <h3>Logins it tried, in order</h3>
         <ol id="profile-creds" class="tops creds"></ol>
+      </div>
+      <div id="profile-dx-box" hidden>
+        <h3>What the protocol says</h3>
+        <ol id="profile-dx" class="dissect"></ol>
       </div>
       <h3>What it sent</h3>
       <ol id="profile-payloads" class="samples"></ol>

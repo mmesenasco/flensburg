@@ -140,6 +140,7 @@ class ConsoleWeb:
         app.router.add_get("/api/exploits", self.exploits)
         app.router.add_get("/api/knowledge", self.knowledge)
         app.router.add_get("/api/tarpit", self.tarpit)
+        app.router.add_get("/api/curiosities", self.curiosities)
         app.router.add_get("/api/urlhaus/{host}", self.urlhaus)
         app.router.add_get("/api/credentials", self.credentials)
         app.router.add_get("/api/changes", self.changes)
@@ -365,6 +366,16 @@ class ConsoleWeb:
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise web.HTTPBadGateway(text=f"URLhaus did not answer: {exc}") from None
         return web.json_response(result)
+
+    async def curiosities(self, request: web.Request) -> web.Response:
+        """Patterns first seen in the window that only one to three sources share."""
+        corr = self._need_correlator()
+        mem = self.memory
+        rows = corr.curiosities(
+            self._window(request) or 86400,
+            mem.first_seen.get if mem is not None else (lambda _pid: None),
+            (mem.started_day or 0) * 86400 if mem is not None and mem.started_day else None)
+        return web.json_response(rows)
 
     async def tarpit(self, request: web.Request) -> web.Response:
         """Who knocked on the tarpits, who came in, how long they stayed, why they left."""

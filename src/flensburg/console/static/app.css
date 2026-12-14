@@ -319,3 +319,9 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 .tp-table td { text-align: right; padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .tp-table tr:hover td { color: var(--accent); }
 .tops.bars li .bar-fill { height: 3px; background: var(--accent); opacity: .45; }
+.dissect { list-style: none; margin: 0; padding: 0; }
+.dissect li { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; }
+.dissect .dx-head { font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+.dissect .kv dd { overflow-wrap: anywhere; }
+.dissect .hint { padding: 4px 0 0; }
+.btn.small { font-size: 11px; padding: 2px 8px; margin-top: 4px; }

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Console, reading protocols:**
+  - dissectors for TLS (with JA4), RDP, SMB, MQTT, Redis, Docker and SSH;
+  - a *TLS* pattern by JA4;
+  - hop counts from the TTL, compared with the distance to the antenna;
+  - how sources pick their source ports;
+  - *Curious* patterns: new and rare.
+
 - **Console, Tarpit tab:** sources that knocked and came in, time held, durations, reasons for
   leaving and the antennas' refusal counters. The Patterns tab gains the Login and Wordlist
   buttons.
