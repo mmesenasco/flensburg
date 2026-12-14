@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import sqlite3
+import statistics
 import threading
 import time
 from collections import Counter
@@ -43,6 +44,9 @@ CREATE INDEX IF NOT EXISTS pattern_days_day ON pattern_days (day);
 CREATE TABLE IF NOT EXISTS hour_counts (
     hour INTEGER NOT NULL, key TEXT NOT NULL, records INTEGER NOT NULL,
     sources INTEGER NOT NULL, PRIMARY KEY (hour, key));
+CREATE TABLE IF NOT EXISTS tag_days (
+    tag TEXT NOT NULL, day INTEGER NOT NULL, sources INTEGER NOT NULL,
+    PRIMARY KEY (tag, day));
 CREATE TABLE IF NOT EXISTS patterns_seen (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, first REAL NOT NULL,
     last REAL NOT NULL, alerted INTEGER NOT NULL DEFAULT 0);
@@ -110,6 +114,9 @@ class LongMemory:
         # (epoch hour, key) -> [records, sources]; key is "*", "cc:XX" or "as:N"
         self.hours: dict[tuple[int, str], list] = {}
         self.dirty_hours: set[tuple[int, str]] = set()
+        # (tag, day) -> sources that had the tag that day
+        self.tag_members: dict[tuple[str, int], set] = {}
+        self.dirty_tags: set[tuple[str, int]] = set()
         self.first_seen: dict[str, float] = {}
         self.alerted: set[str] = set()
         self.started_day: int | None = None
@@ -173,6 +180,11 @@ class LongMemory:
         if e.get("rs"):
             s.research = e["rs"]
         self.dirty_sources.add(key)
+        for tag in e.get("tg") or ():
+            members = self.tag_members.setdefault((tag, day), set())
+            if e["ip"] not in members and len(members) < MAX_DAY_MEMBERS:
+                members.add(e["ip"])
+                self.dirty_tags.add((tag, day))
         hour = int(t // 3600)
         for hkey in ("*", f"cc:{s.cc}" if s.cc else None, f"as:{s.asn}" if s.asn else None):
             if hkey is None:
@@ -257,6 +269,10 @@ class LongMemory:
 
     def collect(self) -> tuple[list, list, list, list]:
         """Rows to write for what changed (call from the thread that feeds the memory)."""
+        tkeys, self.dirty_tags = self.dirty_tags, set()
+        trows = [(k[0], k[1], len(self.tag_members[k])) for k in tkeys if k in self.tag_members]
+        today_ = day_of(time.time())
+        self.tag_members = {k: v for k, v in self.tag_members.items() if k[1] >= today_ - 1}
         hkeys, self.dirty_hours = self.dirty_hours, set()
         hrows = [(k[0], k[1], self.hours[k][0], len(self.hours[k][1]))
                  for k in hkeys if k in self.hours]
@@ -284,12 +300,13 @@ class LongMemory:
         today = day_of(time.time())
         self.sources = {k: v for k, v in self.sources.items() if k[1] >= today - 1}
         self.patterns = {k: v for k, v in self.patterns.items() if k[1] >= today - 1}
-        return srows, prows, seen, hrows
+        return srows, prows, seen, hrows, trows
 
     def write(self, rows: tuple[list, ...]) -> None:
         srows, prows, seen = rows[:3]
         hrows = rows[3] if len(rows) > 3 else []
-        if not srows and not prows and not hrows:
+        trows = rows[4] if len(rows) > 4 else []
+        if not srows and not prows and not hrows and not trows:
             return
         with self.lock:
             self.db.execute("BEGIN")
@@ -301,6 +318,7 @@ class LongMemory:
                 "ON CONFLICT(id) DO UPDATE SET last = max(last, excluded.last), "
                 "first = min(first, excluded.first)", seen)
             self.db.executemany("INSERT OR REPLACE INTO hour_counts VALUES (?,?,?,?)", hrows)
+            self.db.executemany("INSERT OR REPLACE INTO tag_days VALUES (?,?,?)", trows)
             self.db.execute("COMMIT")
 
     def mark_alerted(self, pid: str) -> None:
@@ -318,6 +336,7 @@ class LongMemory:
             self.db.execute("DELETE FROM patterns_seen WHERE last < ?", (oldest * DAY,))
             removed += self.db.execute("DELETE FROM hour_counts WHERE hour < ?",
                                        (oldest * 24,)).rowcount
+            removed += self.db.execute("DELETE FROM tag_days WHERE day < ?", (oldest,)).rowcount
         limit = self.cfg.max_mb * 1024 * 1024
         while self.size_bytes() > limit:
             with self.lock:
@@ -360,6 +379,38 @@ class LongMemory:
                 "last": days[-1]["last"] if days else None,
                 "active_days": len(days), "records": sum(d["n"] for d in days),
                 "daily": daily_habit([d["first"] for d in days if d["first"]])}
+
+    def trends(self, now: float | None = None, days: int = 8, min_sources: int = 5,
+               factor: float = 3.0) -> list[dict[str, Any]]:
+        """Sources per tag per day, and the tags whose count today stands out against the
+        median of the days before (counted only over days the memory has)."""
+        now = time.time() if now is None else now
+        today = day_of(now)
+        first = max(today - days + 1, self.started_day if self.started_day is not None
+                    else today)
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT tag, day, sources FROM tag_days WHERE day >= ?", (first,)).fetchall()
+        by_tag: dict[str, dict[int, int]] = {}
+        for tag, day, n in rows:
+            by_tag.setdefault(tag, {})[day] = n
+        # Today's counts are still in memory and may be ahead of the disk.
+        for (tag, day), members in list(self.tag_members.items()):
+            if day >= first:
+                by_tag.setdefault(tag, {})[day] = max(len(members),
+                                                       by_tag.get(tag, {}).get(day, 0))
+        out = []
+        for tag, counts in by_tag.items():
+            series = [counts.get(d, 0) for d in range(first, today + 1)]
+            before = series[:-1]
+            base = statistics.median(before) if before else None
+            now_n = series[-1]
+            spike = (base is not None and len(before) >= 3 and now_n >= min_sources
+                     and now_n >= factor * max(1.0, base))
+            out.append({"tag": tag, "series": series, "today": now_n, "baseline": base,
+                        "spike": spike})
+        out.sort(key=lambda r: (not r["spike"], -r["today"]))
+        return out
 
     def rhythm(self, key: str = "*", days: int = 28,
                now: float | None = None) -> dict[str, Any]:

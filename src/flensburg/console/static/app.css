@@ -358,3 +358,14 @@ a.chef:hover { color: var(--text); }
 .tp-table.mirror td { cursor: default; }
 .tp-table.mirror tr.odd td { color: var(--unlisted); }
 #tab-status h3 .btn.small { margin-left: 6px; vertical-align: middle; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chip { font: 11px var(--mono); padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line-2); background: transparent; color: var(--text-2); cursor: pointer; }
+.chip.malicious { border-color: var(--listed); color: #f08a8d; }
+.chip.benign { border-color: var(--ok); color: var(--ok); }
+.pill.verdict.malicious { border-color: var(--listed); color: var(--listed); font-weight: 600; }
+.pill.verdict.suspicious { border-color: var(--unlisted); color: var(--unlisted); font-weight: 600; }
+.pill.verdict.benign { border-color: var(--ok); color: var(--ok); }
+.pill.verdict.unknown { color: var(--text-2); }
+.spark { display: inline-block; width: 6px; margin-right: 2px; background: var(--line-2); vertical-align: bottom; }
+.spark.today { background: var(--unlisted); }
+.tp-table tr.spike td { color: var(--unlisted); }

@@ -36,6 +36,7 @@ from .memory import LongMemory
 from .mirror import compare, resolve
 from .sql import QueryError, SqlConsole
 from .store import Store, check_note
+from .tags import VERDICTS, describe
 from .tarpit import analyse as analyse_tarpit
 
 BATCH_S = 0.25
@@ -150,6 +151,8 @@ class ConsoleWeb:
         app.router.add_get("/api/knowledge", self.knowledge)
         app.router.add_get("/api/tarpit", self.tarpit)
         app.router.add_get("/api/mirror", self.mirror)
+        app.router.add_get("/api/trends", self.trends)
+        app.router.add_get("/api/tags", self.tag_info)
         app.router.add_get("/api/curiosities", self.curiosities)
         app.router.add_get("/api/analysis/campaigns", self.campaigns)
         app.router.add_get("/api/analysis/ports", self.port_matrix)
@@ -464,6 +467,21 @@ class ConsoleWeb:
             mem.first_seen.get if mem is not None else (lambda _pid: None),
             (mem.started_day or 0) * 86400 if mem is not None and mem.started_day else None)
         return web.json_response(rows)
+
+    async def trends(self, request: web.Request) -> web.Response:
+        """Sources per tag per day over the last week, with the tags that stand out today."""
+        if self.memory is None:
+            raise web.HTTPNotFound(text="long memory is switched off")
+        days = self._int(request, "days", 8, 4, 60)
+        rows = await asyncio.to_thread(self.memory.trends, None, days)
+        return web.json_response({"tags": [{**describe(r["tag"]), **r} for r in rows[:200]],
+                                  "days": days})
+
+    async def tag_info(self, request: web.Request) -> web.Response:
+        """Names and explanations for tags, and what each verdict means."""
+        tags = [t for t in request.query.get("t", "").split(",") if t][:300]
+        return web.json_response({"tags": {t: describe(t) for t in tags},
+                                  "verdicts": VERDICTS})
 
     async def mirror(self, request: web.Request) -> web.Response:
         """How the Internet's search engines and blocklists see each antenna."""

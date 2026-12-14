@@ -26,6 +26,7 @@ from .networks import CloudRanges, TorExits
 from .scanners import ResearchScanners
 from .sql import SqlConsole
 from .store import Store, run_store
+from .tags import describe
 from .tarpit import antenna_counters
 from .web import ConsoleWeb, load_users
 
@@ -48,6 +49,7 @@ class Console:
         self.cloud = CloudRanges(cfg.data_dir, cfg.intel.cloud)
         self.cloud.load_cache()
         self.tor = TorExits(cfg.data_dir, cfg.intel.tor)
+        self.trend_alerted: set[tuple[str, int]] = set()
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
                                      cfg.correlation.enabled)
@@ -170,6 +172,19 @@ class Console:
                     self.hub.raise_alert({"type": "new_pattern", "pattern": pid, "kind": kind,
                                           "title": f"New pattern with {n} sources",
                                           "detail": label}, now)
+        if self.cfg.memory.trend_alert and self.cfg.alerts.enabled:
+            day = int(now // 86400)
+            for row in self.memory.trends(now):
+                key = (row["tag"], day)
+                if not row["spike"] or key in self.trend_alerted:
+                    continue
+                self.trend_alerted.add(key)
+                info = describe(row["tag"])
+                self.hub.raise_alert({
+                    "type": "trend", "tag": row["tag"],
+                    "title": f"{info['name']}: {row['today']} sources today",
+                    "detail": f"usually about {row['baseline']:g} a day ({info['about']})"},
+                    now)
         return self.memory.collect()
 
     async def _memory_loop(self) -> None:

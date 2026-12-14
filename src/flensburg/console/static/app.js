@@ -130,6 +130,8 @@
       score: +$("f-score").value || 0,
       research: $("f-research").value,
       net: $("f-net").value,
+      verdict: $("f-verdict").value,
+      tag: $("f-tag").value.trim(),
       ports: parsePorts($("f-ports").value),
       noports: parsePorts($("f-noports").value),
       src: parseNets($("f-src").value),
@@ -225,6 +227,8 @@
     if ($("f-ioc").value !== "any") q.set("ioc", $("f-ioc").value);
     if ($("f-research").value !== "show") q.set("rs", $("f-research").value);
     if ($("f-net").value) q.set("net", $("f-net").value);
+    if ($("f-verdict").value) q.set("vd", $("f-verdict").value);
+    if ($("f-tag").value.trim()) q.set("tag", $("f-tag").value.trim());
     if (+$("f-score").value) q.set("sc", String(+$("f-score").value));
     if ($("f-payload").checked) q.set("data", "1");
     if ($("f-seen").value === "multi") q.set("multi", "1");
@@ -255,6 +259,8 @@
     $("f-ioc").value = q.get("ioc") || "any";
     $("f-research").value = q.get("rs") || "show";
     $("f-net").value = q.get("net") || "";
+    $("f-verdict").value = q.get("vd") || "";
+    $("f-tag").value = q.get("tag") || "";
     $("f-score").value = q.get("sc") || "";
     $("f-payload").checked = q.get("data") === "1";
     $("f-seen").value = q.get("multi") === "1" ? "multi" : q.get("one") === "1" ? "one" : "";
@@ -695,6 +701,7 @@
     const ports = new Map(), cc = new Map(), asn = new Map(), src = new Map(), proto = new Map(), rs = new Map();
     const listed = new Set();
     const asnKey = new Map();
+    const tagSources = new Map();
     for (const e of list) {
       const w = weightOf(e);
       for (const p of eventPorts(e)) ports.set(p, (ports.get(p) || 0) + w);
@@ -708,6 +715,11 @@
         asnKey.set(k, e.g.asn);
       }
       src.set(e.ip, (src.get(e.ip) || 0) + w);
+      for (const t of e.tg || []) {
+        let s = tagSources.get(t);
+        if (!s) { s = new Set(); tagSources.set(t, s); }
+        s.add(e.ip);
+      }
       if (e.rs) rs.set(e.rs, (rs.get(e.rs) || 0) + w);
       if (e.i) listed.add(e.ip);
       if (e.k === "payload" && e.d.protocol) proto.set(e.d.protocol, (proto.get(e.d.protocol) || 0) + 1);
@@ -718,6 +730,10 @@
     renderTop("top-asn", asn, (k) => openNetwork({ asn: asnKey.get(k) }));
     renderTop("top-src", src, (k) => setField("f-src", k, true), (k) => listed.has(k));
     renderTop("top-rs", rs, () => { $("f-research").value = "only"; filtersChanged(); });
+    const tagCounts = new Map([...tagSources.entries()].map(([t, s]) => [t, s.size]));
+    learnTags([...tagCounts.keys()]);
+    renderTop("top-tags", new Map([...tagCounts.entries()].map(([t, n]) => [tagLabel(t), n])),
+      (k) => setField("f-tag", tagByLabel.get(k) || k, false));
     renderTop("top-proto", proto, (k) => setField("f-text", k.replace(/^decoy /, ""), false));
   }
 
@@ -1050,6 +1066,14 @@
       ...(g.asn || p.asn ? [["bgp.tools", `https://bgp.tools/as/${g.asn || p.asn}`]] : []),
       ...topPorts.map((port) => [`ISC port ${port}`, `https://isc.sans.edu/port.html?port=${port}`]),
     ]);
+    if (p.verdict) {
+      const vb = badge(`verdict: ${p.verdict}`, "verdict " + p.verdict);
+      vb.title = verdictText[p.verdict] || "";
+      badges.prepend(vb);
+    }
+    const chipsOld = $("detail").querySelector(".tag-chips");
+    if (chipsOld) chipsOld.remove();
+    if ((p.tags || []).length) $("profile-badges").after(tagChips(p.tags));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
     if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
@@ -1533,6 +1557,7 @@
     if (!k) { box.hidden = true; return; }
     const rows = [];
     const add = (term, text, link) => { if (text) rows.push([term, text, link]); };
+    if (p.verdict && verdictText[p.verdict]) add(`Verdict: ${p.verdict}`, verdictText[p.verdict]);
     const org = p.research || last.rs;
     const sentExploits = records.some((r) => r.ex && r.ex.length);
     const sentLogins = records.some((r) => r.cr && r.cr.length);
@@ -1655,6 +1680,69 @@
   }
   $("open-changes").addEventListener("click", openChanges);
   $("changes-day").addEventListener("change", openChanges);
+
+  /* ------------------------------------------------------------ tags */
+
+  const tagInfo = new Map();
+  const tagByLabel = new Map();
+  let verdictText = {};
+  let tagFetch = null;
+
+  fetch("/api/tags").then((r) => r.ok ? r.json() : null).then((d) => { if (d) verdictText = d.verdicts; }).catch(() => {});
+
+  function tagLabel(t) {
+    const info = tagInfo.get(t);
+    const label = info ? `${info.family}: ${info.name}` : t;
+    tagByLabel.set(label, t);
+    return label;
+  }
+
+  function learnTags(tags) {
+    const missing = tags.filter((t) => !tagInfo.has(t));
+    if (!missing.length || tagFetch) return;
+    tagFetch = fetch("/api/tags?t=" + encodeURIComponent(missing.slice(0, 300).join(",")))
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => {
+        if (d) {
+          for (const [t, info] of Object.entries(d.tags)) tagInfo.set(t, info);
+          verdictText = d.verdicts;
+          if (!$("tab-tops").hidden) renderTops(matching);
+        }
+      }).catch(() => {}).finally(() => { tagFetch = null; });
+  }
+
+  function tagChips(tags) {
+    const box = document.createElement("div");
+    box.className = "tag-chips";
+    for (const t of tags) {
+      const chip = Object.assign(document.createElement("button"), { className: `chip ${t.intent}`, textContent: `${t.family}: ${t.name}${t.n > 1 ? " ×" + t.n : ""}`, title: t.about || t.tag });
+      chip.addEventListener("click", () => { $("detail").close(); setField("f-tag", t.tag, false); });
+      box.append(chip);
+    }
+    return box;
+  }
+
+  async function loadTrends() {
+    const d = await anFetch("/api/trends?days=8");
+    if (!d) return;
+    const head = document.createElement("tr");
+    head.append(...["Tag", "Last days", "Today", "Usual"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+    const rows = d.tags.slice(0, 80).map((t) => {
+      const tr = document.createElement("tr");
+      if (t.spike) tr.className = "spike";
+      const spark = document.createElement("td");
+      const max = Math.max(1, ...t.series);
+      spark.append(...t.series.map((n, i) => Object.assign(document.createElement("span"), { className: "spark" + (i === t.series.length - 1 ? " today" : ""), title: String(n), style: "" })));
+      [...spark.children].forEach((bar, i) => { bar.style.height = `${2 + 16 * t.series[i] / max}px`; });
+      tr.append(Object.assign(document.createElement("td"), { textContent: `${t.family}: ${t.name}${t.spike ? "  ▲" : ""}`, title: t.about || t.tag }), spark,
+        Object.assign(document.createElement("td"), { textContent: String(t.today) }),
+        Object.assign(document.createElement("td"), { textContent: t.baseline === null ? "" : String(t.baseline) }));
+      tr.addEventListener("click", () => { $("analysis").close(); setField("f-tag", t.tag, false); });
+      return tr;
+    });
+    $("an-trend-table").replaceChildren(head, ...rows);
+    if (!rows.length) $("an-trend-table").append(Object.assign(document.createElement("tr"), { textContent: "No tags in memory yet." }));
+  }
 
   /* ------------------------------------------------------------- analysis */
 
@@ -1897,7 +1985,7 @@
     if (!rows.length) $("an-exploit-table").append(Object.assign(document.createElement("tr"), { textContent: "No known exploit seen yet." }));
   }
 
-  const AN_LOADERS = { campaigns: loadCampaigns, ports: loadPortMatrix, rhythm: loadRhythm, scanners: loadUndeclared, exploits: loadExploitTimeline };
+  const AN_LOADERS = { campaigns: loadCampaigns, ports: loadPortMatrix, rhythm: loadRhythm, scanners: loadUndeclared, exploits: loadExploitTimeline, trends: loadTrends };
   function showAnalysis(view) {
     anView = view;
     for (const b of document.querySelectorAll("#analysis [data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
@@ -2213,7 +2301,27 @@
 
   let matching = [];
 
-  function perSource(f) { return f.multi || f.single || f.minn || f.maxn; }
+  function perSource(f) { return f.multi || f.single || f.minn || f.maxn || f.verdict || f.tag; }
+
+  // The same rules as the server (tags.verdict): a declared scanner is benign, or suspicious
+  // when it did something aggressive; anything else aggressive is malicious.
+  const AGGRESSIVE = (t) => t.startsWith("exploit:") || t === "activity:login" || t === "activity:dropper";
+  function verdictOf(tags) {
+    const aggressive = [...tags].some(AGGRESSIVE);
+    if ([...tags].some((t) => t.startsWith("actor:"))) return aggressive ? "suspicious" : "benign";
+    return aggressive ? "malicious" : "unknown";
+  }
+
+  function tagsByAll(f, now) {
+    const out = new Map();
+    for (const e of state.events) {
+      if (!e.tg || (f.window && now - e._t > f.window * 1000)) continue;
+      let s = out.get(e.ip);
+      if (!s) { s = new Set(); out.set(e.ip, s); }
+      for (const t of e.tg) s.add(t);
+    }
+    return out;
+  }
 
   // Antennas that saw each source in the window, whatever the other filters say.
   function seenByAll(f, now) {
@@ -2230,6 +2338,7 @@
   function perSourceFilter(list, f) {
     const seen = new Map(), counts = new Map();
     const all = f.single ? seenByAll(f, Date.now()) : null;
+    const tagged = f.verdict || f.tag ? tagsByAll(f, Date.now()) : null;
     for (const e of list) {
       let s = seen.get(e.ip);
       if (!s) { s = new Set(); seen.set(e.ip, s); }
@@ -2239,6 +2348,11 @@
     return list.filter((e) => {
       if (f.multi && seen.get(e.ip).size < 2) return false;
       if (all && (all.get(e.ip) || new Set()).size !== 1) return false;
+      if (tagged) {
+        const tags = tagged.get(e.ip) || new Set();
+        if (f.tag && ![...tags].some((t) => t === f.tag || t.startsWith(f.tag + ":"))) return false;
+        if (f.verdict && verdictOf(tags) !== f.verdict) return false;
+      }
       const n = counts.get(e.ip);
       if (f.minn && n < f.minn) return false;
       return !(f.maxn && n > f.maxn);
@@ -2805,7 +2919,7 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", "f-seen", "f-score", "f-research", "f-net", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-seen", "f-score", "f-research", "f-net", "f-verdict", "f-tag", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }

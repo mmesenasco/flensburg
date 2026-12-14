@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .intel import BY_ID
+from .tags import VERDICTS, verdict
 
 KINDS = ("syn", "connect", "payload", "decoy", "tarpit_enter", "tarpit_exit", "udp", "summary")
 PROTOS = ("tcp", "udp", "mixed")
@@ -99,11 +100,17 @@ class Filters:
     labels: dict[str, str] = field(default_factory=dict)
     # Antennas that saw each source in the window, filled while records are read.
     seen_by: dict[str, set] = field(default_factory=dict)
+    # Verdict ("malicious", "suspicious", "benign", "unknown") and tag of whole sources.
+    verdict: str | None = None
+    tag: str | None = None
+    # Tags of each source over the whole window, filled while records are read.
+    tags_by: dict[str, set] = field(default_factory=dict)
 
     @property
     def per_source(self) -> bool:
         """Filters that need every matching record of a source before deciding."""
-        return self.multi or self.single or bool(self.min_n) or bool(self.max_n)
+        return (self.multi or self.single or bool(self.min_n) or bool(self.max_n)
+                or bool(self.verdict) or bool(self.tag))
 
     @classmethod
     def from_query(cls, q: Mapping[str, str]) -> Filters:
@@ -158,6 +165,12 @@ class Filters:
             raise FilterError("net is cloud, nocloud or tor")
         f.multi = q.get("multi") == "1"
         f.single = q.get("one") == "1"
+        if q.get("vd"):
+            if q["vd"] not in VERDICTS:
+                raise FilterError(f"vd is one of {', '.join(VERDICTS)}")
+            f.verdict = q["vd"]
+        if q.get("tag"):
+            f.tag = q["tag"].strip()[:120]
         if f.multi and f.single:
             raise FilterError("multi and one cannot both be set")
         return f
@@ -265,9 +278,13 @@ class Filters:
                     raw.add(e.get("a"))
                 elif e.get("a") in raw and not only_summaries:
                     continue
-                if self.single and e.get("ip") and (
+                if (self.single or self.verdict or self.tag) and e.get("ip") and (
                         not self.window or now - float(e.get("t", 0)) <= self.window):
-                    self.seen_by.setdefault(e["ip"], set()).add(e.get("a"))
+                    if self.single:
+                        self.seen_by.setdefault(e["ip"], set()).add(e.get("a"))
+                    if self.verdict or self.tag:
+                        tags = self.tags_by.setdefault(e["ip"], set())
+                        tags.update(e.get("tg") or ())
                 if self.matches(e, now):
                     yield e
 
@@ -292,6 +309,13 @@ class Filters:
             return False
         if self.single and len(self.seen_by.get(ip, ())) != 1:
             return False
+        if self.verdict or self.tag:
+            tags = self.tags_by.get(ip, set())
+            if self.tag and not any(t == self.tag or t.startswith(self.tag + ":")
+                                    for t in tags):
+                return False
+            if self.verdict and verdict(tags) != self.verdict:
+                return False
         n = counts.get(ip, 0)
         if self.min_n and n < self.min_n:
             return False
