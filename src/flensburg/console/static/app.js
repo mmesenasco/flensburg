@@ -29,7 +29,7 @@
     tarpit_enter: { wave: "sawtooth", len: 0.22, gain: 0.05, octave: -1 },
     tarpit_exit: { wave: "sawtooth", len: 0.1, gain: 0.03, octave: -1 },
   };
-  const audio = { on: false, ctx: null, master: null, hiss: null, tokens: 25, last: 0, noise: 0 };
+  const audio = { on: false, ctx: null, master: null, tokens: 25, last: 0 };
 
   const state = {
     events: [],           // every event received, oldest first
@@ -3027,28 +3027,7 @@
     const master = ctx.createGain();
     master.gain.value = +$("audio-vol").value / 100;
     master.connect(ctx.destination);
-    // Background hiss, louder when more traffic arrives than can be played note by note,
-    // like the noise floor of a receiver.
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    noise.loop = true;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.frequency.value = 1800;
-    filter.Q.value = 0.6;
-    const hiss = ctx.createGain();
-    hiss.gain.value = 0;
-    noise.connect(filter).connect(hiss).connect(master);
-    noise.start();
-    Object.assign(audio, { ctx, master, hiss });
-    setInterval(() => {
-      if (!audio.ctx) return;
-      audio.noise *= 0.85;
-      audio.hiss.gain.setTargetAtTime(Math.min(0.08, 0.004 + audio.noise), audio.ctx.currentTime, 0.2);
-    }, 100);
+    Object.assign(audio, { ctx, master });
   }
 
   function portFreq(port) {
@@ -3064,8 +3043,9 @@
     const now = ctx.currentTime;
     audio.tokens = Math.min(25, audio.tokens + (now - audio.last) * 25);
     audio.last = now;
-    if (audio.tokens < 1) { audio.noise += 0.0015; return; }
-    audio.tokens -= 1;
+    // Past about 25 notes a second the rest stay silent, except what stands out.
+    if (audio.tokens < 1 && (e.iv || 0) < 2) return;
+    audio.tokens = Math.max(0, audio.tokens - 1);
     const v = VOICES[e.k];
     if (!v) return;
     const listed = e.i && e.i.length;
