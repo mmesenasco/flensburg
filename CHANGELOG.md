@@ -38,6 +38,9 @@
   - reverse DNS in the profile, checked forward;
   - new patterns: sort, tag and alert;
   - address list of a pattern's members (`ips.txt?pattern=`).
+- **Antenna:** HTTP payload records carry the header names in the order and case sent
+  (`headers`).
+- **Console:** HTTP client patterns built from those header names.
 - **Console, investigation tools:** compare two sources or two patterns; network profiles (AS,
   /24 or any CIDR) with activity, ports, subnets and shared patterns; timing grid of a
   pattern's members (together, in turn or independent).

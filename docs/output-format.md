@@ -45,7 +45,7 @@ other ISO-on-TCP), `dnp3`, `redis`, `mqtt`, `sip`, `postgres`, `modbus`, `mongod
 
 | `protocol` | extra fields |
 |---|---|
-| `http` | `method`, `path`, `version`, `host`, `user_agent` |
+| `http` | `method`, `path`, `version`, `host`, `user_agent`, `headers` (header names in the order and case sent, at most 32) |
 | `tls` | `record_version`, `sni`, `alpn` |
 | `ssh` | `banner` |
 | `smb` | `dialect` (`smb1`, `smb2`) |

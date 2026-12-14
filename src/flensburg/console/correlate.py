@@ -8,6 +8,7 @@ Patterns group sources that share:
 
 - a **TCP fingerprint**: initial TTL, window and TCP options of their SYN packets, which tell a
   crafted scanner packet from an operating system's own connection, and often which tool sent it;
+- an **HTTP client**: the header names of their requests, in order and case;
 - a **payload**: the same HTTP request, TLS hello, SSH banner or first bytes;
 - a **decoy action**: the same OpenCanary module and event, with the user name tried;
 - a **port set**: exactly the same set of destination ports.
@@ -22,9 +23,9 @@ import time
 from collections import Counter, deque
 from typing import Any
 
-KINDS = ("tcp", "payload", "decoy", "ports")
-KIND_NAMES = {"tcp": "TCP fingerprint", "payload": "Payload", "decoy": "Decoy action",
-              "ports": "Port set"}
+KINDS = ("tcp", "http", "payload", "decoy", "ports")
+KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "payload": "Payload",
+              "decoy": "Decoy action", "ports": "Port set"}
 MAX_PORTS = 64
 MAX_SIGS = 16
 MAX_MEMBERS = 20_000
@@ -99,6 +100,28 @@ def payload_signature(kind: str, detail: dict[str, Any]) -> tuple[str, str, str]
             label += f" · user {_short(user, 40)}"
         return "decoy", label, label
     return None
+
+
+def http_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
+    """Key and label from the header names an HTTP client sent, in order and case.
+
+    Libraries and tools write their headers in a fixed order and case, whatever user agent
+    they claim, so this groups clients by what they really are."""
+    names = detail.get("headers")
+    if not isinstance(names, list) or not names:
+        return None
+    names = [str(n)[:40] for n in names[:32]]
+    version = _short(detail.get("version", ""), 12)
+    key = f"{version}|{','.join(names)}"
+    hints = []
+    if all(n == n.lower() for n in names):
+        hints.append("all lower case")
+    if "Host" not in names and "host" not in names:
+        hints.append("no Host header")
+    label = f"{version or 'HTTP'} · {', '.join(names)}"
+    if hints:
+        label += f" ({'; '.join(hints)})"
+    return key, label[:200]
 
 
 def pattern_id(kind: str, key: str) -> str:
@@ -247,6 +270,10 @@ class Correlator:
             sig = payload_signature(kind, detail)
             if sig:
                 joined.append(self._join(s, sig[0], sig[1], sig[2], t))
+            if kind == "payload" and detail.get("protocol") == "http":
+                fp = http_fingerprint(detail)
+                if fp:
+                    joined.append(self._join(s, "http", fp[0], fp[1], t))
         elif kind == "tarpit_exit":
             held = detail.get("duration_s")
             if isinstance(held, int | float):

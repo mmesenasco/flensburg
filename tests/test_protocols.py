@@ -46,7 +46,15 @@ def test_classify(data, protocol):
 def test_http_fields():
     _, fields = classify(b"POST /cgi-bin/x HTTP/1.0\r\nUser-Agent: zgrab\r\nHost: 1.2.3.4\r\n\r\n")
     assert fields == {"method": "POST", "path": "/cgi-bin/x", "version": "HTTP/1.0",
-                      "host": "1.2.3.4", "user_agent": "zgrab"}
+                      "host": "1.2.3.4", "user_agent": "zgrab",
+                      "headers": ["User-Agent", "Host"]}
+
+
+def test_http_header_names_are_bounded():
+    many = b"".join(b"X-%d: y\r\n" % i for i in range(60))
+    long = b"Z" * 100 + b": y\r\n"
+    _, fields = classify(b"GET / HTTP/1.1\r\n" + long + many + b"\r\n")
+    assert len(fields["headers"]) == 32 and len(fields["headers"][0]) == 40
 
 
 def test_tls_sni_and_alpn():

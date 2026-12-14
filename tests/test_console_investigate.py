@@ -103,3 +103,22 @@ def test_investigation_endpoints(tmp_path):
     assert out["net24"]["sources"] == 3 and out["net24"]["days"][0]["sources"] == 3
     assert out["netbad"] == 400 and out["netnone"] == 400
     assert time.time()
+
+
+def test_http_client_patterns():
+    from flensburg.console.correlate import http_fingerprint
+
+    go = {"protocol": "http", "method": "GET", "path": "/", "version": "HTTP/1.1",
+          "headers": ["Host", "User-Agent", "Accept-Encoding"], "user_agent": "Mozilla/5.0"}
+    assert http_fingerprint(go) == ("HTTP/1.1|Host,User-Agent,Accept-Encoding",
+                                    "HTTP/1.1 · Host, User-Agent, Accept-Encoding")
+    assert "all lower case; no Host header" in http_fingerprint(
+        {"version": "HTTP/1.1", "headers": ["user-agent", "accept"]})[1]
+    assert http_fingerprint({"headers": []}) is None and http_fingerprint({}) is None
+    c = Correlator(86400)
+    for n, (ip, ua) in enumerate([("192.0.2.1", "curl/8"), ("192.0.2.2", "Mozilla/5.0")]):
+        c.observe(ev(n, ip=ip, k="payload", dp=80, t=NOW,
+                     d={**go, "user_agent": ua}), NOW)
+    rows = c.list_patterns("http", 0, now=NOW)
+    assert len(rows) == 1 and rows[0]["sources"] == 2  # same client, different claims
+    assert c.list_patterns("payload", 0, now=NOW) == []  # the user agents differ
