@@ -311,3 +311,11 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 .explain dd { margin: 0; color: var(--text-2); white-space: pre-line; }
 .pill.cloud { border-color: #4f7ea8; color: #9cc3e6; }
 .pill.tor { border-color: #8a6fb0; color: #c3aee6; }
+.tab.tarpit h3 { margin: 12px 12px 4px; }
+.tab.tarpit .badges, .tab.tarpit .kv, .tab.tarpit .tops { margin-left: 12px; margin-right: 12px; }
+.tp-table { width: calc(100% - 24px); margin: 0 12px; border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
+.tp-table th { text-align: right; color: var(--text-3); font-weight: 400; padding: 2px 4px; }
+.tp-table th:first-child, .tp-table td:first-child { text-align: left; }
+.tp-table td { text-align: right; padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.tp-table tr:hover td { color: var(--accent); }
+.tops.bars li .bar-fill { height: 3px; background: var(--accent); opacity: .45; }

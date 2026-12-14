@@ -1188,6 +1188,64 @@
     ctx.fillText("now", w - 24, h - 2);
   }
 
+  /* ---------------------------------------------------------------- tarpit */
+
+  const REASONS = {
+    client_closed: "the client gave up (often a timeout waiting for a real banner)",
+    max_duration: "held until the time limit: a client that never gave up",
+    write_timeout: "the client stopped reading",
+    shutdown: "the antenna restarted",
+  };
+
+  async function loadTarpit() {
+    const r = await fetch(`/api/tarpit?w=${windowSeconds()}`);
+    if (!r.ok) { $("tp-badges").replaceChildren(badge(await r.text(), "dim")); return; }
+    const d = await r.json();
+    const came = d.ports.reduce((n, p) => n + p.entered, 0);
+    $("tp-badges").replaceChildren(
+      badge(`${d.knocked} knocked`), badge(`${came} came in`),
+      badge(`${d.connections} connections`), badge(`held ${duration(d.held_s)}`),
+      ...(d.open ? [badge(`${d.open} still held`, "research")] : []));
+    const head = document.createElement("tr");
+    head.append(...["Port", "Knocked", "Came in", "Median", "90%", "Longest", "Held"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+    const rows = d.ports.map((p) => {
+      const tr = document.createElement("tr");
+      const pct = p.knocked ? ` (${Math.round(100 * p.entered / p.knocked)}%)` : "";
+      const cells = [`${p.port}${p.style ? " " + p.style : ""}`, p.knocked, `${p.entered}${pct}`,
+        p.median_s === null ? "" : duration(p.median_s), p.p90_s === null ? "" : duration(p.p90_s),
+        p.max_s === null ? "" : duration(p.max_s), duration(p.held_s)];
+      tr.append(...cells.map((c) => Object.assign(document.createElement("td"), { textContent: String(c) })));
+      tr.addEventListener("click", () => setField("f-ports", String(p.port), false));
+      return tr;
+    });
+    $("tp-ports").replaceChildren(head, ...rows);
+    const maxB = Math.max(1, ...d.buckets.map((b) => b[1]));
+    $("tp-buckets").replaceChildren(...d.buckets.map(([label, n]) => {
+      const item = li(label, n);
+      const bar = document.createElement("span");
+      bar.className = "bar-fill";
+      bar.style.width = `${100 * n / maxB}%`;
+      item.append(bar);
+      return item;
+    }));
+    const reasons = {};
+    for (const p of d.ports) for (const [k, n] of Object.entries(p.reasons)) reasons[k] = (reasons[k] || 0) + n;
+    fillKv($("tp-reasons"), Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => [`${k} ${n}`, REASONS[k] || "—"]));
+    const ants = Object.entries(d.antennas || {});
+    fillKv($("tp-antennas"), ants.length ? ants.flatMap(([name, c]) => [
+      [name, c.uptime_s ? `since it started, ${duration(c.uptime_s)} ago` : ""],
+      ["  refused", `${c.refused_limit} connections over the per-source or total limit`],
+      ["  throttled", `${c.throttled} times the bandwidth cap held back a write`],
+      ["  held", duration(c.seconds)],
+    ]) : [["antennas", "no counters yet (asked once a minute)"]]);
+    $("tp-held").replaceChildren(...d.held.map((s) => {
+      const who = [s.research, s.org, s.cc].filter(Boolean).join(" · ");
+      return li(`${s.ip}${who ? "  " + who : ""}`, `${duration(s.held_s)} · ${s.connections}×`, () => openProfile(s.ip));
+    }));
+    if (!d.held.length) $("tp-held").append(li("nothing in this window", ""));
+  }
+  setInterval(() => { if (!$("tab-tarpit").hidden) loadTarpit(); }, 60000);
+
   /* ------------------------------------------------------- explanations */
 
   let knowledge = null;
@@ -2117,6 +2175,7 @@
     if (name === "tops") renderTops(matching);
     if (name === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
     if (name === "patterns") loadPatterns();
+    if (name === "tarpit") loadTarpit();
   }
   for (const tab of document.querySelectorAll(".tabs button")) {
     tab.addEventListener("click", () => { openPattern = null; selectTab(tab.dataset.tab); });

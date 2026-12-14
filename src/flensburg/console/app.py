@@ -26,6 +26,7 @@ from .networks import CloudRanges, TorExits
 from .scanners import ResearchScanners
 from .sql import SqlConsole
 from .store import Store, run_store
+from .tarpit import antenna_counters
 from .web import ConsoleWeb, load_users
 
 log = logging.getLogger(__name__)
@@ -73,7 +74,15 @@ class Console:
                                              self.memory.path if cfg.memory.enabled else None)
                               if cfg.web.sql else None,
                               memory=self.memory if cfg.memory.enabled else None,
-                              export_token=token)
+                              export_token=token, antennas=self.antenna_counters)
+
+    def antenna_counters(self) -> dict[str, dict]:
+        out = {}
+        for c in self.clients:
+            counters = antenna_counters(c.sensor_status)
+            if counters is not None:
+                out[c.src.name] = {**counters, "at": c.sensor_status_at}
+        return out
 
     def status(self) -> dict:
         return {
@@ -126,7 +135,8 @@ class Console:
         # Wait (a little) for geolocation and IoC lists, so the first records are enriched too.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(asyncio.gather(*(e.wait() for e in ready)), START_WAIT_S)
-        await asyncio.gather(*(c.run(session) for c in self.clients))
+        await asyncio.gather(*(c.run(session) for c in self.clients),
+                             *(c.poll_status(session) for c in self.clients))
 
     def _memory_tick(self, now: float) -> tuple[list, list, list]:
         """Count port-set patterns, raise new-pattern alerts, collect the day's lines.

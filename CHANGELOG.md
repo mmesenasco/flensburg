@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Console, Tarpit tab:** sources that knocked and came in, time held, durations, reasons for
+  leaving and the antennas' refusal counters. The Patterns tab gains the Login and Wordlist
+  buttons.
+
 - **Console, explanations and kinds of network:**
   - "What this means" in the source profile: who a research scanner is, why a source is red,
     and the TCP hint, exploits, wordlists and record kinds;

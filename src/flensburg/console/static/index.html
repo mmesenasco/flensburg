@@ -167,6 +167,7 @@
       <button role="tab" data-tab="live" aria-selected="true">Live</button>
       <button role="tab" data-tab="tops" aria-selected="false">Top</button>
       <button role="tab" data-tab="patterns" aria-selected="false">Patterns</button>
+      <button role="tab" data-tab="tarpit" aria-selected="false">Tarpit</button>
       <button role="tab" data-tab="alerts" aria-selected="false">Alerts <span id="alert-count" class="badge" hidden>0</span></button>
       <button role="tab" data-tab="status" aria-selected="false">Status</button>
     </div>
@@ -194,12 +195,33 @@
         <button data-kind="decoy" aria-pressed="false">Decoy</button>
         <button data-kind="ports" aria-pressed="false">Port set</button>
       </div>
+      <div class="seg" role="group" aria-label="Kind of pattern">
+        <button data-kind="cred" aria-pressed="false">Login</button>
+        <button data-kind="wordlist" aria-pressed="false">Wordlist</button>
+      </div>
       <div class="seg small" role="group" aria-label="Order">
         <button data-sort="size" aria-pressed="true">Largest</button>
         <button data-sort="new" aria-pressed="false">Newest</button>
       </div>
       <p class="hint" id="patterns-hint">Sources that behave the same, over the selected window.</p>
       <ol id="patterns" class="patterns"></ol>
+    </div>
+    <div id="tab-tarpit" class="tab tarpit" hidden>
+      <p class="hint">A scanner leaves one record per port it touches; a client held for an hour
+        leaves two. So this view counts sources and seconds, not records, over the selected window.</p>
+      <div id="tp-badges" class="badges"></div>
+      <h3>By port</h3>
+      <table id="tp-ports" class="tp-table"></table>
+      <p class="hint">Knocked: sources that sent a SYN to the port. Came in: sources that completed the
+        connection and met the tarpit. Most scanning stops at the SYN.</p>
+      <h3>How long connections stayed</h3>
+      <ol id="tp-buckets" class="tops bars"></ol>
+      <h3>Why they left</h3>
+      <dl id="tp-reasons" class="kv"></dl>
+      <h3>Not in the records</h3>
+      <dl id="tp-antennas" class="kv"></dl>
+      <h3>Held the longest</h3>
+      <ol id="tp-held" class="tops"></ol>
     </div>
     <div id="tab-alerts" class="tab" hidden>
       <ol id="alerts" class="alerts"></ol>

@@ -15,6 +15,7 @@ import json
 import secrets
 import time
 import urllib.parse
+from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from .lookup import LookupError_, Lookups
 from .memory import LongMemory
 from .sql import QueryError, SqlConsole
 from .store import Store, check_note
+from .tarpit import analyse as analyse_tarpit
 
 BATCH_S = 0.25
 BURST_S = 20
@@ -94,7 +96,8 @@ class ConsoleWeb:
                  store: Store | None = None, lookups: Lookups | None = None,
                  export_token: str | None = None, correlator: Correlator | None = None,
                  memory: LongMemory | None = None, kev: Kev | None = None,
-                 sql: SqlConsole | None = None) -> None:
+                 sql: SqlConsole | None = None,
+                 antennas: Callable[[], dict[str, dict]] | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -108,6 +111,7 @@ class ConsoleWeb:
         self.memory = memory
         self.kev = kev
         self.sql = sql
+        self.antennas = antennas
         self.sql_running = asyncio.Semaphore(2)
         self.clients = 0
         self._verified: dict[str, float] = {}
@@ -135,6 +139,7 @@ class ConsoleWeb:
         app.router.add_get("/api/notes", self.list_notes)
         app.router.add_get("/api/exploits", self.exploits)
         app.router.add_get("/api/knowledge", self.knowledge)
+        app.router.add_get("/api/tarpit", self.tarpit)
         app.router.add_get("/api/urlhaus/{host}", self.urlhaus)
         app.router.add_get("/api/credentials", self.credentials)
         app.router.add_get("/api/changes", self.changes)
@@ -360,6 +365,16 @@ class ConsoleWeb:
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise web.HTTPBadGateway(text=f"URLhaus did not answer: {exc}") from None
         return web.json_response(result)
+
+    async def tarpit(self, request: web.Request) -> web.Response:
+        """Who knocked on the tarpits, who came in, how long they stayed, why they left."""
+        if self.store is None or not self.store.cfg.enabled:
+            raise web.HTTPNotFound(text="the tarpit view needs the history (history.enabled)")
+        window = self._window(request) or self.store.cfg.hours * 3600
+        since = time.time() - window
+        rows, knocked = await asyncio.to_thread(self.store.tarpit, since)
+        counters = self.antennas() if self.antennas is not None else {}
+        return web.json_response(analyse_tarpit(rows, knocked, window, counters))
 
     async def knowledge(self, request: web.Request) -> web.Response:
         """Explanations for the page: research scanners, record kinds, lists, badges."""
