@@ -295,3 +295,73 @@ class Kev:
     def status(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "entries": len(self.entries), "updated": self.updated,
                 "error": self.error, "license": "CISA KEV catalog, public domain"}
+
+
+# -- credentials ------------------------------------------------------------------------------
+
+MAX_CRED = 64
+USER_KEYS = ("USERNAME", "USER", "LOGIN")
+PASS_KEYS = ("PASSWORD", "PASS", "PASSWD")
+BASIC = re.compile(r"(?im)^(?:proxy-)?authorization:\s*basic\s+([A-Za-z0-9+/=]{4,400})\s*$")
+FTP_USER = re.compile(r"(?im)^USER ([^\r\n]{1,64})\r?$")
+FTP_PASS = re.compile(r"(?im)^PASS ([^\r\n]{0,64})\r?$")
+REDIS_AUTH = re.compile(r"(?i)\*[23]\r\n\$4\r\nAUTH\r\n(?:\$\d+\r\n([^\r\n]*)\r\n)?"
+                        r"\$\d+\r\n([^\r\n]*)|^AUTH +(?:(\S+) +)?(\S+)")
+
+
+def _cred_value(value: Any) -> str | None:
+    """A username or password as recorded, or None when the antenna kept it back."""
+    if value is None:
+        return None
+    text = str(value)[:MAX_CRED]
+    return None if text == "[redacted]" else text
+
+
+def credentials(kind: str, detail: dict[str, Any]) -> list[list[str | None]]:
+    """[service, username, password] tried in one record; None where it was not recorded.
+
+    Usernames and passwords are what a scanner tried against a sensor (dictionaries, default
+    passwords): they are read only from records the antenna chose to keep them in
+    (``capture_credentials``) and never belong to anyone the operator knows.
+    """
+    out: list[list[str | None]] = []
+    if kind == "decoy":
+        logdata = detail.get("logdata")
+        if isinstance(logdata, dict):
+            keys = {str(k).upper(): v for k, v in logdata.items()}
+            user = next((keys[k] for k in USER_KEYS if k in keys), None)
+            password = next((keys[k] for k in PASS_KEYS if k in keys), None)
+            if user is not None or password is not None:
+                out.append([str(detail.get("module", "decoy")), _cred_value(user),
+                            _cred_value(password)])
+        return out
+    if kind != "payload":
+        return out
+    protocol = str(detail.get("protocol", ""))
+    data = detail.get("data_b64")
+    if not isinstance(data, str):
+        return out
+    try:
+        text = base64.b64decode(data, validate=False)[:8192].decode("latin-1")
+    except (binascii.Error, ValueError):
+        return out
+    if protocol == "http":
+        for m in BASIC.finditer(text):
+            try:
+                pair = base64.b64decode(m.group(1)).decode("utf-8", "replace")
+            except (binascii.Error, ValueError):
+                continue
+            user, _, password = pair.partition(":")
+            out.append(["http", user[:MAX_CRED], password[:MAX_CRED]])
+    elif protocol == "redis":
+        m = REDIS_AUTH.search(text)
+        if m:
+            user = m.group(1) or m.group(3)
+            password = m.group(2) if m.group(2) is not None else m.group(4)
+            out.append(["redis", _cred_value(user) if user else None, _cred_value(password)])
+    else:
+        user, password = FTP_USER.search(text), FTP_PASS.search(text)
+        if user:
+            out.append(["ftp", _cred_value(user.group(1).strip()),
+                        _cred_value(password.group(1).strip()) if password else None])
+    return out[:5]

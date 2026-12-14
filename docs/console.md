@@ -154,6 +154,30 @@ domain) once a day. An exploit whose CVE is in the catalogue is shown in red wit
 profile lists each CVE with the date CISA added it. Switch it off with `intel.kev: false`.
 `/api/exploits` returns the list with what the catalogue says about each CVE.
 
+**Logins.** Decoys and listeners see the usernames and passwords scanners try: dictionaries
+of default passwords, almost never anyone's real account. An antenna keeps them only with
+`capture_credentials: true` (under `listener` and under `opencanary`); otherwise they are
+replaced by `[redacted]` before they leave the sensor and the console shows *(not recorded)*.
+The console reads them from decoy logs (SSH, Telnet, FTP, HTTP, MySQL and the other OpenCanary
+modules), HTTP Basic authentication, Redis `AUTH` and FTP `USER`/`PASS`. *Logins* in the top
+bar lists the usernames, passwords and pairs tried in the window, with how many sources tried
+each. The source profile lists what that source tried, in order. In Patterns, *Login* groups
+sources by the pair they tried. *Wordlist* groups sources by the first three pairs they tried
+in order, which tends to identify one dictionary, and so one family of bots.
+
+## What changed
+
+*Changes* in the top bar compares one day with the day before, from the long memory. It shows:
+- sources and records;
+- how many sources had never been seen before, how many came back after a pause, and how many
+  were not seen again;
+- ports no source had touched in the previous week;
+- ports, countries and networks with more or fewer sources;
+- patterns first seen that day, and patterns that grew or shrank.
+
+Days are UTC. The current day is still being counted, and the memory is written once a minute,
+so "today" is a partial picture. `/api/changes?ago=1` returns the same for yesterday.
+
 ## Filters
 
 All filters apply to the map, the waterfall, the lists and the counters at once:
@@ -161,7 +185,7 @@ All filters apply to the map, the waterfall, the lists and the counters at once:
 | Filter | Values |
 |---|---|
 | Window | last 5 min, 15 min, 1 h, 6 h, 24 h, or everything loaded |
-| Antennas | check boxes, and "only sources seen by more than one" |
+| Antennas | check boxes; sources seen by more than one antenna, or *only here*: sources a single antenna saw in the window (whatever antennas are ticked) |
 | Record kinds, transport | check boxes |
 | IoC lists | listed or not / only listed / only unlisted, which lists, and a minimum score |
 | Research scanners | show / hide / only |

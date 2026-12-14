@@ -355,6 +355,95 @@ class LongMemory:
                     out[ip] = n
         return out
 
+    def changes(self, day: int, baseline_days: int = 7, limit: int = 25) -> dict[str, Any]:
+        """What was different on ``day`` from the day before, and from the days before that.
+
+        Counts come from the memory written to disk (once a minute), so the current day is
+        partial: compare it with care, or pick a finished day.
+        """
+        lo = day - baseline_days
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT ip, day, n, ports, cc, asn, org FROM source_days "
+                "WHERE day BETWEEN ? AND ?", (lo, day)).fetchall()
+            prows = self.db.execute(
+                "SELECT id, day, sources, records FROM pattern_days WHERE day BETWEEN ? AND ?",
+                (day - 1, day)).fetchall()
+            seen = self.db.execute(
+                "SELECT id, kind, label, first FROM patterns_seen WHERE last >= ?",
+                ((day - 1) * DAY,)).fetchall()
+        prev = day - 1
+        totals = {day: [0, 0], prev: [0, 0]}
+        port_sources: dict[int, Counter] = {day: Counter(), prev: Counter()}
+        port_before: set[int] = set()
+        cc: dict[int, Counter] = {day: Counter(), prev: Counter()}
+        asn: dict[int, Counter] = {day: Counter(), prev: Counter()}
+        org: dict[int, str] = {}
+        ips_on: dict[int, set] = {day: set(), prev: set()}
+        ips_before: set[str] = set()
+        for ip, d, n, ports, country, as_number, as_org in rows:
+            port_list = [int(p) for p in json.loads(ports or "{}")]
+            if d in totals:
+                totals[d][0] += 1
+                totals[d][1] += n
+                port_sources[d].update(port_list)
+                ips_on[d].add(ip)
+                if country:
+                    cc[d][country] += 1
+                if as_number:
+                    asn[d][as_number] += 1
+                    org[as_number] = as_org or ""
+            if d < day:
+                ips_before.add(ip)
+                if d < prev:
+                    port_before.update(port_list)
+
+        def moves(counts: dict[int, Counter], name=lambda k: k) -> dict[str, list]:
+            keys = set(counts[day]) | set(counts[prev])
+            deltas = [(k, counts[day][k], counts[prev][k]) for k in keys]
+            up = sorted((x for x in deltas if x[1] > x[2]), key=lambda x: (x[2] - x[1], x[0]))
+            down = sorted((x for x in deltas if x[1] < x[2]), key=lambda x: (x[1] - x[2], x[0]))
+            return {"up": [[name(k), a, b] for k, a, b in up[:limit]],
+                    "down": [[name(k), a, b] for k, a, b in down[:limit]]}
+
+        new_ports = sorted(((p, n) for p, n in port_sources[day].items()
+                            if n >= 2 and p not in port_before and p not in port_sources[prev]),
+                           key=lambda x: -x[1])[:limit]
+        pattern_rows: dict[str, dict[int, tuple[int, int]]] = {}
+        for pid, d, srcs, records in prows:
+            pattern_rows.setdefault(pid, {})[d] = (srcs, records)
+        info = {pid: (kind, label, first) for pid, kind, label, first in seen}
+        new_patterns, pattern_moves = [], []
+        for pid, by_day in pattern_rows.items():
+            if pid not in info:
+                continue
+            kind, label, first = info[pid]
+            today, before = by_day.get(day, (0, 0)), by_day.get(prev, (0, 0))
+            row = {"id": pid, "kind": kind, "label": label, "sources": today[0],
+                   "before": before[0], "first": first}
+            if day * DAY <= first < (day + 1) * DAY and today[0]:
+                new_patterns.append(row)
+            elif today[0] != before[0]:
+                pattern_moves.append(row)
+        new_patterns.sort(key=lambda r: -r["sources"])
+        pattern_moves.sort(key=lambda r: -abs(r["sources"] - r["before"]))
+        returning = ips_on[day] - ips_on[prev]
+        return {
+            "day": day * DAY, "previous": prev * DAY, "baseline_days": baseline_days,
+            "since": (self.started_day or day) * DAY,
+            "sources": [totals[day][0], totals[prev][0]],
+            "records": [totals[day][1], totals[prev][1]],
+            "new_sources": len(ips_on[day] - ips_before),
+            "returning_sources": len(returning & ips_before),
+            "gone_sources": len(ips_on[prev] - ips_on[day]),
+            "new_ports": [[p, n] for p, n in new_ports],
+            "ports": moves(port_sources),
+            "countries": moves(cc),
+            "networks": moves(asn, lambda k: f"AS{k} {org.get(k, '')}".strip()),
+            "new_patterns": new_patterns[:limit],
+            "patterns": pattern_moves[:limit],
+        }
+
     def is_new(self, pid: str, now: float, hours: float) -> bool:
         """First seen in the last ``hours``, and memory goes back further than that."""
         first = self.first_seen.get(pid)

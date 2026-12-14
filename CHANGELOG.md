@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Console, logins and changes:**
+  - usernames and passwords tried against the antennas, when they keep them, with new *Login*
+    and *Wordlist* patterns;
+  - an *only here* filter for sources a single antenna saw;
+  - a *Changes* view comparing each day with the one before.
+
 - **Console, reading payloads:** URLs and download servers read out of payloads ("Points to"),
   a list of well-known exploits and probes with their CVEs, CISA KEV flags, new *Known exploit*
   and *Points to* patterns and a "known exploits only" filter.

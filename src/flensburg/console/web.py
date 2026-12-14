@@ -129,6 +129,8 @@ class ConsoleWeb:
         app.router.add_get("/api/rdns/{ip}", self.rdns)
         app.router.add_get("/api/notes", self.list_notes)
         app.router.add_get("/api/exploits", self.exploits)
+        app.router.add_get("/api/credentials", self.credentials)
+        app.router.add_get("/api/changes", self.changes)
         app.router.add_put("/api/notes/{target}", self.put_note)
         app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
         app.router.add_get("/api/export/ips.txt", self.export_ips)
@@ -486,6 +488,24 @@ class ConsoleWeb:
             return web.json_response(await self.lookups.rdns(request.match_info["ip"]))
         except LookupError_ as exc:
             raise web.HTTPBadRequest(text=str(exc)) from None
+
+    async def credentials(self, request: web.Request) -> web.Response:
+        """Usernames and passwords tried against the antennas in the window."""
+        corr = self._need_correlator()
+        return web.json_response(corr.credentials(self._window(request)))
+
+    async def changes(self, request: web.Request) -> web.Response:
+        """What changed on a day against the day before (``ago=1`` is yesterday)."""
+        if self.memory is None:
+            raise web.HTTPNotFound(text="long memory is switched off")
+        try:
+            ago = int(request.query.get("ago", "1"))
+        except ValueError:
+            raise web.HTTPBadRequest(text="ago is a number of days") from None
+        if not 0 <= ago <= 400:
+            raise web.HTTPBadRequest(text="ago is between 0 and 400")
+        day = int(time.time() // 86400) - ago
+        return web.json_response(await asyncio.to_thread(self.memory.changes, day))
 
     async def exploits(self, request: web.Request) -> web.Response:
         """The known-exploit list, with what the CISA catalogue says about each CVE."""
