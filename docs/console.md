@@ -75,7 +75,34 @@ The console keeps, for the last `history.hours`, what every source did and which
 alike. Two places show it.
 
 **Source profile.** Click a point on the map, a line in the live list or a member of a pattern.
-The profile shows:
+The profile is split in tabs:
+
+| Tab | What it holds |
+|---|---|
+| Overview | the record you clicked and why it stands out, the bot family and techniques, the key facts, "What this means" |
+| Activity | timeline, the last weeks, ports, last records |
+| Content | shell sessions with a replay, exploits and where payloads point, logins, protocol dissection, payloads |
+| Relations | patterns, the most similar sources, the same /24, the shared-infrastructure graph |
+| Network | routing facts (RIPEstat), on request |
+| Look it up | links to other services, Shodan InternetDB |
+| Notes | your label and note |
+
+- **Bot family and techniques.** Rules written by hand from well-documented habits, matched on
+  the commands of shell sessions and payloads: the Mirai, Gafgyt, Mozi, Hajime, Kaiten
+  families and cryptominers, and techniques such as multi-architecture droppers, binaries
+  written with `echo -ne`, planted SSH keys, wiped history and killed rivals. Each comes with
+  the piece of text that matched. They are tags (`family:…`, `technique:…`) like the others,
+  and a family adds a point to the interest level (🧬).
+- **Replay.** A shell session plays again in a small terminal, with the real pauses between
+  commands (at most four seconds each, faster with ×4 and ×16) and what the shell answered.
+  Older antennas do not send the timing; then each line takes half a second.
+- **Most similar sources.** The ten sources closest to this one by ports, patterns, tags, TCP
+  fingerprint and network, with the reasons. Useful when a source belongs to no pattern.
+- **Shared infrastructure.** A graph of the download servers (squares) and command scripts
+  (diamonds) this source shares with others, two steps out, up to 80 nodes. Click a source to
+  open it, a server or script to open its pattern. Nothing is contacted.
+
+The tabs show:
 
 - **Activity:**
   - when the source was first and last seen, and for how long;

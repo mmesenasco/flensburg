@@ -399,3 +399,33 @@ h2.sub { font-size: 14px; margin: 18px 0 4px; }
 .live-bar.wrap { flex-wrap: wrap; }
 .btn[aria-pressed="true"] { border-color: var(--text-2); }
 .alert.listed_digest b { color: var(--text-2); }
+/* --- profile tabs ------------------------------------------------------------------------ */
+.ptabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 4px 0 10px; flex-wrap: wrap; }
+.ptabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-2); padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.ptabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+.ptabs button:hover { color: var(--text); }
+.ptabs .n { font-size: 11px; color: var(--text-3); margin-left: 2px; }
+#detail .ptab { min-height: 320px; }
+.why-line { margin: 4px 0 8px; padding: 6px 8px; border-left: 2px solid var(--line); color: var(--text-2); }
+.why-line.hot { border-left-color: var(--unlisted); color: var(--text); }
+details.raw summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
+.families { list-style: none; padding: 0; margin: 0; }
+.families li { padding: 6px 8px; margin-bottom: 6px; border: 1px solid var(--line); border-left: 3px solid var(--listed); }
+.families li.technique { border-left-color: var(--unlisted); }
+.families p { margin: 2px 0; color: var(--text-2); font-size: 12px; }
+.families code { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.similar .why-small { display: block; font-size: 11px; color: var(--text-3); }
+.infra { width: 100%; display: block; border: 1px solid var(--line); background: #0f1215; }
+.infra-edge { stroke: #3a434c; stroke-width: 1; }
+.infra-node { cursor: pointer; }
+.infra-node text { fill: var(--text-2); font-size: 11px; font-family: var(--mono); }
+.infra-src.listed { fill: var(--listed); }
+.infra-src.unlisted { fill: var(--unlisted); }
+.infra-src.research { fill: var(--research, #8a949e); }
+.infra-src.root { stroke: #fff; stroke-width: 2; }
+.infra-hub { fill: #c7d2dc; }
+.infra-hub.commands { fill: #9ab8d8; }
+.infra-empty { fill: var(--text-3); font-size: 12px; }
+.replay { margin: 4px 0; }
+.replay select { font-size: 11px; }
+pre.term { background: #050607; color: #d6f5d6; font-family: var(--mono); font-size: 12px; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--line); }

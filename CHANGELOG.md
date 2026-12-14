@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Antenna, shell:** `session` records keep when each command came (`times_ms`) and the start of
+  each answer (`replies`), for a replay.
+- **Console, source profile in tabs:** Overview, Activity, Content, Relations, Network, Look it
+  up, Notes.
+- **Console, bot families:** Mirai, Gafgyt, Mozi, Hajime, Kaiten and miners, and techniques
+  (multi-architecture dropper, echo loader, SSH key, wiped tracks, killed rivals), from the
+  commands sent, with the evidence; `family:` and `technique:` tags.
+- **Console, relations:** the most similar sources, with reasons, and a graph of shared download
+  servers and command scripts.
+- **Console, replay** of shell sessions with their real timing.
+
 - **Console, audio:** no more background hiss; past 25 notes a second only records at interest
   level 2 or more still play.
 

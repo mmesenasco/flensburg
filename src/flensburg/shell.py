@@ -41,6 +41,7 @@ NEGOTIATION = bytes([IAC, WILL, ECHO, IAC, WILL, SGA, IAC, DO, SGA])
 
 MAX_LINE = 4096
 MAX_COMMAND_TEXT = 300
+REPLY_TEXT = 240  # bytes of each answer kept for the replay
 
 APPLETS = frozenset((
     "ash", "awk", "basename", "busybox", "cat", "cd", "chmod", "chown", "cp", "cut", "date", "dd",
@@ -119,6 +120,8 @@ class Session:
         self.cfg = cfg
         self.cwd = "/"
         self.commands: list[str] = []
+        self.times_ms: list[int] = []  # when each command came, from the start of the session
+        self.replies: list[str] = []  # what the shell answered, shortened, for a replay
         self.downloads: list[str] = []
         self.echo_bytes = 0
         self.files: set[str] = set()
@@ -140,14 +143,19 @@ class Session:
                 if m.group(0) not in self.downloads and len(self.downloads) < 20:
                     self.downloads.append(m.group(0))
 
-    def run_line(self, line: str) -> bytes:
+    def run_line(self, line: str, at_ms: int | None = None) -> bytes:
         """Answer one line as BusyBox would (roughly)."""
-        if len(self.commands) < self.cfg.max_commands:
+        keep = len(self.commands) < self.cfg.max_commands
+        if keep:
             self.commands.append(line[:MAX_COMMAND_TEXT])
+            if at_ms is not None:
+                self.times_ms.append(at_ms)
         out = bytearray()
         for part in SPLIT.split(line.strip()):
             if part:
                 out += self.run(part)
+        if keep and at_ms is not None:
+            self.replies.append(out[:REPLY_TEXT].decode("utf-8", "replace"))
         return bytes(out)
 
     def run(self, command: str) -> bytes:
@@ -360,7 +368,8 @@ class Shells:
                         writer.write(session.prompt)
                         await writer.drain()
                         continue
-                    writer.write(session.run_line(line) + session.prompt)
+                    at = int((time.monotonic() - started) * 1000)
+                    writer.write(session.run_line(line, at) + session.prompt)
                     await writer.drain()
                 else:
                     ended = "limit"
@@ -404,6 +413,7 @@ class Shells:
                 "handler": "shell", "protocol": "telnet", "logins": logins,
                 "logged_in": logged_in, "commands": session.commands,
                 "downloads": session.downloads, "echo_bytes": session.echo_bytes,
+                "times_ms": session.times_ms, "replies": session.replies,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
             if raw:
