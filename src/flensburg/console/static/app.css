@@ -284,5 +284,21 @@ canvas.timing { width: 100%; display: block; border: 1px solid var(--line); marg
 #f-exploit { margin-top: 6px; }
 .profile-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 900px) { .profile-grid.three { grid-template-columns: 1fr; } }
-.tops.creds li span:first-child { font-family: ui-monospace, monospace; word-break: break-all; }
+.tops.creds li span:first-child { font-family: var(--mono); word-break: break-all; }
 #changes-day { margin-left: 12px; }
+dialog.profile.wide { width: min(1400px, 96vw); }
+.sql-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; }
+@media (max-width: 900px) { .sql-grid { grid-template-columns: 1fr; } }
+#sql-text { width: 100%; font-family: var(--mono); font-size: 12px; resize: vertical; }
+.schema { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; font-size: 11px; }
+.schema li { padding: 3px 0; cursor: pointer; border-bottom: 1px solid var(--line); }
+.schema li small { color: var(--text-3); }
+.sql-result { max-height: 50vh; overflow: auto; margin-top: 10px; }
+#sql-result { border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
+#sql-result th { position: sticky; top: 0; background: var(--bg-2); text-align: left; }
+#sql-result th, #sql-result td { padding: 3px 8px; border-bottom: 1px solid var(--line); max-width: 480px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sql-result td.link { cursor: pointer; text-decoration: underline; }
+#sql-result td.dim { color: var(--text-3); }
+.hint.bad { color: var(--listed); }
+#sql-examples { margin-left: 12px; }

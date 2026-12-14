@@ -178,6 +178,27 @@ in order, which tends to identify one dictionary, and so one family of bots.
 Days are UTC. The current day is still being counted, and the memory is written once a minute,
 so "today" is a partial picture. `/api/changes?ago=1` returns the same for yesterday.
 
+## Query
+
+*Query* in the top bar runs SQL over the history (`console.db`) and the long memory
+(`memory.db`, as `memory.…`). It is for questions the page has no button for.
+
+Queries run on a separate read-only connection. Only `SELECT` is allowed (with `WITH`, joins
+and SQLite's JSON functions), and nothing can write, attach or change a setting. A query stops
+after 5 seconds and returns at most 1000 rows. Two can run at once.
+
+| Table | What it holds |
+|---|---|
+| `ev` | the records of the history, one column per field: `time`, `ip`, `antenna`, `kind`, `port`, `cc`, `asn`, `org`, `lists`, `exploits`, `points_to`, `logins`, `protocol`, `path`, `user_agent`, `detail` (JSON) and the raw `line` |
+| `events`, `alerts`, `notes` | the tables underneath |
+| `memory.source_days` | one row per source and day, for `memory.days` |
+| `memory.pattern_days`, `memory.patterns_seen` | patterns per day, and when each was first and last seen |
+
+A condition on `ts` (for example `ts > unixepoch() - 3600`) uses the index and keeps
+queries fast. JSON columns are opened with `json_extract` and `json_each`. *Examples…* lists a
+few queries to start from. An `ip` column in the result opens the source profile. Switch the
+console off with `web.sql: false`.
+
 ## Filters
 
 All filters apply to the map, the waterfall, the lists and the counters at once:
@@ -321,6 +342,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `web.users_file` | | optional basic authentication |
 | `web.export_token_file` | | token that opens the address list for firewalls |
 | `web.max_clients` | 16 | browsers at once |
+| `web.sql` | true | read-only SQL from the page (*Query*) |
 | `web.max_rate` | 500 | records per second sent to each browser on average; bursts of 20 seconds pass, what is left after that is counted as skipped |
 | `buffer` | 20000 | records kept in memory for browsers that open later |
 

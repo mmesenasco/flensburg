@@ -36,6 +36,7 @@
     </div>
     <button id="open-creds" class="btn" title="Usernames and passwords tried against the antennas">Logins</button>
     <button id="open-changes" class="btn" title="What changed from one day to the next">Changes</button>
+    <button id="open-sql" class="btn" title="Read-only SQL over the history and the long memory">Query</button>
     <button id="pause" class="btn" aria-pressed="false">Pause</button>
     <button id="ops" class="btn" title="Full-screen view for an operations room">Wall</button>
   </div>
@@ -331,6 +332,21 @@
       <h3>Networks</h3><ol id="changes-networks" class="tops"></ol>
     </section>
   </div>
+</dialog>
+
+<dialog id="sql" class="profile wide"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Query</h2>
+    <select id="sql-examples" aria-label="Examples"><option value="">Examples…</option></select>
+    <span id="sql-state" class="hint"></span></header>
+  <div class="sql-grid">
+    <div>
+      <textarea id="sql-text" rows="7" spellcheck="false" placeholder="SELECT port, count(DISTINCT ip) FROM ev GROUP BY port ORDER BY 2 DESC LIMIT 20"></textarea>
+      <div class="detail-actions"><button id="sql-run" class="btn">Run</button>
+        <span class="hint">Ctrl+Enter runs. Read-only; at most 1000 rows and 5 seconds.</span></div>
+    </div>
+    <aside><h3>Tables</h3><ol id="sql-schema" class="schema"></ol></aside>
+  </div>
+  <div class="sql-result"><table id="sql-result"></table></div>
 </dialog>
 
 <dialog id="view-dialog"><form id="view-form" method="dialog">

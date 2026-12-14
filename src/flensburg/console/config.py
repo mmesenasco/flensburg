@@ -264,6 +264,8 @@ class WebConfig(_Strict):
     # Records sent to a browser per second on average; bursts up to 20 seconds' worth pass
     # through, what is left after that is counted as skipped.
     max_rate: int = Field(500, ge=10, le=10_000)
+    # Read-only SQL over the history and the long memory, from the page (Query).
+    sql: bool = True
 
 
 class ConsoleConfig(_Strict):
