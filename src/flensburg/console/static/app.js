@@ -16,6 +16,20 @@
   const HEADERS = { "X-Requested-With": "flensburg", "Content-Type": "application/json" };
 
   const $ = (id) => document.getElementById(id);
+  // Records per source in the window, for the squelch and for deciding what to play.
+  const ipCount = new Map();
+  const SQUELCH_STEPS = [0, 2, 3, 5, 10, 20, 50, 100, 500];
+  const VOICES = {
+    syn: { wave: "sine", len: 0.03, gain: 0.05 },
+    connect: { wave: "sine", len: 0.06, gain: 0.07 },
+    udp: { wave: "sine", len: 0.025, gain: 0.04 },
+    payload: { wave: "triangle", len: 0.09, gain: 0.11 },
+    decoy: { wave: "square", len: 0.12, gain: 0.05 },
+    tarpit_enter: { wave: "sawtooth", len: 0.22, gain: 0.05, octave: -1 },
+    tarpit_exit: { wave: "sawtooth", len: 0.1, gain: 0.03, octave: -1 },
+  };
+  const audio = { on: false, ctx: null, master: null, hiss: null, tokens: 25, last: 0, noise: 0 };
+
   const state = {
     events: [],           // every event received, oldest first
     paused: false,
@@ -257,6 +271,7 @@
         i.checked = on ? on.has(i.value) : id !== "f-iocfeeds";
       }
     }
+    syncSquelch();
   }
 
   function addCheck(container, value, checked, color) {
@@ -1651,6 +1666,14 @@
         a.y = Math.min(H - 20, Math.max(20, a.y + a.dy / len * Math.min(len, temp)));
       }
     }
+    // Fit the drawing to the canvas, keeping a margin for the labels.
+    const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const scale = Math.min((W - 160) / Math.max(1, x1 - x0), (H - 60) / Math.max(1, y1 - y0), 6);
+    for (const n of nodes) {
+      n.x = W / 2 + (n.x - (x0 + x1) / 2) * scale;
+      n.y = H / 2 + (n.y - (y0 + y1) / 2) * scale;
+    }
     ctx.clearRect(0, 0, W, H);
     for (const e of edges) {
       ctx.strokeStyle = `rgba(154,165,177,${Math.min(0.9, 0.2 + e.w * 0.15)})`;
@@ -2164,6 +2187,10 @@
   function rebuild() {
     const f = state.filters;
     const now = Date.now();
+    ipCount.clear();
+    for (const e of state.events) {
+      if (e.ip && (!f.window || now - e._t <= f.window * 1000)) ipCount.set(e.ip, (ipCount.get(e.ip) || 0) + 1);
+    }
     matching = state.events.filter((e) => matches(e, f, now));
     if (perSource(f)) matching = perSourceFilter(matching, f);
     sources.clear();
@@ -2211,15 +2238,23 @@
       state.lastId = e.id;
       e._t = e.t ? e.t * 1000 : (Date.parse(e.ts) || now);
       state.events.push(e);
+      if (e.ip) ipCount.set(e.ip, (ipCount.get(e.ip) || 0) + 1);
       if (e.k !== "summary" && !rawAntennas.has(e.a)) { rawAntennas.add(e.a); needsRebuild = true; }
       if (now - e._t < 10000) state.rateCount++;
       knowAntenna(e.a);
       for (const n of e.i || []) addCheck($("f-iocfeeds"), n, false);
-      if (perSource(f)) { needsRebuild = true; continue; }
+      if (perSource(f)) {
+        needsRebuild = true;
+        if (audio.on && !state.paused && now - e._t < 5000 && matches(e, f, now) && passesSquelch(e, f)) sound(e);
+        continue;
+      }
       if (matches(e, f, now)) {
         matching.push(e);
         account(e, now);
-        if (!state.paused && now - e._t < 5000) flash(e);
+        if (!state.paused && now - e._t < 5000) {
+          flash(e);
+          if (audio.on) sound(e);
+        }
       }
     }
     if (state.events.length > MAX_EVENTS) {
@@ -2466,6 +2501,132 @@
     } catch (err) {
       toast({ type: "info", title: "Address list URL", detail: url });
     }
+  });
+
+  /* ------------------------------------------------------ squelch and audio */
+
+
+  function passesSquelch(e, f) {
+    const n = ipCount.get(e.ip) || 0;
+    if (f.minn && n < f.minn) return false;
+    if (f.maxn && n > f.maxn) return false;
+    return true;
+  }
+
+  function showSquelch() {
+    const n = SQUELCH_STEPS[+$("squelch").value];
+    const inv = $("squelch-inv").getAttribute("aria-pressed") === "true";
+    $("squelch-v").textContent = n ? `${inv ? "≤" : "≥"}${n}` : "off";
+    $("squelch").classList.toggle("on", n > 0);
+  }
+
+  function setSquelch() {
+    const n = SQUELCH_STEPS[+$("squelch").value];
+    const inv = $("squelch-inv").getAttribute("aria-pressed") === "true";
+    $("f-minn").value = n && !inv ? String(n) : "";
+    $("f-maxn").value = n && inv ? String(n) : "";
+    showSquelch();
+    filtersChanged();
+  }
+
+  // Keep the slider in step when the filters change some other way (hash, views, reset).
+  function syncSquelch() {
+    const minn = +$("f-minn").value || 0, maxn = +$("f-maxn").value || 0;
+    const inv = !minn && maxn > 0;
+    const n = inv ? maxn : minn;
+    const step = SQUELCH_STEPS.indexOf(n);
+    $("squelch").value = String(step >= 0 ? step : 0);
+    $("squelch-inv").setAttribute("aria-pressed", String(inv));
+    showSquelch();
+  }
+
+  $("squelch").addEventListener("input", setSquelch);
+  $("squelch-inv").addEventListener("click", (ev) => {
+    const b = ev.currentTarget;
+    b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+    setSquelch();
+  });
+  for (const id of ["f-minn", "f-maxn"]) $(id).addEventListener("change", syncSquelch);
+
+  function startAudio() {
+    if (audio.ctx) { audio.ctx.resume(); return; }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) { toast({ type: "info", title: "Audio", detail: "This browser has no Web Audio." }); return; }
+    const ctx = new Ctx();
+    const master = ctx.createGain();
+    master.gain.value = +$("audio-vol").value / 100;
+    master.connect(ctx.destination);
+    // Background hiss, louder when more traffic arrives than can be played note by note,
+    // like the noise floor of a receiver.
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 1800;
+    filter.Q.value = 0.6;
+    const hiss = ctx.createGain();
+    hiss.gain.value = 0;
+    noise.connect(filter).connect(hiss).connect(master);
+    noise.start();
+    Object.assign(audio, { ctx, master, hiss });
+    setInterval(() => {
+      if (!audio.ctx) return;
+      audio.noise *= 0.85;
+      audio.hiss.gain.setTargetAtTime(Math.min(0.08, 0.004 + audio.noise), audio.ctx.currentTime, 0.2);
+    }, 100);
+  }
+
+  function portFreq(port) {
+    // Low ports low, high ports high, on a semitone scale from 110 Hz to about 3.5 kHz.
+    const x = Math.log2((port || 0) + 1) / 16;
+    const semis = Math.round(x * 60);
+    return 110 * Math.pow(2, semis / 12);
+  }
+
+  function sound(e) {
+    const ctx = audio.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const now = ctx.currentTime;
+    audio.tokens = Math.min(25, audio.tokens + (now - audio.last) * 25);
+    audio.last = now;
+    if (audio.tokens < 1) { audio.noise += 0.0015; return; }
+    audio.tokens -= 1;
+    const v = VOICES[e.k];
+    if (!v) return;
+    const listed = e.i && e.i.length;
+    let freq = portFreq(e.dp) * (v.octave ? Math.pow(2, v.octave) : 1);
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) pan.pan.value = e.g && typeof e.g.lon === "number" ? Math.max(-1, Math.min(1, e.g.lon / 180)) : 0;
+    const out = pan || audio.master;
+    if (pan) pan.connect(audio.master);
+    const notes = e.ex && e.ex.length ? [freq, freq * 1.5] : [freq];
+    notes.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const start = now + i * 0.07;
+      osc.type = v.wave;
+      osc.frequency.value = f;
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(v.gain * (listed ? 1.6 : 1), start + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + v.len);
+      osc.connect(g).connect(out);
+      osc.start(start);
+      osc.stop(start + v.len + 0.02);
+    });
+  }
+
+  $("audio").addEventListener("click", (ev) => {
+    audio.on = !audio.on;
+    ev.currentTarget.setAttribute("aria-pressed", String(audio.on));
+    if (audio.on) startAudio();
+    else if (audio.ctx) audio.ctx.suspend();
+  });
+  $("audio-vol").addEventListener("input", () => {
+    if (audio.master) audio.master.gain.setTargetAtTime(+$("audio-vol").value / 100, audio.ctx.currentTime, 0.05);
   });
 
   /* -------------------------------------------------------------- stream */

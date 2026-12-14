@@ -342,3 +342,13 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 #abuse input { width: 100%; }
 #abuse-body { width: 100%; font-family: var(--mono); font-size: 12px; }
 #ripe-box { margin: 4px 0 8px; }
+.squelch, .audio { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.squelch input[type=range] { width: 70px; accent-color: var(--text-3); }
+.squelch input.on { accent-color: var(--unlisted); }
+.squelch output { min-width: 34px; color: var(--text-2); }
+.audio input[type=range] { width: 56px; accent-color: var(--text-3); }
+#audio[aria-pressed=true] { color: var(--unlisted); border-color: var(--unlisted); }
+#an-matrix { max-width: 640px; }
+@media (max-width: 1500px) { .squelch label, .audio input[type=range] { display: none; } .squelch input[type=range] { width: 54px; } }
+.tp-table a { color: var(--text-2); }
+#audio[aria-pressed=true] { background: transparent; }

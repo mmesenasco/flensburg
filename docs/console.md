@@ -332,6 +332,26 @@ apart. Those that also sent exploits or logins come last and are marked.
 **Exploits and KEV.** Each known exploit seen here, when it first arrived, and how many days
 after CISA added its CVE to the KEV catalogue.
 
+## Squelch and audio
+
+**Squelch.** The *SQ* slider in the top bar works like a radio's squelch. It hides the sources
+quieter than N records in the window (2, 3, 5, 10, 20, 50, 100 or 500). With ⇅ it works the
+other way round and shows only the quiet ones: the rare, weak signals that the busy scanners
+drown out. It sets the *At least* / *At most* records filters, so it also applies to exports and
+saved views.
+
+**Audio.** *Audio* plays the traffic that passes the filters as it arrives:
+- the pitch follows the destination port, from low ports to high, on a semitone scale;
+- the sound follows the kind of record: a short click for a SYN, a softer tone for a payload,
+  a buzz for a decoy action, a long low note when the tarpit catches someone;
+- known exploits play two notes;
+- sources in IoC lists play louder;
+- left and right follow the source's longitude.
+
+When more arrives than can be played note by note (about 25 per second), the excess becomes a
+hiss, like a receiver's noise floor rising. The browser starts sound only after a click, and the
+volume slider sits next to the button.
+
 ## Tarpit
 
 The *Tarpit* tab answers one question: does the tarpit catch anything? Counting records

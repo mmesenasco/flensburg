@@ -38,6 +38,16 @@
     <button id="open-changes" class="btn" title="What changed from one day to the next">Changes</button>
     <button id="open-analysis" class="btn" title="Campaigns, ports scanned together, rhythm, undeclared scanners, exploits">Analysis</button>
     <button id="open-sql" class="btn" title="Read-only SQL over the history and the long memory">Query</button>
+    <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
+      <label for="squelch">SQ</label>
+      <input id="squelch" type="range" min="0" max="8" step="1" value="0">
+      <output id="squelch-v">off</output>
+      <button id="squelch-inv" class="btn small" aria-pressed="false" title="Invert the squelch">⇅</button>
+    </span>
+    <span class="audio" title="Hear the traffic: pitch follows the port, the sound follows the kind of record, left and right follow the longitude.">
+      <button id="audio" class="btn" aria-pressed="false">Audio</button>
+      <input id="audio-vol" type="range" min="0" max="100" value="40" aria-label="Volume">
+    </span>
     <button id="pause" class="btn" aria-pressed="false">Pause</button>
     <button id="ops" class="btn" title="Full-screen view for an operations room">Wall</button>
   </div>

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Console, squelch and audio:**
+  - a squelch slider (with inversion for weak signals);
+  - live sonification of the traffic: pitch by port, timbre by kind, pan by longitude, and a
+    hiss when traffic overflows.
+
 - **Console, looking further:**
   - links to other services from profiles and networks;
   - RIPEstat routing facts (prefix age, RPKI, MOAS, abuse contact);
