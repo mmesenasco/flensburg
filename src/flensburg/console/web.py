@@ -26,7 +26,8 @@ from .correlate import KINDS, Correlator
 from .filters import FilterError, Filters
 from .hub import Hub
 from .lookup import LookupError_, Lookups
-from .store import Store
+from .memory import LongMemory
+from .store import Store, check_note
 
 BATCH_S = 0.25
 BURST_S = 20
@@ -87,7 +88,8 @@ class ConsoleWeb:
     def __init__(self, hub: Hub, *, title: str, max_clients: int, max_rate: int,
                  users: dict[str, str] | None = None, status: Any = None,
                  store: Store | None = None, lookups: Lookups | None = None,
-                 export_token: str | None = None, correlator: Correlator | None = None) -> None:
+                 export_token: str | None = None, correlator: Correlator | None = None,
+                 memory: LongMemory | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -98,6 +100,7 @@ class ConsoleWeb:
         self.lookups = lookups
         self.export_token = export_token
         self.correlator = correlator
+        self.memory = memory
         self.clients = 0
         self._verified: dict[str, float] = {}
         self._session: aiohttp.ClientSession | None = None
@@ -116,6 +119,9 @@ class ConsoleWeb:
         app.router.add_get("/api/source/{ip}", self.source)
         app.router.add_get("/api/patterns", self.list_patterns)
         app.router.add_get("/api/patterns/{id}", self.pattern)
+        app.router.add_get("/api/rdns/{ip}", self.rdns)
+        app.router.add_get("/api/notes", self.list_notes)
+        app.router.add_put("/api/notes/{target}", self.put_note)
         app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
         app.router.add_get("/api/export/ips.txt", self.export_ips)
         app.router.add_static("/static/", STATIC, show_index=False)
@@ -186,7 +192,9 @@ class ConsoleWeb:
         body.update({"version": __version__, "title": self.title, "clients": self.clients,
                      "total": self.hub.total, "buffered": len(self.hub.buffer),
                      "max_rate": self.max_rate, "export_token": self.export_token is not None,
-                     "lookups": bool(self.lookups and self.lookups.cfg.internetdb)})
+                     "lookups": bool(self.lookups and self.lookups.cfg.internetdb),
+                     "rdns": bool(self.lookups and self.lookups.cfg.rdns),
+                     "memory": self.memory is not None})
         return web.json_response(body)
 
     # -- live stream ----------------------------------------------------------------------
@@ -344,10 +352,17 @@ class ConsoleWeb:
             records = await asyncio.to_thread(self.store.records_of, ip, SOURCE_RECORDS)
         else:
             records = [ln for ln in self.hub.buffer if f'"ip":"{ip}"' in ln][-SOURCE_RECORDS:]
-        if profile is None and not records:
+        history = None
+        if self.memory is not None:
+            history = await asyncio.to_thread(self.memory.source_history, ip)
+            if not history["days"]:
+                history = None
+        if profile is None and not records and history is None:
             raise web.HTTPNotFound(text="this source is not in the history")
+        extra = {"history": history, "note": self._note(f"ip:{ip}")}
         body = ('{"profile":' + json.dumps(profile, separators=(",", ":"))
-                + ',"records":[' + ",".join(records) + "]}")
+                + ',"records":[' + ",".join(records) + "],"
+                + json.dumps(extra, separators=(",", ":"))[1:])
         return web.Response(text=body, content_type="application/json")
 
     async def list_patterns(self, request: web.Request) -> web.Response:
@@ -359,17 +374,71 @@ class ConsoleWeb:
             min_sources = max(1, int(request.query.get("min", "2")))
         except ValueError:
             raise web.HTTPBadRequest(text="min is an integer") from None
-        rows = await asyncio.to_thread(corr.list_patterns, kind, self._window(request),
-                                       min_sources)
+        # On the event loop: the correlation is fed there and must not change underneath.
+        rows = corr.list_patterns(kind, self._window(request), min_sources)
+        now = time.time()
+        labels = self.store.labels() if self.store is not None else {}
+        for row in rows:
+            if self.memory is not None:
+                row["first_seen"] = self.memory.first_seen.get(row["id"])
+                row["new"] = self.memory.is_new(row["id"], now, self.memory.cfg.new_hours)
+            row["label_tag"] = labels.get(f"pattern:{row['id']}", "")
+        if request.query.get("sort") == "new":
+            rows.sort(key=lambda r: -(r.get("first_seen") or 0))
         return web.json_response(rows)
 
     async def pattern(self, request: web.Request) -> web.Response:
         corr = self._need_correlator()
-        found = await asyncio.to_thread(corr.pattern, request.match_info["id"],
-                                        self._window(request))
+        pid = request.match_info["id"]
+        found = corr.pattern(pid, self._window(request))
+        history = None
+        if self.memory is not None:
+            history = await asyncio.to_thread(self.memory.pattern_history, pid)
         if found is None:
-            raise web.HTTPNotFound(text="no such pattern in this window")
+            if not history or not history["days"]:
+                raise web.HTTPNotFound(text="no such pattern in this window")
+            found = {"id": pid, "members": [], "sources": 0, "records": 0, "label": "",
+                     "countries": [], "networks": []}
+        found["history"] = history
+        found["note"] = self._note(f"pattern:{pid}")
+        if self.memory is not None and found["members"]:
+            days = await asyncio.to_thread(self.memory.source_days,
+                                           [m["ip"] for m in found["members"]])
+            for m in found["members"]:
+                m["days"] = days.get(m["ip"], 0)
         return web.json_response(found)
+
+    async def rdns(self, request: web.Request) -> web.Response:
+        if self.lookups is None:
+            raise web.HTTPNotFound(text="lookups are switched off")
+        try:
+            return web.json_response(await self.lookups.rdns(request.match_info["ip"]))
+        except LookupError_ as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+
+    # -- notes and labels -----------------------------------------------------------------
+
+    async def list_notes(self, request: web.Request) -> web.Response:
+        return web.json_response(self._need_store().notes())
+
+    async def put_note(self, request: web.Request) -> web.Response:
+        store = self._need_store()
+        target = request.match_info["target"]
+        try:
+            body = await request.json()
+            label, note = body.get("label", ""), body.get("note", "")
+            if not isinstance(label, str) or not isinstance(note, str):
+                raise TypeError("label and note are text")
+            check_note(target, label.strip(), note)
+            store.save_note(target, label, note)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc) or "expected {\"label\", \"note\"}") from None
+        return web.json_response(store.notes().get(target, {}))
+
+    def _note(self, target: str) -> dict | None:
+        if self.store is None:
+            return None
+        return self.store.notes().get(target)
 
     # -- exports --------------------------------------------------------------------------
 
@@ -383,9 +452,13 @@ class ConsoleWeb:
                 raise web.HTTPNotFound(text="no such view")
             query = {**_parse_query(stored), **query}
         try:
-            return Filters.from_query(query)
+            f = Filters.from_query(query)
         except FilterError as exc:
             raise web.HTTPBadRequest(text=str(exc)) from None
+        if f.label is not None and self.store is not None:
+            f.labels = {t[3:]: lab for t, lab in self.store.labels().items()
+                        if t.startswith("ip:")}
+        return f
 
     def _batches(self, f: Filters):
         if self.store is not None and self.store.cfg.enabled:
@@ -411,12 +484,20 @@ class ConsoleWeb:
             "Content-Disposition": f'attachment; filename="flensburg-{stamp}.csv"'})
 
     async def export_ips(self, request: web.Request) -> web.Response:
-        f = self._filters(request)
         try:
             min_events = int(request.query.get("min", "1"))
         except ValueError:
             raise web.HTTPBadRequest(text="min is an integer") from None
-        sources = await asyncio.to_thread(lambda: f.sources(self._batches(f)))
+        pid = request.query.get("pattern")
+        if pid is not None:
+            # Every member of a pattern, over the window (24 hours unless w says otherwise).
+            found = self._need_correlator().pattern(pid, self._window(request), limit=100_000)
+            if found is None:
+                raise web.HTTPNotFound(text="no such pattern in this window")
+            sources = {m["ip"]: {"n": m["n"]} for m in found["members"]}
+        else:
+            f = self._filters(request)
+            sources = await asyncio.to_thread(lambda: f.sources(self._batches(f)))
         ips = sorted((ip for ip, s in sources.items() if s["n"] >= min_events),
                      key=lambda ip: (-sources[ip]["n"], ip))
         head = (f"# flensburg console address list, {len(ips)} sources, "

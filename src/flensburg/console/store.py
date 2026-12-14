@@ -19,6 +19,10 @@ from pathlib import Path
 from .config import HistoryConfig
 
 VIEW_NAME = re.compile(r"^[\w .,()+-]{1,60}$")
+LABEL = re.compile(r"^[\w .:/+-]{0,40}$")
+NOTE_TARGET = re.compile(r"^(ip:[0-9a-fA-F.:]{2,45}|pattern:[0-9a-f]{16})$")
+MAX_NOTE = 4000
+MAX_NOTES = 20_000
 MAX_VIEWS = 200
 MAX_QUERY = 16_000
 
@@ -29,6 +33,8 @@ CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE TABLE IF NOT EXISTS cursors (antenna TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS views (name TEXT PRIMARY KEY, query TEXT NOT NULL, updated REAL);
+CREATE TABLE IF NOT EXISTS notes (target TEXT PRIMARY KEY, label TEXT NOT NULL, note TEXT NOT NULL,
+                                  updated REAL NOT NULL);
 """
 
 
@@ -189,6 +195,30 @@ class Store:
             self.db.execute("INSERT OR REPLACE INTO views VALUES (?, ?, ?)",
                             (name, query, time.time()))
 
+    # -- notes and labels -----------------------------------------------------------------
+
+    def notes(self) -> dict[str, dict]:
+        with self.lock:
+            rows = self.db.execute("SELECT target, label, note, updated FROM notes").fetchall()
+        return {t: {"label": lab, "note": n, "updated": u} for t, lab, n, u in rows}
+
+    def labels(self) -> dict[str, str]:
+        with self.lock:
+            return dict(self.db.execute("SELECT target, label FROM notes WHERE label != ''"))
+
+    def save_note(self, target: str, label: str, note: str) -> None:
+        check_note(target, label, note)
+        with self.lock:
+            if not label and not note:
+                self.db.execute("DELETE FROM notes WHERE target = ?", (target,))
+                return
+            exists = self.db.execute("SELECT 1 FROM notes WHERE target = ?", (target,)).fetchone()
+            count = self.db.execute("SELECT count(*) FROM notes").fetchone()[0]
+            if not exists and count >= MAX_NOTES:
+                raise ValueError(f"at most {MAX_NOTES} notes")
+            self.db.execute("INSERT OR REPLACE INTO notes VALUES (?, ?, ?, ?)",
+                            (target, label.strip(), note, time.time()))
+
     def delete_view(self, name: str) -> bool:
         with self.lock:
             return self.db.execute("DELETE FROM views WHERE name = ?", (name,)).rowcount > 0
@@ -208,3 +238,12 @@ async def run_store(store: Store) -> None:
         with contextlib.suppress(sqlite3.Error):
             store.flush()
 
+
+
+def check_note(target: str, label: str, note: str) -> None:
+    if not NOTE_TARGET.match(target):
+        raise ValueError("notes are for ip:<address> or pattern:<id>")
+    if not LABEL.match(label):
+        raise ValueError("labels: up to 40 letters, digits, spaces and . : / + -")
+    if len(note) > MAX_NOTE:
+        raise ValueError(f"notes are limited to {MAX_NOTE} characters")

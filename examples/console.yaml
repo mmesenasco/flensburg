@@ -45,6 +45,7 @@ research:
 # Shodan InternetDB, asked only when you open a record (free for non-commercial use).
 lookup:
   internetdb: true
+  rdns: true
 
 # Records kept on disk for restarts, exports and address lists.
 history:
@@ -55,6 +56,11 @@ history:
 correlation:
   enabled: true
   max_sources: 50000
+
+# One line per source and pattern per day, kept for weeks (memory.db).
+memory:
+  days: 30
+  new_pattern_alert: 10
 
 alerts:
   enabled: true

@@ -86,6 +86,16 @@ class Filters:
     research: str = "show"
     min_score: int = 0
     multi: bool = False
+    min_n: int = 0
+    max_n: int = 0
+    label: str | None = None
+    # Labels of sources ("ip" -> label), set by the caller when the label filter is used.
+    labels: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def per_source(self) -> bool:
+        """Filters that need every matching record of a source before deciding."""
+        return self.multi or bool(self.min_n) or bool(self.max_n)
 
     @classmethod
     def from_query(cls, q: Mapping[str, str]) -> Filters:
@@ -95,8 +105,14 @@ class Filters:
                 f.window = max(0, int(q["w"]))
             if "sc" in q:
                 f.min_score = max(0, int(q["sc"]))
+            if "minn" in q:
+                f.min_n = max(0, int(q["minn"]))
+            if "maxn" in q:
+                f.max_n = max(0, int(q["maxn"]))
         except ValueError:
-            raise FilterError("w and sc are integers") from None
+            raise FilterError("w, sc, minn and maxn are integers") from None
+        if q.get("lab"):
+            f.label = q["lab"].strip().lower()
         if "k" in q:
             f.kinds = set(_list(q["k"]))
         if "p" in q:
@@ -187,6 +203,12 @@ class Filters:
             return False
         if self.data and e.get("k") not in ("payload", "decoy"):
             return False
+        if self.label is not None:
+            label = self.labels.get(ip, "").lower()
+            if self.label == "*" and not label or self.label == "-" and label:
+                return False
+            if self.label not in ("*", "-") and label != self.label:
+                return False
         if self.text or self.regex:
             blob = (str(e.get("x", "")) + " "
                     + json.dumps(e.get("d") or {}, separators=(",", ":"),
@@ -219,13 +241,24 @@ class Filters:
         """The last ``limit`` matching records from batches of JSON lines (oldest first)."""
         kept: deque[dict] = deque(maxlen=limit)
         seen: dict[str, set] = {}
+        counts: dict[str, int] = {}
         for e in self.iter_matching(batches, now):
             kept.append(e)
             if self.multi:
                 seen.setdefault(e["ip"], set()).add(e["a"])
-        if self.multi:
-            return [e for e in kept if len(seen[e["ip"]]) > 1]
-        return list(kept)
+            if self.min_n or self.max_n:
+                counts[e["ip"]] = counts.get(e["ip"], 0) + 1
+        if not self.per_source:
+            return list(kept)
+        return [e for e in kept if self._keep(e["ip"], seen, counts)]
+
+    def _keep(self, ip: str, seen: dict[str, set], counts: dict[str, int]) -> bool:
+        if self.multi and len(seen.get(ip, ())) < 2:
+            return False
+        n = counts.get(ip, 0)
+        if self.min_n and n < self.min_n:
+            return False
+        return not (self.max_n and n > self.max_n)
 
     def sources(self, batches: Iterable[list[str]], now: float | None = None) -> dict[str, dict]:
         """Matching sources with their number of records, antennas, lists and last time."""
@@ -238,6 +271,7 @@ class Filters:
             s["a"].add(e["a"])
             s["i"].update(e.get("i") or ())
             s["t"] = max(s["t"], float(e.get("t", 0)))
-        if self.multi:
-            out = {ip: s for ip, s in out.items() if len(s["a"]) > 1}
+        if self.per_source:
+            out = {ip: s for ip, s in out.items()
+                   if self._keep(ip, {ip: s["a"]}, {ip: s["n"]})}
         return out

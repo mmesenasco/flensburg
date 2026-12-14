@@ -190,6 +190,8 @@ class LookupConfig(_Strict):
     # Shodan InternetDB: open ports, tags and known vulnerabilities of an address. No key; free
     # for non-commercial use under Shodan's terms.
     internetdb: bool = True
+    # Reverse DNS (PTR) of a source, checked forward, through the console's own resolver.
+    rdns: bool = True
     cache_size: int = Field(4096, ge=16, le=100_000)
     cache_h: float = Field(12, ge=0.1, le=168)
     per_minute: int = Field(30, ge=1, le=600)
@@ -217,6 +219,18 @@ class AlertConfig(_Strict):
     # No alerts during the first minutes, while the console learns what is normal.
     warmup_min: int = Field(60, ge=0, le=24 * 60)
     keep: int = Field(500, ge=10, le=10_000)
+
+
+class MemoryConfig(_Strict):
+    """Long memory: one line per source and per pattern per day (``memory.db``)."""
+
+    enabled: bool = True
+    days: int = Field(30, ge=2, le=3650)
+    max_mb: int = Field(300, ge=16, le=100_000)
+    # A pattern counts as new when first seen within these hours.
+    new_hours: float = Field(24, ge=1, le=24 * 30)
+    # Alert when a new pattern reaches this many sources (0: never).
+    new_pattern_alert: int = Field(10, ge=0, le=1_000_000)
 
 
 class CorrelationConfig(_Strict):
@@ -255,6 +269,7 @@ class ConsoleConfig(_Strict):
     history: HistoryConfig = HistoryConfig()
     alerts: AlertConfig = AlertConfig()
     correlation: CorrelationConfig = CorrelationConfig()
+    memory: MemoryConfig = MemoryConfig()
     web: WebConfig = WebConfig()
     data_dir: Path = Path("/var/lib/flensburg-console")
     # Enriched records kept in memory for browsers that connect later.

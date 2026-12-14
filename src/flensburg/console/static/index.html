@@ -73,6 +73,19 @@
       <label>Score at least <input id="f-score" type="number" min="0" max="20" step="1" placeholder="0"></label>
     </fieldset>
 
+    <fieldset><legend>Activity per source</legend>
+      <label>At least <input id="f-minn" type="number" min="0" step="1" placeholder="0"> records</label>
+      <label>At most <input id="f-maxn" type="number" min="0" step="1" placeholder="any"> records</label>
+    </fieldset>
+
+    <fieldset><legend>Your labels</legend>
+      <select id="f-label">
+        <option value="">Any source</option>
+        <option value="*">Only labelled sources</option>
+        <option value="-">Only sources without a label</option>
+      </select>
+    </fieldset>
+
     <fieldset><legend>Research scanners</legend>
       <select id="f-research">
         <option value="show">Show them</option>
@@ -154,6 +167,10 @@
         <button data-kind="decoy" aria-pressed="false">Decoy</button>
         <button data-kind="ports" aria-pressed="false">Port set</button>
       </div>
+      <div class="seg small" role="group" aria-label="Order">
+        <button data-sort="size" aria-pressed="true">Largest</button>
+        <button data-sort="new" aria-pressed="false">Newest</button>
+      </div>
       <p class="hint" id="patterns-hint">Sources that behave the same, over the selected window.</p>
       <ol id="patterns" class="patterns"></ol>
     </div>
@@ -181,6 +198,11 @@
     <section>
       <h3>Activity</h3>
       <canvas id="profile-timeline" height="70"></canvas>
+      <div id="profile-days-box" hidden>
+        <h3>Over the last weeks</h3>
+        <div id="profile-days" class="days"></div>
+        <p class="hint" id="profile-days-note"></p>
+      </div>
       <dl id="profile-activity" class="kv"></dl>
       <h3>Ports</h3>
       <ol id="profile-ports" class="tops"></ol>
@@ -188,6 +210,12 @@
       <ol id="profile-payloads" class="samples"></ol>
     </section>
     <section>
+      <h3>Your note</h3>
+      <form id="profile-note" class="note-form">
+        <input id="profile-label" maxlength="40" placeholder="label, e.g. telnet botnet" spellcheck="false">
+        <textarea id="profile-text" rows="3" maxlength="4000" placeholder="What you found out about this source"></textarea>
+        <button class="btn" type="submit">Save note</button> <span class="hint" id="profile-note-state"></span>
+      </form>
       <h3>Patterns it belongs to</h3>
       <ol id="profile-patterns" class="tops"></ol>
       <h3>Same /24 (or /48)</h3>

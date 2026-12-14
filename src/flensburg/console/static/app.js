@@ -28,6 +28,7 @@
     alerts: [],
     unseenAlerts: 0,
     status: null,
+    notes: {},           // "ip:<addr>" or "pattern:<id>" -> {label, note}
   };
 
   /* ---------------------------------------------------------------- filters */
@@ -121,7 +122,15 @@
       text: re ? null : text.toLowerCase(),
       re,
       payload: $("f-payload").checked,
+      minn: +$("f-minn").value || 0,
+      maxn: +$("f-maxn").value || 0,
+      label: $("f-label").value,
     };
+  }
+
+  function labelOf(ip) {
+    const n = state.notes["ip:" + ip];
+    return n ? n.label : "";
   }
 
   function eventPorts(e) {
@@ -164,6 +173,10 @@
     if (f.asn.size && !f.asn.has(asn)) return false;
     if (f.noasn.size && f.noasn.has(asn)) return false;
     if (f.payload && e.k !== "payload" && e.k !== "decoy") return false;
+    if (f.label) {
+      const lab = labelOf(e.ip).toLowerCase();
+      if (f.label === "*" ? !lab : f.label === "-" ? lab : lab !== f.label.toLowerCase()) return false;
+    }
     if (f.text || f.re) {
       if (e._s === undefined) e._s = (e.x + " " + JSON.stringify(e.d)).toLowerCase();
       if (f.re ? !f.re.test(e._s) : !e._s.includes(f.text)) return false;
@@ -184,6 +197,9 @@
     if (+$("f-score").value) q.set("sc", String(+$("f-score").value));
     if ($("f-payload").checked) q.set("data", "1");
     if ($("f-multi").checked) q.set("multi", "1");
+    if (+$("f-minn").value) q.set("minn", String(+$("f-minn").value));
+    if (+$("f-maxn").value) q.set("maxn", String(+$("f-maxn").value));
+    if ($("f-label").value) q.set("lab", $("f-label").value);
     for (const id of TEXT_FIELDS) if ($(id).value.trim()) q.set(id.slice(2), $(id).value.trim());
     for (const [id, key] of CHECK_GROUPS) {
       const all = $(id).querySelectorAll("input");
@@ -208,6 +224,11 @@
     $("f-score").value = q.get("sc") || "";
     $("f-payload").checked = q.get("data") === "1";
     $("f-multi").checked = q.get("multi") === "1";
+    $("f-minn").value = q.get("minn") || "";
+    $("f-maxn").value = q.get("maxn") || "";
+    const lab = q.get("lab") || "";
+    if (lab && ![...$("f-label").options].some((o) => o.value === lab)) $("f-label").append(new Option(lab, lab));
+    $("f-label").value = lab;
     for (const id of TEXT_FIELDS) $(id).value = q.get(id.slice(2)) || "";
     for (const [id, key] of CHECK_GROUPS) {
       const on = q.has(key) ? new Set(q.get(key).split(",")) : null;
@@ -354,7 +375,8 @@
     const score = s.sc ? `IoC score ${s.sc}` : "";
     const rs = s.rs ? `research scanner: ${s.rs}` : "";
     const ant = `seen by ${[...s.antennas].join(", ")}`;
-    return [s.ip, place, net, `${s.n} events`, ioc, score, rs, ant].filter(Boolean).map(escapeHtml).join("<br>");
+    const lab = labelOf(s.ip) ? `your label: ${labelOf(s.ip)}` : "";
+    return [s.ip, lab, place, net, `${s.n} events`, ioc, score, rs, ant].filter(Boolean).map(escapeHtml).join("<br>");
   }
 
   function fade(age, windowMs) {
@@ -550,6 +572,18 @@
     return c;
   }
 
+  function tdSource(e) {
+    const c = td(e.ip, "src " + (e.i ? "listed" : e.rs ? "research" : "unlisted"));
+    const lab = labelOf(e.ip);
+    if (lab) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = lab;
+      c.append(" ", tag);
+    }
+    return c;
+  }
+
   function renderList(list) {
     const body = $("events");
     const frag = document.createDocumentFragment();
@@ -567,7 +601,7 @@
       tr.append(
         ant,
         td(timeOf(e._t), "dim"),
-        td(e.ip, "src " + (e.i ? "listed" : e.rs ? "research" : "unlisted")),
+        tdSource(e),
         td(ports.length === 1 ? ports[0] : ports.length ? ports.length + " ports" : "", ""),
         td(e.k, "dim"),
         td(e.x || (e.rs ? e.rs : e.g ? e.g.cc || "" : ""), ""),
@@ -727,11 +761,48 @@
     ctx.fillText(end, w - ctx.measureText(end).width - 2, h - 2);
   }
 
+  function drawDays(box, days, since, onDay) {
+    box.replaceChildren();
+    if (!days.length) return;
+    const end = Math.floor(Date.now() / 86400000);
+    const start = Math.max(Math.floor(since / 86400), end - 59);
+    const byDay = new Map(days.map((d) => [Math.floor(d.day / 86400), d]));
+    let max = 1;
+    for (const d of days) max = Math.max(max, d.n !== undefined ? d.n : d.sources);
+    for (let day = start; day <= end; day++) {
+      const d = byDay.get(day);
+      const cell = document.createElement("span");
+      cell.className = "day" + (d ? (d.listed && d.listed.length ? " listed" : " on") : "");
+      const v = d ? (d.n !== undefined ? d.n : d.sources) : 0;
+      if (d) cell.style.setProperty("--h", Math.max(15, Math.log2(1 + v) / Math.log2(1 + max) * 100) + "%");
+      const date = new Date(day * 86400000).toLocaleDateString([], { day: "numeric", month: "short" });
+      cell.title = d ? `${date}: ${v.toLocaleString()} ${d.n !== undefined ? "records" : "sources"}` +
+        (d.ports ? ` · ports ${d.ports.map((p) => p[0]).join(", ")}` : "") : `${date}: not seen`;
+      if (d && onDay) cell.addEventListener("click", () => onDay(d));
+      box.append(cell);
+    }
+  }
+
+  function noteForm(target) {
+    const n = state.notes[target] || { label: "", note: "" };
+    $("profile-label").value = n.label;
+    $("profile-text").value = n.note;
+    $("profile-note-state").textContent = n.updated ? `last saved ${new Date(n.updated * 1000).toLocaleString([], { hour12: false })}` : "";
+    $("profile-note").dataset.target = target;
+  }
+
+  $("profile-note").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveNote(ev.target.dataset.target, $("profile-label").value.trim(), $("profile-text").value, $("profile-note-state"));
+  });
+
   async function openProfile(ip, clicked) {
     if (!clicked) {
       detailEvent = { ip };
       $("detail-record").hidden = true;
     }
+    noteForm("ip:" + ip);
+    $("profile-days-box").hidden = true;
     $("detail-title").textContent = ip;
     const badges = $("profile-badges");
     badges.replaceChildren(badge("loading…", "dim"));
@@ -752,6 +823,22 @@
     const p = data.profile || {};
     const records = data.records || [];
     const last = records[records.length - 1] || clicked || {};
+    const hist = data.history;
+    if (hist && hist.days.length) {
+      $("profile-days-box").hidden = false;
+      drawDays($("profile-days"), hist.days, hist.since, null);
+      const since = new Date(hist.since * 1000).toLocaleDateString();
+      $("profile-days-note").textContent = `Seen on ${hist.active_days} day${hist.active_days > 1 ? "s" : ""} since ${since}` +
+        `, ${hist.records.toLocaleString()} records; first ever ${new Date(hist.first * 1000).toLocaleString([], { hour12: false })}.`;
+    }
+    if (state.status && state.status.rdns) {
+      fetch("/api/rdns/" + encodeURIComponent(ip)).then((r) => r.ok ? r.json() : null).then((d) => {
+        if (!d || detailEvent.ip !== ip) return;
+        const b = badge(d.name ? `${d.name}${d.confirmed ? " ✓" : " (not confirmed)"}` : "no reverse DNS", d.name ? "" : "dim");
+        b.title = d.name ? (d.confirmed ? "PTR name, which resolves back to this address" : "PTR name, which does not resolve back to this address: anyone can set it") : "";
+        $("profile-badges").prepend(b);
+      }).catch(() => {});
+    }
 
     badges.replaceChildren();
     const g = last.g || {};
@@ -860,6 +947,7 @@
 
   const KIND_LABELS = { tcp: "TCP", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
+  let patternSort = "size";
   let openPattern = null;
 
   function windowSeconds() {
@@ -871,7 +959,7 @@
     const list = $("patterns");
     let rows;
     try {
-      const r = await fetch(`/api/patterns?kind=${patternKind}&w=${windowSeconds()}`);
+      const r = await fetch(`/api/patterns?kind=${patternKind}&w=${windowSeconds()}&sort=${patternSort}`);
       if (!r.ok) { $("patterns-hint").textContent = await r.text(); list.replaceChildren(); return; }
       rows = await r.json();
     } catch (err) { return; }
@@ -886,6 +974,8 @@
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = row.label;
+      if (row.new) label.prepend(badge("new", "new"), " ");
+      if (row.label_tag) label.append(" ", Object.assign(document.createElement("span"), { className: "tag", textContent: row.label_tag }));
       const n = document.createElement("span");
       n.className = "n";
       n.textContent = `${row.sources} src`;
@@ -905,7 +995,7 @@
 
   async function showPattern(kind, id) {
     patternKind = kind;
-    for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+    for (const b of document.querySelectorAll(".seg button[data-kind]")) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
     selectTab("patterns");
     openPattern = id;
     await loadPatterns();
@@ -934,16 +1024,48 @@
     const members = document.createElement("ol");
     members.className = "tops";
     members.replaceChildren(...p.members.slice(0, 40).map((m) =>
-      li(`${m.ip} ${m.cc || ""}${m.listed.length ? " · listed" : ""}${m.research ? " · " + m.research : ""}`, m.n,
+      li(`${m.ip} ${m.cc || ""}${m.listed.length ? " · listed" : ""}${m.research ? " · " + m.research : ""}${m.days > 1 ? ` · ${m.days} days` : ""}${labelOf(m.ip) ? " · " + labelOf(m.ip) : ""}`, m.n,
          (ev) => { ev.stopPropagation(); openProfile(m.ip); }, m.listed.length ? "listed" : "")));
     if (p.activity && p.activity.length) {
       const canvas = document.createElement("canvas");
       canvas.className = "pattern-activity";
       canvas.height = 40;
-      box.append(canvas);
+      box.append(Object.assign(document.createElement("p"), { className: "meta", textContent: "Records in ten-minute steps" }), canvas);
       requestAnimationFrame(() => drawActivity(canvas, p.activity, p.bucket_s));
     }
-    box.append(info, actions, members);
+    const copy = document.createElement("button");
+    copy.className = "btn";
+    copy.textContent = "Copy address list URL";
+    copy.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      let url = `${location.origin}/api/export/ips.txt?pattern=${id}&w=${windowSeconds()}`;
+      if (state.status && state.status.export_token) url += "&token=YOUR-TOKEN";
+      try { await navigator.clipboard.writeText(url); toast({ type: "info", title: "Address list URL copied", detail: url }); }
+      catch (err) { toast({ type: "info", title: "Address list URL", detail: url }); }
+    });
+    actions.append(copy);
+    const hist = p.history;
+    if (hist && hist.days.length) {
+      box.append(Object.assign(document.createElement("p"), { className: "meta", textContent: "Sources per day" }));
+      const days = document.createElement("div");
+      days.className = "days";
+      drawDays(days, hist.days, hist.since, null);
+      const note = document.createElement("p");
+      note.className = "meta";
+      note.textContent = `Seen on ${hist.days.length} day${hist.days.length > 1 ? "s" : ""}` +
+        (hist.first_seen ? `, first ever ${new Date(hist.first_seen * 1000).toLocaleString([], { hour12: false })}` : "") + ".";
+      box.append(days, note);
+    }
+    const form = document.createElement("form");
+    form.className = "note-form";
+    const n = state.notes["pattern:" + id] || { label: "", note: "" };
+    const lab = Object.assign(document.createElement("input"), { maxLength: 40, value: n.label, placeholder: "label for this pattern" });
+    const txt = Object.assign(document.createElement("textarea"), { rows: 2, maxLength: 4000, value: n.note, placeholder: "Your note" });
+    const save = Object.assign(document.createElement("button"), { className: "btn", type: "submit", textContent: "Save note" });
+    const st = Object.assign(document.createElement("span"), { className: "hint" });
+    form.append(lab, txt, save, st);
+    form.addEventListener("submit", (ev) => { ev.preventDefault(); saveNote("pattern:" + id, lab.value.trim(), txt.value, st); });
+    box.append(info, actions, form, members);
     box.addEventListener("click", (ev) => ev.stopPropagation());
     host.append(box);
     if (item) item.scrollIntoView({ block: "nearest" });
@@ -969,11 +1091,19 @@
     }
   }
 
-  for (const b of document.querySelectorAll(".seg button")) {
+  for (const b of document.querySelectorAll(".seg button[data-kind]")) {
     b.addEventListener("click", () => {
       patternKind = b.dataset.kind;
       openPattern = null;
-      for (const x of document.querySelectorAll(".seg button")) x.setAttribute("aria-pressed", String(x === b));
+      for (const x of document.querySelectorAll(".seg button[data-kind]")) x.setAttribute("aria-pressed", String(x === b));
+      loadPatterns();
+    });
+  }
+  for (const b of document.querySelectorAll(".seg button[data-sort]")) {
+    b.addEventListener("click", () => {
+      patternSort = b.dataset.sort;
+      openPattern = null;
+      for (const x of document.querySelectorAll(".seg button[data-sort]")) x.setAttribute("aria-pressed", String(x === b));
       loadPatterns();
     });
   }
@@ -986,21 +1116,29 @@
 
   let matching = [];
 
-  function multiFilter(list) {
-    const seen = new Map();
+  function perSource(f) { return f.multi || f.minn || f.maxn; }
+
+  function perSourceFilter(list, f) {
+    const seen = new Map(), counts = new Map();
     for (const e of list) {
       let s = seen.get(e.ip);
       if (!s) { s = new Set(); seen.set(e.ip, s); }
       s.add(e.a);
+      counts.set(e.ip, (counts.get(e.ip) || 0) + 1);
     }
-    return list.filter((e) => seen.get(e.ip).size > 1);
+    return list.filter((e) => {
+      if (f.multi && seen.get(e.ip).size < 2) return false;
+      const n = counts.get(e.ip);
+      if (f.minn && n < f.minn) return false;
+      return !(f.maxn && n > f.maxn);
+    });
   }
 
   function rebuild() {
     const f = state.filters;
     const now = Date.now();
     matching = state.events.filter((e) => matches(e, f, now));
-    if (f.multi) matching = multiFilter(matching);
+    if (perSource(f)) matching = perSourceFilter(matching, f);
     sources.clear();
     sourceLayer.clearLayers();
     rows = [];
@@ -1050,7 +1188,7 @@
       if (now - e._t < 10000) state.rateCount++;
       knowAntenna(e.a);
       for (const n of e.i || []) addCheck($("f-iocfeeds"), n, false);
-      if (f.multi) { needsRebuild = true; continue; }
+      if (perSource(f)) { needsRebuild = true; continue; }
       if (matches(e, f, now)) {
         matching.push(e);
         account(e, now);
@@ -1112,6 +1250,7 @@
   }
 
   function alertAction(a) {
+    if (a.pattern) { showPattern(a.kind, a.pattern); return; }
     if (a.ip) setField("f-src", a.ip, false);
     else if (a.port !== undefined) setField("f-ports", a.port, false);
   }
@@ -1187,6 +1326,28 @@
   });
 
   /* --------------------------------------------------------------- views */
+
+  async function loadNotes() {
+    try {
+      state.notes = await (await fetch("/api/notes")).json();
+    } catch (err) { return; }
+    const sel = $("f-label");
+    const keep = sel.value;
+    const labels = [...new Set(Object.values(state.notes).map((n) => n.label).filter(Boolean))].sort();
+    for (const o of [...sel.options]) if (!["", "*", "-"].includes(o.value)) o.remove();
+    for (const l of labels) sel.append(new Option(l, l));
+    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  }
+
+  async function saveNote(target, label, note, stateEl) {
+    const r = await fetch("/api/notes/" + encodeURIComponent(target), {
+      method: "PUT", headers: HEADERS, body: JSON.stringify({ label, note }) });
+    if (!r.ok) { stateEl.textContent = await r.text(); return false; }
+    stateEl.textContent = "saved";
+    await loadNotes();
+    if (state.filters) { state.filters = readFilters(); rebuild(); }
+    return true;
+  }
 
   async function loadViews(select) {
     try {
@@ -1370,7 +1531,7 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", "f-multi", "f-score", "f-research", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-multi", "f-score", "f-research", "f-minn", "f-maxn", "f-label", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }
@@ -1412,6 +1573,7 @@
   map.invalidateSize();
   window.addEventListener("load", () => { map.invalidateSize(); sizeCanvases(); });
   loadViews();
+  loadNotes();
   pollStatus().then(() => {
     if (!state.filters) { loadFromHash(); state.filters = readFilters(); }
     rebuild();
