@@ -722,6 +722,100 @@ class Investigations:
             },
         }
 
+    def similar(self, ip: str, limit: int = 10) -> list[dict[str, Any]] | None:
+        """The sources most like this one: ports, patterns, tags, TCP fingerprint, network.
+
+        Useful when a source belongs to no pattern: its nearest neighbours often tell what it
+        is. Each match says why it is close.
+        """
+        s = self.corr.sources.get(ip)
+        if s is None:
+            return None
+        ports, pats, tags = set(s.ports), set(s.patterns), set(s.tags)
+        tcp = self._fingerprints(s)
+        out = []
+        for other in self.corr.sources.values():
+            if other is s:
+                continue
+            op = set(other.ports)
+            if not (ports & op) and not (pats & other.patterns):
+                continue
+            jp = jaccard(ports, op) or 0.0
+            jpat = jaccard(pats, set(other.patterns)) or 0.0
+            jtag = jaccard(tags, set(other.tags)) or 0.0
+            same_tcp = bool(tcp & self._fingerprints(other))
+            same_net = bool(s.asn and other.asn == s.asn)
+            score = (0.35 * jp + 0.3 * jpat + 0.15 * jtag + 0.1 * same_tcp + 0.1 * same_net)
+            if score < 0.2:
+                continue
+            why = []
+            if jp >= 0.5:
+                why.append(f"ports {round(jp * 100)}% alike")
+            shared = len(pats & other.patterns)
+            if shared:
+                why.append(f"{shared} shared pattern{'s' if shared > 1 else ''}")
+            if jtag >= 0.5 and tags:
+                why.append("same tags")
+            if same_tcp:
+                why.append("same TCP fingerprint")
+            if same_net:
+                why.append("same network")
+            out.append((score, other, why))
+        out.sort(key=lambda x: -x[0])
+        return [{**self.corr._brief(o), "score": round(sc, 2), "why": why}
+                for sc, o, why in out[:limit]]
+
+    INFRA_KINDS = ("host", "commands")
+    INFRA_MEMBERS = 25
+    INFRA_NODES = 80
+
+    def infrastructure(self, ip: str) -> dict[str, Any] | None:
+        """Download servers and scripts this source shares with others, two steps out.
+
+        Nodes are sources and the servers (or command scripts) they point to; an edge joins a
+        source to a server it named. Nothing is contacted: servers are only names read in
+        payloads and shell sessions.
+        """
+        s = self.corr.sources.get(ip)
+        if s is None:
+            return None
+        nodes: dict[str, dict[str, Any]] = {}
+        edges: set[tuple[str, str]] = set()
+
+        def add_source(src: Source) -> None:
+            if src.ip not in nodes:
+                nodes[src.ip] = {"id": src.ip, "type": "source", **self.corr._brief(src)}
+
+        add_source(s)
+        frontier = [s]
+        for _step in range(2):
+            nxt: list[Source] = []
+            for src in frontier:
+                for pid in sorted(src.patterns):
+                    p = self.corr.patterns.get(pid)
+                    if p is None or p.kind not in self.INFRA_KINDS:
+                        continue
+                    if pid not in nodes:
+                        if len(nodes) >= self.INFRA_NODES:
+                            break
+                        alive = [m for m in p.members if m in self.corr.sources]
+                        nodes[pid] = {"id": pid, "type": p.kind, "label": p.label,
+                                      "sources": len(alive)}
+                        for m in sorted(alive, key=lambda m: -self.corr.sources[m].n)[
+                                :self.INFRA_MEMBERS]:
+                            if len(nodes) >= self.INFRA_NODES:
+                                break
+                            other = self.corr.sources[m]
+                            if other.ip not in nodes:
+                                add_source(other)
+                                nxt.append(other)
+                            edges.add((other.ip, pid))
+                    edges.add((src.ip, pid))
+            frontier = nxt
+        return {"root": ip, "nodes": list(nodes.values()),
+                "edges": [list(e) for e in sorted(edges)],
+                "truncated": len(nodes) >= self.INFRA_NODES}
+
     def compare_patterns(self, a: str, b: str, window_s: float,
                          now: float | None = None) -> dict[str, Any] | None:
         now = time.time() if now is None else now

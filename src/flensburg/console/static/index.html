@@ -292,76 +292,126 @@
       <button id="compare-source" class="btn" hidden></button>
       <button id="open-net24" class="btn">This /24</button>
       <button id="open-asn" class="btn" hidden>This network (AS)</button>
-      <button id="open-ripe" class="btn" title="Announced prefix, how long, RPKI, abuse contact (RIPEstat)">Routing</button>
       <button id="open-abuse" class="btn" title="A report to the network's abuse contact, ready to edit">Report…</button>
+      <button id="detail-only" class="btn">Only this source</button>
+      <button id="detail-never" class="btn">Hide this source</button>
     </div>
-    <nav id="profile-links" class="ext-links" aria-label="Look it up elsewhere"></nav>
   </header>
-  <section id="ripe-box" class="lookup" hidden>
-    <h3>Routing (RIPEstat)</h3><dl id="ripe-kv" class="kv"></dl><p class="hint" id="ripe-note"></p>
-  </section>
-  <details id="profile-explain-box" class="explain" open hidden>
-    <summary>What this means</summary>
-    <dl id="profile-explain"></dl>
-  </details>
-  <div class="profile-grid">
-    <section>
-      <h3>Activity</h3>
-      <canvas id="profile-timeline" height="70"></canvas>
-      <div id="profile-days-box" hidden>
-        <h3>Over the last weeks</h3>
-        <div id="profile-days" class="days"></div>
-        <p class="hint" id="profile-days-note"></p>
-      </div>
-      <dl id="profile-activity" class="kv"></dl>
-      <h3>Ports</h3>
-      <ol id="profile-ports" class="tops"></ol>
-      <div id="profile-intel-box" hidden>
-        <h3>Known exploits and probes</h3>
-        <ol id="profile-exploits" class="tops"></ol>
-        <h3>Where its payloads point</h3>
-        <ol id="profile-hosts" class="samples"></ol>
-      </div>
-      <div id="profile-creds-box" hidden>
-        <h3>Logins it tried, in order</h3>
-        <ol id="profile-creds" class="tops creds"></ol>
-      </div>
-      <div id="profile-shell-box" hidden>
-        <h3>Shell sessions (make-believe BusyBox)</h3>
-        <ol id="profile-shell" class="dissect"></ol>
-      </div>
-      <div id="profile-dx-box" hidden>
-        <h3>What the protocol says</h3>
-        <ol id="profile-dx" class="dissect"></ol>
-      </div>
-      <h3>What it sent</h3>
-      <ol id="profile-payloads" class="samples"></ol>
-    </section>
-    <section>
-      <h3>Your note</h3>
-      <form id="profile-note" class="note-form">
-        <input id="profile-label" maxlength="40" placeholder="label, e.g. telnet botnet" spellcheck="false">
-        <textarea id="profile-text" rows="3" maxlength="4000" placeholder="What you found out about this source"></textarea>
-        <button class="btn" type="submit">Save note</button> <span class="hint" id="profile-note-state"></span>
-      </form>
-      <h3>Patterns it belongs to</h3>
-      <ol id="profile-patterns" class="tops"></ol>
-      <h3>Same /24 (or /48)</h3>
-      <ol id="profile-neighbours" class="tops"></ol>
-      <section id="detail-lookup" class="lookup" hidden>
-        <h3>Shodan InternetDB</h3><dl id="lookup-kv" class="kv"></dl>
-        <p class="hint" id="lookup-note"></p>
+  <nav class="ptabs" role="tablist" aria-label="Source profile">
+    <button role="tab" data-ptab="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-ptab="activity" aria-selected="false">Activity</button>
+    <button role="tab" data-ptab="content" aria-selected="false">Content <span class="n" id="ptab-n-content"></span></button>
+    <button role="tab" data-ptab="relations" aria-selected="false">Relations <span class="n" id="ptab-n-relations"></span></button>
+    <button role="tab" data-ptab="network" aria-selected="false">Network</button>
+    <button role="tab" data-ptab="intel" aria-selected="false">Look it up</button>
+    <button role="tab" data-ptab="notes" aria-selected="false">Notes <span class="n" id="ptab-n-notes"></span></button>
+  </nav>
+
+  <div class="ptab" id="ptab-overview">
+    <div class="profile-grid">
+      <section>
+        <details id="detail-record" open><summary>The record you clicked</summary>
+          <p id="detail-why" class="why-line"></p>
+          <dl id="detail-kv" class="kv"></dl>
+          <details class="raw"><summary>Raw record</summary><pre id="detail-json"></pre></details>
+        </details>
+        <div id="profile-families-box" hidden>
+          <h3>Bot family and techniques</h3>
+          <ol id="profile-families" class="families"></ol>
+          <p class="hint">Read from the commands it sent. Families copy each other's loaders, so take these as strong hints.</p>
+        </div>
+        <h3>At a glance</h3>
+        <dl id="profile-activity" class="kv"></dl>
       </section>
-      <details id="detail-record"><summary>The record you clicked</summary>
-        <dl id="detail-kv" class="kv"></dl><pre id="detail-json"></pre>
-      </details>
+      <section>
+        <details id="profile-explain-box" class="explain" open hidden>
+          <summary>What this means</summary>
+          <dl id="profile-explain"></dl>
+        </details>
+      </section>
+    </div>
+  </div>
+
+  <div class="ptab" id="ptab-activity" hidden>
+    <h3>Timeline</h3>
+    <canvas id="profile-timeline" height="70"></canvas>
+    <div id="profile-days-box" hidden>
+      <h3>Over the last weeks</h3>
+      <div id="profile-days" class="days"></div>
+      <p class="hint" id="profile-days-note"></p>
+    </div>
+    <div class="profile-grid">
+      <section><h3>Ports</h3><ol id="profile-ports" class="tops"></ol></section>
+      <section>
+        <h3>Last records</h3>
+        <div class="profile-records"><table class="events"><tbody id="profile-records"></tbody></table></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="ptab" id="ptab-content" hidden>
+    <div id="profile-shell-box" hidden>
+      <h3>Shell sessions (make-believe BusyBox)</h3>
+      <ol id="profile-shell" class="dissect"></ol>
+    </div>
+    <div id="profile-intel-box" hidden>
+      <div class="profile-grid">
+        <section><h3>Known exploits and probes</h3><ol id="profile-exploits" class="tops"></ol></section>
+        <section><h3>Where its payloads point</h3><ol id="profile-hosts" class="samples"></ol></section>
+      </div>
+    </div>
+    <div id="profile-creds-box" hidden>
+      <h3>Logins it tried, in order</h3>
+      <ol id="profile-creds" class="tops creds"></ol>
+    </div>
+    <div id="profile-dx-box" hidden>
+      <h3>What the protocol says</h3>
+      <ol id="profile-dx" class="dissect"></ol>
+    </div>
+    <h3>What it sent</h3>
+    <ol id="profile-payloads" class="samples"></ol>
+  </div>
+
+  <div class="ptab" id="ptab-relations" hidden>
+    <div class="profile-grid">
+      <section>
+        <h3>Patterns it belongs to</h3>
+        <ol id="profile-patterns" class="tops"></ol>
+        <h3>Most similar sources</h3>
+        <ol id="profile-similar" class="tops similar"></ol>
+        <p class="hint" id="profile-similar-note"></p>
+      </section>
+      <section>
+        <h3>Same /24 (or /48)</h3>
+        <ol id="profile-neighbours" class="tops"></ol>
+      </section>
+    </div>
+    <h3>Shared infrastructure</h3>
+    <p class="hint" id="infra-note">Download servers and command scripts this source shares with others, two steps out. Nothing is contacted: servers are names read in payloads.</p>
+    <svg id="infra" class="infra" role="img" aria-label="Graph of shared download servers and scripts"></svg>
+  </div>
+
+  <div class="ptab" id="ptab-network" hidden>
+    <p><button id="open-ripe" class="btn" title="Announced prefix, how long, RPKI, abuse contact (RIPEstat)">Look up routing (RIPEstat)</button></p>
+    <section id="ripe-box" class="lookup" hidden>
+      <h3>Routing (RIPEstat)</h3><dl id="ripe-kv" class="kv"></dl><p class="hint" id="ripe-note"></p>
     </section>
   </div>
-  <h3>Last records</h3>
-  <div class="profile-records"><table class="events"><tbody id="profile-records"></tbody></table></div>
-  <div class="detail-actions">
-    <button id="detail-only" class="btn">Only this source</button>
-    <button id="detail-never" class="btn">Hide this source</button>
+
+  <div class="ptab" id="ptab-intel" hidden>
+    <nav id="profile-links" class="ext-links" aria-label="Look it up elsewhere"></nav>
+    <section id="detail-lookup" class="lookup" hidden>
+      <h3>Shodan InternetDB</h3><dl id="lookup-kv" class="kv"></dl>
+      <p class="hint" id="lookup-note"></p>
+    </section>
+  </div>
+
+  <div class="ptab" id="ptab-notes" hidden>
+    <form id="profile-note" class="note-form">
+      <input id="profile-label" maxlength="40" placeholder="label, e.g. telnet botnet" spellcheck="false">
+      <textarea id="profile-text" rows="5" maxlength="4000" placeholder="What you found out about this source"></textarea>
+      <button class="btn" type="submit">Save note</button> <span class="hint" id="profile-note-state"></span>
+    </form>
   </div>
 </dialog>
 

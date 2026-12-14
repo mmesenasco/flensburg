@@ -13,6 +13,7 @@ turns into icons and a sentence:
   a password made for this antenna;
 - ``newpattern:<kind>``: the record starts a pattern never seen before;
 - ``group:N``: it shares a distinctive pattern (exploit, server, commands...) with N sources;
+- ``family:<id>``: a bot family recognised from its commands (families.py);
 - ``tool:<id>``: a tool less common than the usual mass scanners;
 - ``held:S``: a client that stayed S seconds in a tarpit (a minute or more);
 - ``again:N``: a source back in a tarpit for the Nth time in an hour;
@@ -99,6 +100,10 @@ def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int 
     if biggest >= 3:
         points += 1
         why.append(f"group:{biggest}")
+    fam = next((t for t, _ in e.get("fm") or () if t.startswith("family:")), None)
+    if fam:
+        points += 1
+        why.append(fam)
     rare = [t for t in e.get("tg") or () if t.startswith("tool:") and t not in COMMON_TOOLS]
     if rare:
         points += 1

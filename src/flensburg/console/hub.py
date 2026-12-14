@@ -14,8 +14,9 @@ from typing import Any
 from .alerts import Alerts
 from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
+from .families import match as families
 from .geo import Geo
-from .intel import credentials, indicators, match_exploits
+from .intel import credentials, indicators, match_exploits, payload_text
 from .interest import assess
 from .ioc import IocStore
 from .memory import LongMemory
@@ -140,6 +141,13 @@ class Hub:
             ind = indicators(event["d"])
             if ind:
                 event["ix"] = ind
+            if event["k"] == "session":
+                text = "\n".join(str(c) for c in event["d"].get("commands") or ())
+            else:
+                text = payload_text(event["d"]) or ""
+            fm = families(text) if text else []
+            if fm:
+                event["fm"] = [[tag, ev] for tag, ev in fm]
             sigs = match_exploits(event["d"], event.get("dp"))
             if sigs:
                 event["ex"] = [sig.id for sig in sigs]

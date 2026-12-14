@@ -641,7 +641,8 @@
   function fmtHeld(s) {
     return s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
   }
-  const WHY_ICON = { held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
+  const FAMILY_NAMES = { mirai: "Mirai", gafgyt: "Gafgyt / Bashlite", mozi: "Mozi", hajime: "Hajime", kaiten: "Kaiten / Tsunami", miner: "cryptominer" };
+  const WHY_ICON = { family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
     dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠" };
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
@@ -663,6 +664,7 @@
       case "tool": return `tool: ${v}`;
       case "held": return `stayed ${fmtHeld(+v)} in the tarpit`;
       case "again": return `back in the tarpit for the ${v}th time this hour`;
+      case "family": return `bot family: ${(FAMILY_NAMES[v] || v)}`;
       case "noise": return "declared research scanner";
       default: return code;
     }
@@ -1003,7 +1005,199 @@
     ]);
     $("detail-json").textContent = JSON.stringify(e.d, null, 2);
     $("detail-record").hidden = false;
+    const why = whySentence(e);
+    $("detail-why").textContent = why ? `${"●".repeat(e.iv || 0)} ${whyIcons(e)} ${why}` : "Nothing in this record stands out by itself.";
+    $("detail-why").className = "why-line" + (e.iv >= 2 ? " hot" : "");
     openProfile(e.ip, e);
+  }
+
+  /* ----------------------------------------------------------- profile tabs */
+
+  let profileTab = "overview";
+  function showProfileTab(name) {
+    profileTab = name;
+    for (const b of document.querySelectorAll(".ptabs [data-ptab]")) {
+      b.setAttribute("aria-selected", String(b.dataset.ptab === name));
+    }
+    for (const div of document.querySelectorAll("#detail .ptab")) div.hidden = div.id !== "ptab-" + name;
+    if (name === "relations" && currentProfile && detailEvent && currentProfile.ip === detailEvent.ip) loadRelations(currentProfile.ip);
+    if (name === "activity" && currentProfile) {
+      // The canvas had no width while its tab was hidden.
+      const p = currentProfile.p || {};
+      drawTimeline($("profile-timeline"), currentProfile.records, p.first, p.last);
+    }
+  }
+  for (const b of document.querySelectorAll(".ptabs [data-ptab]")) {
+    b.addEventListener("click", () => showProfileTab(b.dataset.ptab));
+  }
+
+  function setTabCount(id, n) {
+    $(id).textContent = n ? String(n) : "";
+  }
+
+  // Bot families and techniques: names from the profile's tags, evidence from the records.
+  function renderFamilies(p, records) {
+    const evidence = new Map();
+    for (const r of records) for (const [tag, ev] of r.fm || []) if (!evidence.has(tag)) evidence.set(tag, ev);
+    const tags = (p.tags || []).filter((t) => t.family === "family" || t.family === "technique");
+    $("profile-families-box").hidden = !tags.length;
+    $("profile-families").replaceChildren(...tags.map((t) => {
+      const item = document.createElement("li");
+      item.className = t.family;
+      const name = Object.assign(document.createElement("b"), { textContent: t.name });
+      const kind = Object.assign(document.createElement("span"), { className: "dim", textContent: t.family === "family" ? " family" : " technique" });
+      const about = Object.assign(document.createElement("p"), { textContent: t.about });
+      item.append(name, kind, about);
+      const ev = evidence.get(t.tag);
+      if (ev) item.append(Object.assign(document.createElement("code"), { textContent: ev }));
+      return item;
+    }));
+  }
+
+  const relationsLoaded = new Set();
+  async function loadRelations(ip) {
+    if (relationsLoaded.has(ip)) return;
+    relationsLoaded.add(ip);
+    const list = $("profile-similar"), note = $("profile-similar-note");
+    list.replaceChildren();
+    note.textContent = "Looking for similar sources…";
+    try {
+      const r = await fetch("/api/similar/" + encodeURIComponent(ip));
+      const found = r.ok ? await r.json() : [];
+      if (detailEvent.ip !== ip) return;
+      note.textContent = found.length ? "By ports, patterns, tags, TCP fingerprint and network, in the last hours." : "No source close enough in the last hours.";
+      list.replaceChildren(...found.map((s) => {
+        const item = li(`${s.ip}${s.cc ? " · " + s.cc : ""}${s.org ? " · " + s.org : ""}`, `${Math.round(s.score * 100)}%`, () => openProfile(s.ip), s.listed && s.listed.length ? "listed" : s.research ? "research" : "");
+        item.title = s.why.join(", ");
+        item.firstChild.append(Object.assign(document.createElement("span"), { className: "why-small", textContent: s.why.join(" · ") }));
+        return item;
+      }));
+    } catch (err) { note.textContent = "Could not load similar sources."; }
+    try {
+      const r = await fetch("/api/infrastructure/" + encodeURIComponent(ip));
+      if (!r.ok || detailEvent.ip !== ip) return;
+      drawInfra($("infra"), await r.json());
+    } catch (err) { /* the note stays */ }
+  }
+
+  // A small force layout, run to the end before drawing: tens of nodes, no library needed.
+  function drawInfra(svg, g) {
+    const NS = "http://www.w3.org/2000/svg";
+    svg.replaceChildren();
+    const hubs = g.nodes.filter((n) => n.type !== "source");
+    if (!hubs.length) {
+      svg.setAttribute("height", "40");
+      const t = document.createElementNS(NS, "text");
+      t.setAttribute("x", "8"); t.setAttribute("y", "24"); t.setAttribute("class", "infra-empty");
+      t.textContent = "It names no download server or script that another source shares.";
+      svg.append(t);
+      return;
+    }
+    const W = Math.max(600, svg.clientWidth || 900), H = 420;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("height", String(H));
+    const index = new Map(g.nodes.map((n, i) => [n.id, i]));
+    const pos = g.nodes.map((n, i) => {
+      const a = (i / g.nodes.length) * Math.PI * 2;
+      const r = n.id === g.root ? 0 : n.type === "source" ? 170 : 90;
+      return { x: W / 2 + Math.cos(a) * r, y: H / 2 + Math.sin(a) * r * 0.8, vx: 0, vy: 0 };
+    });
+    const links = g.edges.map(([a, b]) => [index.get(a), index.get(b)]).filter(([a, b]) => a !== undefined && b !== undefined);
+    for (let step = 0; step < 300; step++) {
+      const k = 1 - step / 300;
+      for (let i = 0; i < pos.length; i++) {
+        for (let j = i + 1; j < pos.length; j++) {
+          const dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y;
+          const d2 = Math.max(dx * dx + dy * dy, 25);
+          const f = 5000 / d2;
+          pos[i].vx += dx * f / Math.sqrt(d2); pos[i].vy += dy * f / Math.sqrt(d2);
+          pos[j].vx -= dx * f / Math.sqrt(d2); pos[j].vy -= dy * f / Math.sqrt(d2);
+        }
+      }
+      for (const [a, b] of links) {
+        const dx = pos[b].x - pos[a].x, dy = pos[b].y - pos[a].y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 1;
+        const f = (d - 120) * 0.02;
+        pos[a].vx += dx / d * f; pos[a].vy += dy / d * f;
+        pos[b].vx -= dx / d * f; pos[b].vy -= dy / d * f;
+      }
+      for (const p of pos) {
+        p.vx += (W / 2 - p.x) * 0.002; p.vy += (H / 2 - p.y) * 0.002;
+        p.x = Math.min(W - 20, Math.max(20, p.x + p.vx * k)); p.y = Math.min(H - 16, Math.max(16, p.y + p.vy * k));
+        p.vx *= 0.6; p.vy *= 0.6;
+      }
+    }
+    for (const [a, b] of links) {
+      const l = document.createElementNS(NS, "line");
+      l.setAttribute("x1", pos[a].x); l.setAttribute("y1", pos[a].y);
+      l.setAttribute("x2", pos[b].x); l.setAttribute("y2", pos[b].y);
+      l.setAttribute("class", "infra-edge");
+      svg.append(l);
+    }
+    g.nodes.forEach((n, i) => {
+      const p = pos[i];
+      const grp = document.createElementNS(NS, "g");
+      grp.setAttribute("transform", `translate(${p.x},${p.y})`);
+      const title = document.createElementNS(NS, "title");
+      let shape;
+      if (n.type === "source") {
+        shape = document.createElementNS(NS, "circle");
+        shape.setAttribute("r", n.id === g.root ? "9" : "5");
+        shape.setAttribute("class", "infra-src " + (n.listed && n.listed.length ? "listed" : n.research ? "research" : "unlisted") + (n.id === g.root ? " root" : ""));
+        title.textContent = `${n.ip}${n.cc ? " · " + n.cc : ""}${n.org ? " · " + n.org : ""} · ${n.n} records`;
+        grp.addEventListener("click", () => { if (n.ip !== g.root) openProfile(n.ip); });
+      } else {
+        shape = document.createElementNS(NS, "rect");
+        shape.setAttribute("x", "-7"); shape.setAttribute("y", "-7");
+        shape.setAttribute("width", "14"); shape.setAttribute("height", "14");
+        if (n.type === "commands") shape.setAttribute("transform", "rotate(45)");
+        shape.setAttribute("class", "infra-hub " + n.type);
+        title.textContent = `${n.type === "host" ? "Download server" : "Command script"}: ${n.label} · ${n.sources} sources`;
+        const label = document.createElementNS(NS, "text");
+        label.setAttribute("x", "11"); label.setAttribute("y", "4");
+        label.textContent = n.label.length > 34 ? n.label.slice(0, 33) + "…" : n.label;
+        grp.append(label);
+        grp.addEventListener("click", () => showPattern(n.type, n.id));
+      }
+      grp.setAttribute("class", "infra-node");
+      grp.prepend(shape);
+      grp.append(title);
+      svg.append(grp);
+    });
+    $("infra-note").textContent = `${hubs.length} server${hubs.length > 1 ? "s or scripts" : " or script"} and ${g.nodes.length - hubs.length} sources${g.truncated ? " (cut at 80 nodes)" : ""}. Squares are download servers, diamonds command scripts; click to open. Nothing is contacted.`;
+  }
+
+  // Replays a shell session in a little terminal, with the real pauses (capped) when the
+  // antenna kept them.
+  function replaySession(d, box) {
+    if (box._timer) { clearTimeout(box._timer); box._timer = null; }
+    const pre = box.querySelector("pre.term") || box.appendChild(Object.assign(document.createElement("pre"), { className: "term" }));
+    pre.textContent = "";
+    const speed = +(box.querySelector("select.speed") || { value: 1 }).value;
+    const steps = [];
+    for (const [u, pw] of d.logins || []) steps.push({ at: null, text: `login: ${u}\nPassword: ${pw}\n` });
+    steps.push({ at: null, text: d.logged_in ? "\nBusyBox built-in shell (ash)\n" : "Login incorrect\n" });
+    const times = d.times_ms || [];
+    (d.commands || []).forEach((c, i) => {
+      steps.push({ at: times[i] ?? null, text: `# ${c}\n` });
+      const reply = (d.replies || [])[i];
+      if (reply) steps.push({ at: -1, text: reply.replace(/\r/g, "") });
+    });
+    steps.push({ at: null, text: `\n[session ${d.ended || "ended"}]` });
+    let i = 0, prev = 0;
+    const next = () => {
+      if (i >= steps.length || !pre.isConnected) return;
+      const s = steps[i++];
+      pre.textContent += s.text;
+      pre.scrollTop = pre.scrollHeight;
+      if (i >= steps.length) return;
+      const n = steps[i];
+      let wait = 500;
+      if (n.at === -1) wait = 60;
+      else if (n.at !== null) { wait = Math.min(4000, Math.max(80, n.at - prev)); prev = n.at; }
+      box._timer = setTimeout(next, wait / speed);
+    };
+    next();
   }
 
   function badge(text, cls) {
@@ -1096,6 +1290,7 @@
     $("profile-text").value = n.note;
     $("profile-note-state").textContent = n.updated ? `last saved ${new Date(n.updated * 1000).toLocaleString([], { hour12: false })}` : "";
     $("profile-note").dataset.target = target;
+    $("ptab-n-notes").textContent = n.label || n.note ? "●" : "";
   }
 
   $("pin-source").addEventListener("click", () => {
@@ -1134,6 +1329,11 @@
       $("detail-record").hidden = true;
     }
     noteForm("ip:" + ip);
+    relationsLoaded.delete(ip);
+    $("profile-similar").replaceChildren();
+    $("infra").replaceChildren();
+    $("profile-families-box").hidden = true;
+    showProfileTab("overview");
     $("profile-days-box").hidden = true;
     const pinned = state.pinnedSource;
     $("pin-source").textContent = pinned === ip ? "Pinned" : "Pin to compare";
@@ -1292,7 +1492,16 @@
       const pre = document.createElement("pre");
       pre.className = "shell-log";
       pre.textContent = (d.commands || []).map((c) => "# " + c).join("\n") || "(no commands)";
-      item.append(head, pre);
+      const controls = document.createElement("div");
+      controls.className = "replay";
+      const play = Object.assign(document.createElement("button"), { className: "btn small", textContent: "▶ Replay" });
+      const speed = document.createElement("select");
+      speed.className = "speed";
+      for (const v of [1, 4, 16]) speed.append(new Option(`×${v}`, v));
+      speed.title = (d.times_ms || []).length ? "With the real pauses between commands (at most 4 s each)" : "This antenna did not keep the timing: half a second per line";
+      play.addEventListener("click", () => { pre.hidden = true; replaySession(d, item); });
+      controls.append(play, " ", speed);
+      item.append(head, controls, pre);
       if ((d.downloads || []).length) {
         item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `Wanted to download from: ${d.downloads.join(", ")} (nothing was fetched).` }));
       }
@@ -1357,6 +1566,9 @@
          () => openProfile(n.ip), n.listed && n.listed.length ? "listed" : "")));
     if (!(p.neighbours || []).length) $("profile-neighbours").append(li("no other source nearby", ""));
 
+    renderFamilies(p, records);
+    setTabCount("ptab-n-content", records.filter((r) => r.k === "payload" || r.k === "session" || r.k === "decoy").length);
+    setTabCount("ptab-n-relations", (p.patterns || []).length);
     const body = $("profile-records");
     body.replaceChildren(...records.slice(-100).reverse().map((r) => {
       const tr = document.createElement("tr");
@@ -2577,7 +2789,7 @@
 
   // The same rules as the server (tags.verdict): a declared scanner is benign, or suspicious
   // when it did something aggressive; anything else aggressive is malicious.
-  const AGGRESSIVE = (t) => t.startsWith("exploit:") || t === "activity:login" || t === "activity:dropper";
+  const AGGRESSIVE = (t) => t.startsWith("exploit:") || t.startsWith("family:") || t.startsWith("technique:") || t === "activity:login" || t === "activity:dropper" || t === "activity:shell";
   function verdictOf(tags) {
     const aggressive = [...tags].some(AGGRESSIVE);
     if ([...tags].some((t) => t.startsWith("actor:"))) return aggressive ? "suspicious" : "benign";

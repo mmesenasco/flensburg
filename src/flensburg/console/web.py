@@ -147,6 +147,8 @@ class ConsoleWeb:
         app.router.add_get("/api/patterns/{id}", self.pattern)
         app.router.add_get("/api/patterns/{id}/timing", self.timing)
         app.router.add_get("/api/compare/sources", self.compare_sources)
+        app.router.add_get("/api/similar/{ip}", self.similar)
+        app.router.add_get("/api/infrastructure/{ip}", self.infrastructure)
         app.router.add_get("/api/compare/patterns", self.compare_patterns)
         app.router.add_get("/api/network", self.network)
         app.router.add_get("/api/rdns/{ip}", self.rdns)
@@ -659,6 +661,18 @@ class ConsoleWeb:
 
     def _investigations(self) -> Investigations:
         return Investigations(self._need_correlator())
+
+    async def similar(self, request: web.Request) -> web.Response:
+        found = self._investigations().similar(request.match_info["ip"])
+        if found is None:
+            raise web.HTTPNotFound(text="not in the last hours")
+        return web.json_response(found)
+
+    async def infrastructure(self, request: web.Request) -> web.Response:
+        found = self._investigations().infrastructure(request.match_info["ip"])
+        if found is None:
+            raise web.HTTPNotFound(text="not in the last hours")
+        return web.json_response(found)
 
     async def compare_sources(self, request: web.Request) -> web.Response:
         a, b = request.query.get("a", ""), request.query.get("b", "")

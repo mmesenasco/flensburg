@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from . import families
 from .intel import BY_ID
 
 
@@ -148,6 +149,8 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append("activity:shell")
         if any(BUSYBOX_CHECK.search(str(c)) for c in d.get("commands") or ()):
             tags.append("tool:busybox-bot")
+    for tag, _ in e.get("fm") or ():
+        tags.append(tag)
     if kind == "tarpit_enter":
         tags.append("activity:tarpit")
     elif kind == "payload":
@@ -163,7 +166,7 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
 
 def intent(tag: str) -> str:
     family, _, rest = tag.partition(":")
-    if family == "exploit":
+    if family in ("exploit", "family", "technique"):
         return "malicious"
     if family == "activity":
         return ACTIVITY.get(rest, ("", "unknown", ""))[1]
@@ -199,6 +202,10 @@ def describe(tag: str) -> dict[str, str]:
                 f" ({', '.join(sig.cves)})" if sig.cves else "")
     elif family == "activity":
         name, _, about = ACTIVITY.get(rest, (rest, "", ""))
+    elif family in ("family", "technique"):
+        rule = families.BY_ID.get(rest)
+        if rule is not None:
+            name, about = rule.name, rule.about
     elif family == "actor":
         name, about = rest, "Declared research scanner (OpenFilters)."
     elif family == "network":
