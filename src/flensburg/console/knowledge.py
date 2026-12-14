@@ -93,6 +93,9 @@ KINDS = {
     "connect": "A client completed a TCP connection to a listener but sent nothing.",
     "payload": "A client connected to a listener and sent data. What it sent is kept (up to "
                "the read limit) and tells what it was looking for.",
+    "session": "A login into the make-believe BusyBox shell behind Telnet, and every command "
+               "typed in it. Nothing was executed and nothing was downloaded: the shell only "
+               "plays along until the bot shows what it wanted to install.",
     "decoy": "An action on an OpenCanary decoy: a login attempt, a command, a request. The "
              "decoy imitates a real service so that clients go one step further.",
     "tarpit_enter": "A client was caught by a tarpit, a service that answers very slowly to "

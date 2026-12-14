@@ -34,6 +34,8 @@ consumers can read the same feed at the same time.
 - **Runs OpenCanary decoys** in a separate container for protocols that need a believable
   conversation (FTP, telnet, MySQL, RDP…), and republishes their log.
 - **Tarpits** automated scanners on SSH, SMTP and telnet-like ports, within strict limits.
+- **Plays along with Telnet bots** in a make-believe BusyBox shell, recording every command and
+  the addresses they want to download from, without executing or fetching anything.
 - **Two outputs:** *raw* (one record per packet or connection, also handy for load testing
   whatever consumes it) and *summary* (one record per source per time window).
 

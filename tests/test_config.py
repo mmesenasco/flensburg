@@ -26,7 +26,7 @@ def test_example_is_valid():
     assert c.archive.retention_days == 7
     assert c.tarpit.max_connections == 512
     assert c.ports.handler_for(22).handler is HandlerKind.TARPIT
-    assert c.ports.handler_for(23).module == "telnet"
+    assert c.ports.handler_for(23).handler is HandlerKind.SHELL
     assert c.ports.handler_for(445).handler is HandlerKind.LISTENER
     assert c.ports.handler_for(31337) is None
     assert c.listener.capture_credentials is False

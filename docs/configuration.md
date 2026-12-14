@@ -22,6 +22,7 @@ Ports accept numbers, `"a-b"` ranges, or lists of both.
 | `tarpit` | `style`: `ssh`, `http`, `smtp`, `banner` | the client is kept busy, within the `tarpit` limits |
 | `opencanary` | `module`: one OpenCanary TCP module, one port per rule | OpenCanary answers; flensburg reads its log |
 | `listener` | – | flensburg reads the first bytes the client sends and answers little or nothing |
+| `shell` | – | a make-believe BusyBox shell behind Telnet: login, then commands, all recorded |
 | *(none)* | – | the port is recorded from its SYN packets only |
 
 OpenCanary modules that answer over UDP (`ntp`, `snmp`, `tftp`, `sip`) are not allowed, because
@@ -56,6 +57,44 @@ the connection with a reset. Each connection becomes one `payload` or `connect` 
 `listener.max_connections` in total or `listener.max_per_source` from one address, new
 connections are closed at once and counted (`listener_refused_limit`). Credentials are removed
 unless `listener.capture_credentials` is on.
+
+## Shell
+
+The `shell` handler is for the Telnet bots that log into routers, cameras and DVRs with factory
+passwords: Mirai and its many descendants. It is written for this project and plays along just
+far enough for the bot to show what it came to install:
+
+1. A telnet login prompt. `shell.login` decides who gets in:
+   - `listed`: only the factory passwords in `shell.accept`, a built-in list of the usual ones;
+   - `third` (default): the listed passwords, and anyone on the third try, so that bots which
+     test a wrong password first, to spot honeypots, see a real refusal;
+   - `any`: everyone.
+2. A BusyBox prompt (`shell.hostname`, `shell.busybox_version`). It gives believable answers to
+   what these bots check:
+   - `/bin/busybox ECCHI` answers `ECCHI: applet not found`;
+   - `echo -e` with octal and hex escapes;
+   - `cat /proc/cpuinfo` shows an ARMv7 board;
+   - `cat /bin/echo` gives the start of an ARM ELF binary;
+   - `uname`, `ps`, `free`, `enable`, `system`, `shell`, `sh`.
+3. **Nothing is executed and nothing is fetched.** `wget`, `curl`, `tftp` and `ftpget` only
+   pretend. The addresses they name are recorded.
+
+When the connection ends, one `session` record carries:
+- the logins tried;
+- whether the bot got in;
+- every command, up to `shell.max_commands`;
+- the download addresses;
+- the bytes written with `echo` (loaders that write their binary that way);
+- why it ended;
+- the raw input after the login.
+
+Limits: `shell.session_timeout_s` (120 s), `shell.idle_timeout_s` (30 s),
+`shell.max_input_bytes` (16 KB), `shell.max_connections` (64), `shell.max_per_source` (4);
+past them the connection is closed and counted (`shell_refused_limit`). Passwords are replaced by
+`[redacted]` unless `shell.capture_credentials` is on.
+
+The examples put the shell on 23 and 2323, the two Telnet ports Mirai scans. OpenCanary's
+`telnet` module only records logins, so they no longer use it.
 
 ## OpenCanary
 

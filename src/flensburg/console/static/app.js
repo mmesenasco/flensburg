@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const KINDS = ["syn", "connect", "payload", "decoy", "tarpit_enter", "tarpit_exit", "udp", "summary"];
+  const KINDS = ["syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp", "summary"];
   const PROTOS = ["tcp", "udp", "mixed"];
   const MAX_EVENTS = 60000;       // kept in the browser
   const BACKLOG = 50000;          // asked for when the page opens
@@ -25,6 +25,7 @@
     udp: { wave: "sine", len: 0.025, gain: 0.04 },
     payload: { wave: "triangle", len: 0.09, gain: 0.11 },
     decoy: { wave: "square", len: 0.12, gain: 0.05 },
+    session: { wave: "triangle", len: 0.35, gain: 0.12, octave: -1 },
     tarpit_enter: { wave: "sawtooth", len: 0.22, gain: 0.05, octave: -1 },
     tarpit_exit: { wave: "sawtooth", len: 0.1, gain: 0.03, octave: -1 },
   };
@@ -197,7 +198,7 @@
     const asn = e.g && e.g.asn;
     if (f.asn.size && !f.asn.has(asn)) return false;
     if (f.noasn.size && f.noasn.has(asn)) return false;
-    if (f.payload && e.k !== "payload" && e.k !== "decoy") return false;
+    if (f.payload && e.k !== "payload" && e.k !== "decoy" && e.k !== "session") return false;
     if (f.exploit) {
       const ids = e.ex || [];
       if (!ids.length) return false;
@@ -906,7 +907,7 @@
     for (const r of records) {
       const i = Math.min(bins - 1, Math.floor((r.t * 1000 - t0) / (t1 - t0 + 1) * bins));
       counts[i]++;
-      if (r.k === "payload" || r.k === "decoy") data[i]++;
+      if (r.k === "payload" || r.k === "decoy" || r.k === "session") data[i]++;
       if (r.i) listed[i]++;
     }
     let max = 1;
@@ -1134,6 +1135,26 @@
       const count = Object.assign(document.createElement("span"), { className: "n", textContent: n > 1 ? `×${n}` : "" });
       item.append(code, count);
       checkUrlhaus(h, item, ip);
+      return item;
+    }));
+    const sessions = records.filter((r) => r.k === "session").slice(-8).reverse();
+    $("profile-shell-box").hidden = !sessions.length;
+    $("profile-shell").replaceChildren(...sessions.map((r) => {
+      const d = r.d || {};
+      const item = document.createElement("li");
+      const head = document.createElement("div");
+      head.className = "dx-head";
+      const login = (d.logins || []).map(([u, pw]) => credLabel(u, pw)).join(", ");
+      head.textContent = `${new Date(r.t * 1000).toLocaleString([], { hour12: false })} · port ${r.dp} · ${d.logged_in ? "logged in" : "login refused"}${login ? " as " + login : ""} · ${(d.commands || []).length} commands · ended: ${d.ended || "?"}`;
+      const chef = chefLink(d.data_b64);
+      if (chef) head.append(" ", chef);
+      const pre = document.createElement("pre");
+      pre.className = "shell-log";
+      pre.textContent = (d.commands || []).map((c) => "# " + c).join("\n") || "(no commands)";
+      item.append(head, pre);
+      if ((d.downloads || []).length) {
+        item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `Wanted to download from: ${d.downloads.join(", ")} (nothing was fetched).` }));
+      }
       return item;
     }));
     const dxs = new Map();
@@ -2144,7 +2165,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", commands: "Commands", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;

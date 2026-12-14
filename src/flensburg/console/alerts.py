@@ -32,7 +32,7 @@ class Alerts:
         t = float(e.get("t", 0))
         if e.get("i"):
             self.listed_seen[e["ip"]] = max(t, self.listed_seen.get(e["ip"], 0.0))
-        if e.get("k") in ("payload", "decoy") and "dp" in e:
+        if e.get("k") in ("payload", "decoy", "session") and "dp" in e:
             self.data_ports.add(e["dp"])
 
     def observe(self, e: dict[str, Any], now: float | None = None) -> list[dict[str, Any]]:
@@ -53,7 +53,7 @@ class Alerts:
                             "title": f"New source in IoC lists: {ip}",
                             "detail": f"{', '.join(e['i'])}{' · ' + place if place else ''}"})
 
-        if e.get("k") in ("payload", "decoy") and "dp" in e:
+        if e.get("k") in ("payload", "decoy", "session") and "dp" in e:
             port = e["dp"]
             if port not in self.data_ports:
                 self.data_ports.add(port)

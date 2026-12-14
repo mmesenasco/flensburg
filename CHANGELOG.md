@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Antenna, shell handler:**
+  - a make-believe BusyBox shell behind Telnet for Mirai-style bots: logins, every command and
+    the download addresses, in `session` records;
+  - nothing is executed or fetched;
+  - the examples use it on 23 and 2323.
+- **Console, sessions:**
+  - shell sessions in the profile;
+  - *Commands* patterns from normalised command sequences;
+  - `activity:shell` and `tool:busybox-bot` tags.
+
 - **Console, passwords:**
   - shape and length of the passwords tried;
   - passwords made for the antenna, with an alert;

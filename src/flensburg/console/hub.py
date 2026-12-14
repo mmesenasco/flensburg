@@ -37,6 +37,10 @@ def short_detail(rec: dict[str, Any]) -> str:
         return f"{proto} {extra}".strip()[:120]
     if kind == "decoy":
         return f"{d.get('module', '')} {d.get('logtype', '')}".strip()[:120]
+    if kind == "session":
+        cmds = d.get("commands") or []
+        state = "shell" if d.get("logged_in") else "login refused"
+        return f"{state} · {len(cmds)} cmds{' · ' + str(cmds[-1])[:80] if cmds else ''}"[:120]
     if kind in ("tarpit_enter", "tarpit_exit"):
         held = f" {d.get('duration_s')}s" if "duration_s" in d else ""
         return f"{d.get('style', '')}{held}"
@@ -129,7 +133,7 @@ class Hub:
             event["sp"] = rec["src_port"]
         if "dst_port" in rec:
             event["dp"] = rec["dst_port"]
-        if event["k"] in ("payload", "decoy"):
+        if event["k"] in ("payload", "decoy", "session"):
             ind = indicators(event["d"])
             if ind:
                 event["ix"] = ind

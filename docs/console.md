@@ -150,6 +150,20 @@ colour or a badge does not have to be taken on faith:
 - **The TCP hint, known exploits in KEV, "download and run", wordlists, and each record
   kind**, in a sentence each.
 
+## Shell sessions
+
+Antennas with the `shell` handler (a make-believe BusyBox behind Telnet) send `session` records.
+The profile shows the last sessions of a source:
+- the login it used and whether it got in;
+- each command it typed;
+- the addresses it wanted to download from, which are never fetched.
+
+The same addresses feed *Points to* and its URLhaus checks. *Commands* in Patterns groups sources
+by the first commands of their sessions, normalised: addresses, URLs, bytes written with `echo`
+and the made-up applet names of BusyBox checks are taken out. Bots of one family then share a
+pattern even when each downloads from its own server. Sessions also add the `activity:shell` tag
+and, for bots that check BusyBox with a made-up applet name, `tool:busybox-bot`.
+
 ## Verdicts and tags
 
 Each record gets tags, in the spirit of GreyNoise's classification. The rules are written by

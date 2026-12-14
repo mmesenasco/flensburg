@@ -15,11 +15,11 @@ ports:
   exclude: [52022, 8843]
   rules:
     - { ports: [22, 2222], handler: tarpit, style: ssh }
-    - { ports: [2323], handler: tarpit, style: banner }
     - { ports: [25, 587], handler: tarpit, style: smtp }
 
     - { ports: [21], handler: opencanary, module: ftp }
-    - { ports: [23], handler: opencanary, module: telnet }
+    # A make-believe BusyBox shell for the Telnet bots (Mirai and descendants).
+    - { ports: [23, 2323], handler: shell }
     - { ports: [1433], handler: opencanary, module: mssql }
     - { ports: [3306], handler: opencanary, module: mysql }
     - { ports: [3389], handler: opencanary, module: rdp }

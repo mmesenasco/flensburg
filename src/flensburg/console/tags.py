@@ -78,6 +78,12 @@ SSH_TOOLS = (
     Tool("jsch", "JSch", _p(r"JSCH"), "Java's JSch library."),
 )
 
+# The made-up applet names Mirai-style bots use to check for a real BusyBox.
+BUSYBOX_CHECK = re.compile(r"busybox\s+[A-Z0-9]{3,12}(?:\s|$)")
+BUSYBOX_BOT = Tool("busybox-bot", "BusyBox bot (Mirai family)", BUSYBOX_CHECK,
+                   "Checks for a real BusyBox with a made-up applet name, as Mirai and its many "
+                   "descendants do.")
+
 # TCP fingerprint hints (correlate.tcp_fingerprint) that point to a tool.
 TCP_TOOLS = {
     "masscan-like": ("masscan-like", "masscan-like packets", "Window 1024 and no options: "
@@ -94,6 +100,8 @@ ACTIVITY = {
                 "program."),
     "tarpit": ("Caught in a tarpit", "unknown", "Connected to a tarpit and got stuck."),
     "payload": ("Sent data", "unknown", "Connected and sent something after the handshake."),
+    "shell": ("Shell session", "malicious", "Logged into the make-believe BusyBox shell and "
+              "typed commands."),
 }
 
 INTENTS = ("malicious", "unknown", "benign")
@@ -136,6 +144,10 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append("activity:login")
     if (e.get("ix") or {}).get("dropper"):
         tags.append("activity:dropper")
+    if kind == "session" and d.get("commands"):
+        tags.append("activity:shell")
+        if any(BUSYBOX_CHECK.search(str(c)) for c in d.get("commands") or ()):
+            tags.append("tool:busybox-bot")
     if kind == "tarpit_enter":
         tags.append("activity:tarpit")
     elif kind == "payload":
@@ -172,7 +184,7 @@ def describe(tag: str) -> dict[str, str]:
     family, _, rest = tag.partition(":")
     name, about = rest, ""
     if family == "tool":
-        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS) if t.id == rest), None)
+        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS, BUSYBOX_BOT) if t.id == rest), None)
         if tool is not None:
             name, about = tool.name, tool.about
         else:

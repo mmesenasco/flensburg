@@ -335,6 +335,12 @@ def credentials(kind: str, detail: dict[str, Any]) -> list[list[str | None]]:
                 out.append([str(detail.get("module", "decoy")), _cred_value(user),
                             _cred_value(password)])
         return out
+    if kind == "session":
+        for pair in (detail.get("logins") or [])[-5:]:
+            if isinstance(pair, list) and len(pair) == 2:
+                out.append([str(detail.get("protocol", "telnet")), _cred_value(pair[0]),
+                            _cred_value(pair[1])])
+        return out
     if kind != "payload":
         return out
     protocol = str(detail.get("protocol", ""))

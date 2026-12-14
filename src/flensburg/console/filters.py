@@ -18,7 +18,8 @@ from typing import Any
 from .intel import BY_ID
 from .tags import VERDICTS, verdict
 
-KINDS = ("syn", "connect", "payload", "decoy", "tarpit_enter", "tarpit_exit", "udp", "summary")
+KINDS = ("syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp",
+         "summary")
 PROTOS = ("tcp", "udp", "mixed")
 DEFAULT_WINDOW = 900
 SPLIT = re.compile(r"[\s,;]+")
@@ -233,7 +234,7 @@ class Filters:
             return False
         if self.noasn and geo.get("asn") in self.noasn:
             return False
-        if self.data and e.get("k") not in ("payload", "decoy"):
+        if self.data and e.get("k") not in ("payload", "decoy", "session"):
             return False
         if self.exploit is not None and not self._exploit_ok(e.get("ex") or ()):
             return False

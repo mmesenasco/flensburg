@@ -74,6 +74,7 @@ class HandlerKind(StrEnum):
     TARPIT = "tarpit"
     OPENCANARY = "opencanary"
     LISTENER = "listener"
+    SHELL = "shell"
     SYN = "syn"
 
 
@@ -182,6 +183,45 @@ class ListenerConfig(_Strict):
     max_connections: int = Field(256, ge=1, le=10_000)
     max_per_source: int = Field(8, ge=1, le=100)
     #: Record usernames and passwords that clients try. Off unless the operator turns it on.
+    capture_credentials: bool = False
+
+
+# Factory passwords of routers, cameras and DVRs that Telnet bots try first.
+DEFAULT_SHELL_LOGINS = [
+    ("root", "xc3511"), ("root", "vizxv"), ("root", "admin"), ("admin", "admin"),
+    ("root", "888888"), ("root", "xmhdipc"), ("root", "default"), ("root", "juantech"),
+    ("root", "123456"), ("root", "54321"), ("support", "support"), ("root", ""),
+    ("admin", "password"), ("root", "root"), ("root", "12345"), ("user", "user"),
+    ("admin", ""), ("root", "pass"), ("admin", "admin1234"), ("root", "1111"),
+    ("admin", "smcadmin"), ("admin", "1111"), ("root", "666666"), ("root", "password"),
+    ("root", "1234"), ("root", "klv123"), ("Administrator", "admin"), ("service", "service"),
+    ("supervisor", "supervisor"), ("guest", "guest"), ("guest", "12345"), ("admin1", "password"),
+    ("administrator", "1234"), ("666666", "666666"), ("888888", "888888"), ("ubnt", "ubnt"),
+    ("root", "klv1234"), ("root", "Zte521"), ("root", "hi3518"), ("root", "jvbzd"),
+    ("root", "anko"), ("root", "zlxx."), ("root", "7ujMko0vizxv"), ("root", "7ujMko0admin"),
+    ("root", "system"), ("root", "ikwb"), ("root", "dreambox"), ("root", "user"),
+    ("root", "realtek"), ("root", "00000000"), ("admin", "1111111"), ("admin", "1234"),
+    ("admin", "12345"), ("admin", "54321"), ("admin", "123456"), ("admin", "7ujMko0admin"),
+    ("admin", "pass"), ("admin", "meinsm"), ("tech", "tech"),
+]
+
+
+class ShellConfig(_Strict):
+    """The make-believe BusyBox shell behind Telnet (handler ``shell``)."""
+
+    #: Who gets in: "listed" only the factory passwords below; "third" also anyone on the
+    #: third try (bots that test a wrong password first see a real refusal); "any" everyone.
+    login: Literal["listed", "third", "any"] = "third"
+    accept: list[tuple[str, str]] = Field(default_factory=lambda: list(DEFAULT_SHELL_LOGINS))
+    hostname: str = Field("dvrdvs", pattern=r"^[A-Za-z0-9-]{1,32}$")
+    busybox_version: str = Field("1.19.4 (2016-08-19 09:15:42 CST)", max_length=60)
+    session_timeout_s: float = Field(120, ge=10, le=900)
+    idle_timeout_s: float = Field(30, ge=5, le=300)
+    max_commands: int = Field(100, ge=5, le=1000)
+    max_input_bytes: int = Field(16384, ge=1024, le=262_144)
+    max_connections: int = Field(64, ge=1, le=1000)
+    max_per_source: int = Field(4, ge=1, le=50)
+    #: Record the passwords bots log in with. Off unless the operator turns it on.
     capture_credentials: bool = False
 
 
@@ -326,6 +366,7 @@ class Config(_Strict):
     udp: UdpConfig = Field(default_factory=UdpConfig)
     tarpit: TarpitConfig = Field(default_factory=TarpitConfig)
     listener: ListenerConfig = Field(default_factory=ListenerConfig)
+    shell: ShellConfig = Field(default_factory=ShellConfig)
     opencanary: OpenCanaryConfig = Field(default_factory=OpenCanaryConfig)
     archive: ArchiveConfig = Field(default_factory=ArchiveConfig)
     summary: SummaryConfig = Field(default_factory=SummaryConfig)
