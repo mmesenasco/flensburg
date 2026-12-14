@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Console, looking further:**
+  - links to other services from profiles and networks;
+  - RIPEstat routing facts (prefix age, RPKI, MOAS, abuse contact);
+  - a draft abuse report;
+  - EPSS scores for the known exploits.
+
 - **Console, Analysis:**
   - campaign graphs, a matrix of ports scanned together with lift, and weekday-by-hour rhythm
     (stored hourly in the long memory);

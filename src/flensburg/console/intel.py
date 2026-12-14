@@ -365,3 +365,73 @@ def credentials(kind: str, detail: dict[str, Any]) -> list[list[str | None]]:
             out.append(["ftp", _cred_value(user.group(1).strip()),
                         _cred_value(password.group(1).strip()) if password else None])
     return out[:5]
+
+
+# -- EPSS ---------------------------------------------------------------------------------------
+
+EPSS_URL = "https://api.first.org/data/v1/epss"
+EPSS_FILE = "epss.json"
+
+
+class Epss:
+    """FIRST's Exploit Prediction Scoring System for the CVEs of the known exploits: the
+    estimated probability that a vulnerability is exploited in the next 30 days."""
+
+    def __init__(self, data_dir: Path, enabled: bool = True) -> None:
+        self.data_dir = data_dir
+        self.enabled = enabled
+        self.cves = sorted({c for s in SIGNATURES for c in s.cves})
+        self.scores: dict[str, dict[str, Any]] = {}
+        self.updated: float | None = None
+        self.error: str | None = None
+        self.retry_at = 0.0
+
+    def load(self, data: bytes) -> None:
+        doc = json.loads(data)
+        scores = {}
+        for row in doc.get("data") or []:
+            try:
+                scores[str(row["cve"])] = {"epss": round(float(row["epss"]), 5),
+                                           "percentile": round(float(row["percentile"]), 4),
+                                           "date": str(row.get("date") or row.get("created")
+                                                       or "")[:10]}
+            except (KeyError, TypeError, ValueError):
+                continue
+        self.scores = scores
+        self.updated = time.time()
+        self.error = None
+
+    def get(self, cve: str) -> dict[str, Any] | None:
+        return self.scores.get(cve)
+
+    def due(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        return self.enabled and bool(self.cves) and now >= self.retry_at and (
+            self.updated is None or now - self.updated >= 86400)
+
+    async def fetch(self, session: aiohttp.ClientSession) -> None:
+        cache = self.data_dir / EPSS_FILE
+        try:
+            async with session.get(EPSS_URL, params={"cve": ",".join(self.cves)},
+                                   headers={"User-Agent": "flensburg-console"},
+                                   timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                if resp.status != 200:
+                    raise ValueError(f"HTTP {resp.status}")
+                data = await resp.read()
+            self.load(data)
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            cache.write_bytes(data)
+        except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as exc:
+            self.error = str(exc) or exc.__class__.__name__
+            self.retry_at = time.time() + 3600
+            if self.updated is None and cache.is_file():
+                try:
+                    self.load(cache.read_bytes())
+                    self.updated = cache.stat().st_mtime
+                    self.error = f"{exc} (using the copy from the last download)"
+                except (OSError, ValueError):
+                    pass
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "cves": len(self.scores), "updated": self.updated,
+                "error": self.error, "license": "EPSS by FIRST, published openly"}

@@ -334,3 +334,11 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 .an-controls { display: flex; gap: 8px; margin: 6px 0 10px; }
 #analysis .seg { margin-left: 12px; }
 #analysis .tops li .btn.small { margin: 0 0 0 6px; }
+.ext-links { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-top: 6px; font-size: 11px; }
+.ext-links .hint { padding: 0; }
+.ext-links a { color: var(--text-2); }
+.ext-links a:hover { color: var(--text); }
+#abuse label { display: block; margin: 6px 0; color: var(--text-2); font-size: 12px; }
+#abuse input { width: 100%; }
+#abuse-body { width: 100%; font-family: var(--mono); font-size: 12px; }
+#ripe-box { margin: 4px 0 8px; }

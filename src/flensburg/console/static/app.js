@@ -728,6 +728,81 @@
 
   let detailEvent = null;
   let detailHistory = null;
+  let currentProfile = null;
+
+  function extLinks(nav, links) {
+    nav.replaceChildren(Object.assign(document.createElement("span"), { className: "hint", textContent: "Elsewhere:" }),
+      ...links.map(([label, href]) => Object.assign(document.createElement("a"), { href, textContent: label, target: "_blank", rel: "noopener noreferrer" })));
+  }
+
+  async function loadRipe() {
+    const cp = currentProfile;
+    if (!cp) return null;
+    $("ripe-box").hidden = false;
+    $("ripe-note").textContent = "Asking RIPEstat…";
+    $("ripe-kv").replaceChildren();
+    const r = await fetch("/api/ripestat/" + encodeURIComponent(cp.ip));
+    if (currentProfile !== cp) return null;
+    if (!r.ok) { $("ripe-note").textContent = await r.text(); return null; }
+    const d = await r.json();
+    const days = d.first_seen ? Math.round((Date.now() - Date.parse(d.first_seen + (d.first_seen.endsWith("Z") ? "" : "Z"))) / 86400000) : null;
+    fillKv($("ripe-kv"), [
+      ["prefix", d.prefix || "not announced"],
+      ["origin", d.asn ? `AS${d.asn} ${d.holder || ""}`.trim() + (d.origins > 1 ? ` (+${d.origins - 1} more origins)` : "") : ""],
+      ["announced since", d.first_seen ? `${d.first_seen.slice(0, 10)} (${days} days)` : ""],
+      ["seen by", d.visibility !== undefined ? `${d.visibility}% of RIPE RIS peers` : ""],
+      ["RPKI", d.rpki || ""],
+      ["block", d.block || ""],
+      ["abuse contact", d.abuse.join(", ") || "none published"],
+    ]);
+    const notes = [];
+    if (!d.announced) notes.push("The address is not announced on the Internet right now: packets claiming to come from it are probably forged, or the space was withdrawn.");
+    if (days !== null && days < 30) notes.push(`The prefix appeared only ${days} days ago: fresh address space is often used for short campaigns, and sometimes hijacked.`);
+    if (d.rpki === "invalid" || d.rpki === "invalid_asn" || d.rpki === "invalid_length") notes.push("RPKI invalid: the announcing network is not authorised for this prefix. A misconfiguration, or a hijack.");
+    if (d.origins > 1) notes.push("More than one network announces it (MOAS): anycast, a migration, or a hijack.");
+    notes.push("Source: RIPEstat by RIPE NCC" + (d.cached ? " (cached)" : "") + ".");
+    $("ripe-note").textContent = notes.join(" ");
+    return d;
+  }
+
+  function abuseReport(cp, contacts) {
+    const { ip, p, records, last } = cp;
+    const fmt = (t) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 19);
+    const ports = (p.ports || []).slice(0, 12).map(([port, n]) => `${port} (${n})`).join(", ");
+    const lines = [
+      "Hello,",
+      "",
+      `The address ${ip}${cp.asn ? ` (AS${cp.asn} ${cp.org || ""})`.replace(" )", ")") : ""} has been sending unsolicited traffic to a monitoring sensor I operate.`,
+      "",
+      `Period (UTC): ${fmt(records[0] ? records[0].t : last.t)} to ${fmt(last.t)}`,
+      `Records: ${records.length}${ports ? `; destination ports: ${ports}` : ""}`,
+    ];
+    const ex = [...new Set(records.flatMap((r) => r.ex || []))];
+    if (ex.length) {
+      lines.push(`Known exploit attempts: ${ex.map((id) => {
+        const x = state.exploits[id];
+        return x ? `${x.name}${x.cves.length ? " (" + x.cves.map((c) => c.id).join(", ") + ")" : ""}` : id;
+      }).join("; ")}`);
+    }
+    const creds = p.credentials || [];
+    if (creds.length) lines.push(`Login attempts: ${creds.length} user name and password pairs, for example ${creds.slice(0, 3).map(([u, pw]) => credLabel(u, pw)).join(", ")}`);
+    const hosts = [...new Set(records.flatMap((r) => (r.ix && r.ix.hosts) || []))];
+    if (hosts.length) lines.push(`The payloads try to download and run programs from: ${hosts.slice(0, 5).join(", ")}`);
+    lines.push("", "Sample records (UTC time, destination port, kind, what was seen):");
+    for (const r of records.slice(-10)) lines.push(`- ${fmt(r.t)} · ${r.dp ?? "-"} · ${r.k} · ${(r.x || "").slice(0, 120)}`);
+    lines.push("", "This looks like a compromised or abused host. Could you look into it?", "", "Thank you.");
+    $("abuse-to").value = contacts.join(", ");
+    $("abuse-subject").value = `Unsolicited traffic and attack attempts from ${ip}`;
+    $("abuse-body").value = lines.join("\n");
+    $("abuse-note").textContent = (contacts.length ? "Contact from RIPEstat. " : "No abuse contact found: check the network's registry entry. ")
+      + "Read and edit before sending; add your sensor's address if their process needs it. Nothing is sent from here.";
+    updateMailLink();
+    if (!$("abuse").open) $("abuse").showModal();
+  }
+
+  function updateMailLink() {
+    $("abuse-mail").href = `mailto:${encodeURIComponent($("abuse-to").value)}?subject=${encodeURIComponent($("abuse-subject").value)}&body=${encodeURIComponent($("abuse-body").value)}`;
+  }
 
   function openDetail(e) {
     detailEvent = e;
@@ -842,6 +917,18 @@
   });
   $("compare-source").addEventListener("click", () => compareSources(state.pinnedSource, detailEvent.ip));
   $("open-asn").addEventListener("click", () => openNetwork({ asn: $("open-asn").dataset.asn }));
+  $("open-ripe").addEventListener("click", loadRipe);
+  $("open-abuse").addEventListener("click", async () => {
+    const cp = currentProfile;
+    if (!cp) return;
+    const d = state.status && state.status.ripestat ? await loadRipe() : null;
+    abuseReport(cp, (d && d.abuse) || []);
+  });
+  for (const id of ["abuse-to", "abuse-subject", "abuse-body"]) $(id).addEventListener("input", updateMailLink);
+  $("abuse-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("abuse-body").value); $("abuse-copy").textContent = "Copied"; } catch (err) { $("abuse-body").select(); }
+    setTimeout(() => { $("abuse-copy").textContent = "Copy"; }, 1500);
+  });
   $("open-net24").addEventListener("click", () => {
     const ip = detailEvent.ip;
     const net = ip.includes(":") ? ip.split(":").slice(0, 3).join(":") + "::/48" : ip.split(".").slice(0, 3).join(".") + ".0/24";
@@ -917,6 +1004,22 @@
     else badges.append(badge("not in IoC lists", "unlisted"));
     if (p.score || last.sc) badges.append(badge(`IoC score ${p.score || last.sc}`));
     if (p.research || last.rs) badges.append(badge(`research scanner: ${p.research || last.rs}`, "research"));
+    currentProfile = { ip, p, records, last, asn: g.asn || p.asn, org: g.org || p.org };
+    $("ripe-box").hidden = true;
+    $("open-ripe").hidden = !(state.status && state.status.ripestat);
+    const topPorts = (p.ports || []).slice(0, 3).map(([port]) => port);
+    extLinks($("profile-links"), [
+      ["AbuseIPDB", `https://www.abuseipdb.com/check/${ip}`],
+      ["GreyNoise", `https://viz.greynoise.io/ip/${ip}`],
+      ["Shodan", `https://www.shodan.io/host/${ip}`],
+      ["Censys", `https://search.censys.io/hosts/${ip}`],
+      ["VirusTotal", `https://www.virustotal.com/gui/ip-address/${ip}`],
+      ["OTX", `https://otx.alienvault.com/indicator/ip/${ip}`],
+      ["ThreatFox", `https://threatfox.abuse.ch/browse.php?search=ioc%3A${ip}`],
+      ["RIPEstat", `https://stat.ripe.net/${ip}`],
+      ...(g.asn || p.asn ? [["bgp.tools", `https://bgp.tools/as/${g.asn || p.asn}`]] : []),
+      ...topPorts.map((port) => [`ISC port ${port}`, `https://isc.sans.edu/port.html?port=${port}`]),
+    ]);
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
     if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
@@ -965,7 +1068,8 @@
     $("profile-exploits").replaceChildren(...[...ex.entries()].map(([id, n]) => {
       const x = state.exploits[id];
       const cves = x ? x.cves.map((c) => c.id + (c.kev ? " (KEV)" : "")).join(", ") : "";
-      return li(`${exploitName(id)}${cves ? " · " + cves : ""}`, n, () => { $("f-exploit").value = id; filtersChanged(); }, isKev(id) ? "listed" : "");
+      const epss = x ? Math.max(0, ...x.cves.map((c) => (c.epss ? c.epss.epss : 0))) : 0;
+      return li(`${exploitName(id)}${cves ? " · " + cves : ""}${epss ? ` · EPSS ${Math.round(epss * 100)}%` : ""}`, n, () => { $("f-exploit").value = id; filtersChanged(); }, isKev(id) ? "listed" : "");
     }));
     $("profile-hosts").replaceChildren(...[...hosts.entries()].map(([h, n]) => {
       const item = document.createElement("li");
@@ -1165,6 +1269,12 @@
     if (!r.ok) { toast({ type: "info", title: "Network", detail: await r.text() }); return; }
     const d = await r.json();
     $("network-title").textContent = d.name;
+    const asn = q.asn ? String(q.asn).replace(/^as/i, "") : null;
+    const net = q.net || null;
+    extLinks($("network-links"), asn ? [
+      ["bgp.tools", `https://bgp.tools/as/${asn}`], ["Hurricane Electric", `https://bgp.he.net/AS${asn}`],
+      ["RIPEstat", `https://stat.ripe.net/AS${asn}`], ["PeeringDB", `https://www.peeringdb.com/asn/${asn}`],
+    ] : net ? [["bgp.tools", `https://bgp.tools/prefix/${net}`], ["RIPEstat", `https://stat.ripe.net/${net}`]] : []);
     networkMembers = d.members.map((m) => m.ip);
     const b = $("network-badges");
     b.replaceChildren(badge(`${d.sources} sources in the last hours`));
@@ -1683,13 +1793,19 @@
     const d = await anFetch("/api/analysis/exploits");
     if (!d) return;
     const head = document.createElement("tr");
-    head.append(...["Exploit", "First here", "Sources", "CVE", "In KEV since", "Days after KEV"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+    head.append(...["Exploit", "First here", "Sources", "CVE", "In KEV since", "Days after KEV", "EPSS"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
     const rows = d.exploits.flatMap((x) => (x.cves.length ? x.cves : [{ id: "", kev_added: null, days_after_kev: null }]).map((c, i) => {
       const tr = document.createElement("tr");
       const first = new Date(x.first_here * 1000).toISOString().slice(0, 10);
       const before = d.memory_since && x.first_here - d.memory_since < 86400 ? " (memory start)" : "";
-      const cells = [i ? "" : x.name, i ? "" : first + before, i ? "" : x.sources, c.id, c.kev_added || "", c.days_after_kev === null ? "" : c.days_after_kev.toLocaleString()];
+      const cells = [i ? "" : x.name, i ? "" : first + before, i ? "" : x.sources, c.id, c.kev_added || "", c.days_after_kev === null || c.days_after_kev === undefined ? "" : c.days_after_kev.toLocaleString(),
+        c.epss ? `${(c.epss.epss * 100).toFixed(1)}% (pct ${Math.round(c.epss.percentile * 100)})` : ""];
       tr.append(...cells.map((v) => Object.assign(document.createElement("td"), { textContent: String(v) })));
+      if (c.id) {
+        const a = Object.assign(document.createElement("a"), { href: `https://nvd.nist.gov/vuln/detail/${c.id}`, target: "_blank", rel: "noopener noreferrer", textContent: c.id });
+        a.addEventListener("click", (ev) => ev.stopPropagation());
+        tr.children[3].replaceChildren(a);
+      }
       tr.addEventListener("click", () => { $("analysis").close(); $("f-exploit").value = x.id; filtersChanged(); });
       return tr;
     }));
@@ -2442,6 +2558,7 @@
       const kev = st.kev || {};
       fillKv($("st-kev"), kev.enabled ? [
         ["CISA KEV", `${(kev.entries || 0).toLocaleString()} entries, ${age(kev.updated)}`, kev.error ? "bad" : ""],
+        ["EPSS", st.epss && st.epss.enabled ? `${st.epss.cves} CVEs scored, ${age(st.epss.updated)}` : "switched off", st.epss && st.epss.error ? "bad" : ""],
         ...(kev.error ? [["error", kev.error, "bad"]] : []),
         ["terms", kev.license],
       ] : [["CISA KEV", "switched off"]]);

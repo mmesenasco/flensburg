@@ -29,7 +29,7 @@ from .. import __version__
 from .correlate import KINDS, Analysis, Correlator, Investigations, pattern_id
 from .filters import FilterError, Filters
 from .hub import Hub
-from .intel import SIGNATURES, Kev
+from .intel import SIGNATURES, Epss, Kev
 from .knowledge import glossary, scanner_cards
 from .lookup import LookupError_, Lookups
 from .memory import LongMemory
@@ -98,7 +98,7 @@ class ConsoleWeb:
                  store: Store | None = None, lookups: Lookups | None = None,
                  export_token: str | None = None, correlator: Correlator | None = None,
                  memory: LongMemory | None = None, kev: Kev | None = None,
-                 sql: SqlConsole | None = None,
+                 sql: SqlConsole | None = None, epss: Epss | None = None,
                  antennas: Callable[[], dict[str, dict]] | None = None) -> None:
         self.hub = hub
         self.title = title
@@ -113,6 +113,7 @@ class ConsoleWeb:
         self.memory = memory
         self.kev = kev
         self.sql = sql
+        self.epss = epss
         self.antennas = antennas
         self.sql_running = asyncio.Semaphore(2)
         self.clients = 0
@@ -149,6 +150,7 @@ class ConsoleWeb:
         app.router.add_get("/api/analysis/rhythm", self.rhythm)
         app.router.add_get("/api/analysis/exploits", self.exploit_timeline)
         app.router.add_get("/api/urlhaus/{host}", self.urlhaus)
+        app.router.add_get("/api/ripestat/{ip}", self.ripestat)
         app.router.add_get("/api/credentials", self.credentials)
         app.router.add_get("/api/changes", self.changes)
         app.router.add_get("/api/sql/schema", self.sql_schema)
@@ -230,6 +232,7 @@ class ConsoleWeb:
                      "lookups": bool(self.lookups and self.lookups.cfg.internetdb),
                      "rdns": bool(self.lookups and self.lookups.cfg.rdns),
                      "urlhaus": bool(self.lookups and self.lookups.urlhaus_key),
+                     "ripestat": bool(self.lookups and self.lookups.cfg.ripestat),
                      "memory": self.memory is not None})
         return web.json_response(body)
 
@@ -436,6 +439,7 @@ class ConsoleWeb:
                     except ValueError:
                         added = None
                 cves.append({"id": cve, "kev_added": entry.get("added") if entry else None,
+                             "epss": self.epss.get(cve) if self.epss is not None else None,
                              "days_after_kev": round((first - added) / 86400) if added else None})
             rows.append({"id": sig.id, "name": sig.name, "kind": sig.kind, "first_here": first,
                          "sources": len(p.members) if p else 0, "cves": cves})
@@ -462,6 +466,19 @@ class ConsoleWeb:
         rows, knocked = await asyncio.to_thread(self.store.tarpit, since)
         counters = self.antennas() if self.antennas is not None else {}
         return web.json_response(analyse_tarpit(rows, knocked, window, counters))
+
+    async def ripestat(self, request: web.Request) -> web.Response:
+        if self.lookups is None:
+            raise web.HTTPNotFound(text="lookups are switched off")
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+        try:
+            result = await self.lookups.ripestat(self._session, request.match_info["ip"])
+        except LookupError_ as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            raise web.HTTPBadGateway(text=f"RIPEstat did not answer: {exc}") from None
+        return web.json_response(result)
 
     async def knowledge(self, request: web.Request) -> web.Response:
         """Explanations for the page: research scanners, record kinds, lists, badges."""
@@ -679,7 +696,8 @@ class ConsoleWeb:
             cves = []
             for cve in sig.cves:
                 entry = self.kev.get(cve) if self.kev is not None else None
-                cves.append({"id": cve, "kev": entry is not None,
+                score = self.epss.get(cve) if self.epss is not None else None
+                cves.append({"id": cve, "kev": entry is not None, "epss": score,
                              "kev_name": entry["name"] if entry else None,
                              "kev_added": entry["added"] if entry else None,
                              "ransomware": entry["ransomware"] if entry else None})

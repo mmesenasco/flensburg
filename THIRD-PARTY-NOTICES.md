@@ -37,6 +37,8 @@ Data the console downloads at run time from its publishers, and never redistribu
 | [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | public domain (US government work) |
 | Address ranges published by AWS, Google Cloud, Oracle Cloud, DigitalOcean and Akamai Linode | published by each provider for anyone to use |
 | [Tor Project bulk exit list](https://check.torproject.org/torbulkexitlist) | published by the Tor Project for anyone to use |
+| [RIPEstat](https://stat.ripe.net/) data API, one address at a time, on request | RIPE NCC terms of service |
+| [EPSS](https://www.first.org/epss/) scores for the CVEs of the known exploits | published openly by FIRST |
 | [abuse.ch URLhaus](https://urlhaus.abuse.ch/), one host at a time, on request, with the user's own key | abuse.ch terms of use |
 
 ## Separate components (not part of the flensburg package)

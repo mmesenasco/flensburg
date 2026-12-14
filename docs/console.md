@@ -190,6 +190,44 @@ is shared by three sources at most. It covers exploits, download servers, payloa
 clients, wordlists and decoy actions, rarest first. "First time" comes from the long memory,
 so the list gets better as the memory grows; nothing older than the memory is called new.
 
+## Looking further
+
+**Elsewhere.** Under the profile's title are links to the same address in other services:
+AbuseIPDB, GreyNoise, Shodan, Censys, VirusTotal, OTX, ThreatFox, RIPEstat and bgp.tools, and
+SANS ISC pages for its three busiest ports. The network view links to bgp.tools, Hurricane
+Electric, RIPEstat and PeeringDB. These are plain links: the console sends nothing to those
+services, and opening one is the reader's choice.
+
+**Routing.** The *Routing* button asks RIPEstat (RIPE NCC, free, no key) about the address:
+- the announced prefix and its origin network;
+- since when it has been announced, and how many RIPE RIS peers see it;
+- RPKI validity;
+- the abuse contact.
+
+The profile points out four cases:
+- an address that is not announced at all: forged, or withdrawn space;
+- a prefix that appeared less than 30 days ago: fresh space, often used for short campaigns;
+- an RPKI-invalid origin: a misconfiguration, or a hijack;
+- several origins for the same prefix.
+
+Switch it off with `lookup.ripestat: false`.
+
+**Report.** *Report…* prepares a message to the network's abuse contact, filled in from what
+the console saw:
+- period and ports;
+- known exploits;
+- logins;
+- download servers;
+- ten sample records.
+
+It is a draft to read and edit. The console sends nothing; *Open in mail* hands it to the
+mail program.
+
+**EPSS.** For the CVEs of the known exploits, the console downloads FIRST's EPSS scores once a
+day: the estimated probability that a vulnerability is exploited in the next 30 days. They
+appear next to the exploits in profiles and in *Analysis → Exploits and KEV*, with links to
+NVD. Switch them off with `intel.epss: false`.
+
 ## Kinds of network
 
 | Source | What | Refreshed |
@@ -473,6 +511,8 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `intel.kev` | true | CISA Known Exploited Vulnerabilities, downloaded daily |
 | `intel.cloud` | all five | cloud providers whose ranges are downloaded: `aws`, `gcp`, `oracle`, `digitalocean`, `linode` |
 | `intel.tor` | true | Tor exit relays |
+| `intel.epss` | true | FIRST EPSS scores for the known exploits' CVEs, daily |
+| `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |

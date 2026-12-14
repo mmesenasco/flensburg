@@ -252,8 +252,14 @@
       <button id="compare-source" class="btn" hidden></button>
       <button id="open-net24" class="btn">This /24</button>
       <button id="open-asn" class="btn" hidden>This network (AS)</button>
+      <button id="open-ripe" class="btn" title="Announced prefix, how long, RPKI, abuse contact (RIPEstat)">Routing</button>
+      <button id="open-abuse" class="btn" title="A report to the network's abuse contact, ready to edit">Report…</button>
     </div>
+    <nav id="profile-links" class="ext-links" aria-label="Look it up elsewhere"></nav>
   </header>
+  <section id="ripe-box" class="lookup" hidden>
+    <h3>Routing (RIPEstat)</h3><dl id="ripe-kv" class="kv"></dl><p class="hint" id="ripe-note"></p>
+  </section>
   <details id="profile-explain-box" class="explain" open hidden>
     <summary>What this means</summary>
     <dl id="profile-explain"></dl>
@@ -321,8 +327,21 @@
   <div id="compare-body" class="compare-grid"></div>
 </dialog>
 
+<dialog id="abuse" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Report to the network</h2></header>
+  <p class="hint" id="abuse-note"></p>
+  <label>To <input id="abuse-to" size="40"></label>
+  <label>Subject <input id="abuse-subject" size="70"></label>
+  <textarea id="abuse-body" rows="16" spellcheck="true"></textarea>
+  <div class="detail-actions">
+    <button id="abuse-copy" class="btn">Copy</button>
+    <a id="abuse-mail" class="btn" href="#">Open in mail</a>
+  </div>
+</dialog>
+
 <dialog id="network" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
-  <header class="profile-head"><h2 id="network-title"></h2><div id="network-badges" class="badges"></div></header>
+  <header class="profile-head"><h2 id="network-title"></h2><div id="network-badges" class="badges"></div>
+    <nav id="network-links" class="ext-links" aria-label="Look it up elsewhere"></nav></header>
   <div class="profile-grid">
     <section>
       <h3>Activity by hour (last records of each source)</h3>
