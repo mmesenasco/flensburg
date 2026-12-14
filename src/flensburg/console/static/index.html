@@ -193,6 +193,12 @@
   <header class="profile-head">
     <h2 id="detail-title"></h2>
     <div id="profile-badges" class="badges"></div>
+    <div class="head-actions">
+      <button id="pin-source" class="btn">Pin to compare</button>
+      <button id="compare-source" class="btn" hidden></button>
+      <button id="open-net24" class="btn">This /24</button>
+      <button id="open-asn" class="btn" hidden>This network (AS)</button>
+    </div>
   </header>
   <div class="profile-grid">
     <section>
@@ -235,6 +241,30 @@
     <button id="detail-only" class="btn">Only this source</button>
     <button id="detail-never" class="btn">Hide this source</button>
   </div>
+</dialog>
+
+<dialog id="compare" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <h2>Compare</h2>
+  <div id="compare-summary" class="badges"></div>
+  <div id="compare-body" class="compare-grid"></div>
+</dialog>
+
+<dialog id="network" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2 id="network-title"></h2><div id="network-badges" class="badges"></div></header>
+  <div class="profile-grid">
+    <section>
+      <h3>Activity by hour (last records of each source)</h3>
+      <canvas id="network-hours" height="60"></canvas>
+      <div id="network-days-box" hidden><h3>Sources per day</h3><div id="network-days" class="days"></div></div>
+      <h3>Ports</h3><ol id="network-ports" class="tops"></ol>
+      <h3>Subnets</h3><ol id="network-subnets" class="tops"></ol>
+    </section>
+    <section>
+      <h3>Patterns</h3><ol id="network-patterns" class="tops"></ol>
+      <h3>Sources</h3><ol id="network-members" class="tops"></ol>
+    </section>
+  </div>
+  <div class="detail-actions"><button id="network-show" class="btn">Show these sources</button></div>
 </dialog>
 
 <dialog id="view-dialog"><form id="view-form" method="dialog">

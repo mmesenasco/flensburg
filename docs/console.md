@@ -71,6 +71,22 @@ Notes are kept on the console, so they outlive the history.
 the same address (✓). Anyone can set a PTR name, so only a confirmed one means much. The
 console asks its own resolver, only when a profile opens; `lookup.rdns: false` switches it off.
 
+**Comparing.** *Pin to compare* in a profile, then open another profile and *Compare with…*:
+the two sources side by side, with what they share (ports, patterns, TCP fingerprint, network,
+country, days seen, time active together). Patterns compare the same way (*Pin to compare* in a
+pattern, then *Compare with pinned* in another): sources in both, countries in common, and how
+closely their activity moves together.
+
+**Networks.** *This /24* and *This network (AS)* in a profile, a line of *Top → Networks*, or a
+subnet in a network open the profile of a whole network: sources, records, lists, countries,
+activity by hour and per day, ports, subnets, the patterns its sources share, and *Show these
+sources*.
+
+**Timing.** *Timing of members* in a pattern draws its 40 busiest members, one row each, a tick
+per record, and says whether they started together, one after another at a steady pace, or
+independently: a botnet on command, a rotation of addresses, or unrelated sources with the same
+tool.
+
 **Patterns** (side panel). Sources grouped by what they have in common, largest first:
 
 | Pattern | Sources that share |

@@ -301,6 +301,20 @@ class LongMemory:
                 "first_seen": seen[0] if seen else self.first_seen.get(pid),
                 "since": (self.started_day or 0) * DAY}
 
+    def network_history(self, asn: int | None = None, prefix24: str | None = None) -> list[dict]:
+        """Sources and records per day of an AS, or of an IPv4 /24 given as "a.b.c"."""
+        if asn is not None:
+            where, arg = "asn = ?", asn
+        elif prefix24 is not None:
+            where, arg = "ip LIKE ?", prefix24 + ".%"
+        else:
+            return []
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT day, count(*), sum(n) FROM source_days WHERE {where} "  # noqa: S608
+                "GROUP BY day ORDER BY day", (arg,)).fetchall()
+        return [{"day": d * DAY, "sources": s, "n": n} for d, s, n in rows]
+
     def source_days(self, ips: list[str]) -> dict[str, int]:
         """On how many days each source was seen."""
         out: dict[str, int] = {}
