@@ -394,3 +394,8 @@ h2.sub { font-size: 14px; margin: 18px 0 4px; }
 .highlights .hl-why { color: var(--text); margin-top: 2px; }
 .highlights .hl-x { color: var(--text-3); font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .events td .why.kev { color: var(--listed); }
+.why-bar { min-height: 18px; padding: 3px 8px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.why-bar.has { color: var(--text); }
+.live-bar.wrap { flex-wrap: wrap; }
+.btn[aria-pressed="true"] { border-color: var(--text-2); }
+.alert.listed_digest b { color: var(--text-2); }

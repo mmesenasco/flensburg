@@ -14,6 +14,8 @@ turns into icons and a sentence:
 - ``newpattern:<kind>``: the record starts a pattern never seen before;
 - ``group:N``: it shares a distinctive pattern (exploit, server, commands...) with N sources;
 - ``tool:<id>``: a tool less common than the usual mass scanners;
+- ``held:S``: a client that stayed S seconds in a tarpit (a minute or more);
+- ``again:N``: a source back in a tarpit for the Nth time in an hour;
 - ``noise``: a declared research scanner sending SYNs.
 """
 
@@ -29,6 +31,9 @@ DISTINCTIVE = frozenset({"exploit", "host", "commands", "wordlist", "http", "tls
 NEW_PATTERN_KINDS = frozenset({"exploit", "host", "commands", "payload", "tls", "http",
                                "wordlist", "decoy"})
 NEW_SOURCE_S = 600
+HELD_S = 60  # a scanner that waits a minute for a banner is a patient one
+HELD_LONG_S = 600
+AGAIN_N = 3  # tarpit visits in an hour
 
 
 def level(points: int) -> int:
@@ -44,7 +49,7 @@ def level(points: int) -> int:
 def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int | None = None,
            memory_since: float | None = None, new_patterns: list[tuple[str, str]] = (),
            groups: list[tuple[str, int]] = (), kev: Any = None,
-           targeted: bool = False) -> tuple[int, list[str]]:
+           targeted: bool = False, tarpit_visits: int = 0) -> tuple[int, list[str]]:
     """The level (0–3) of one enriched record and the reasons."""
     t = float(e.get("t") or 0)
     points = 0
@@ -98,6 +103,14 @@ def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int 
     if rare:
         points += 1
         why.append(rare[0])
+    if kind == "tarpit_exit":
+        held = float((e.get("d") or {}).get("duration_s") or 0)
+        if held >= HELD_S:
+            points += 2 if held >= HELD_LONG_S else 1
+            why.append(f"held:{int(held)}")
+    if kind == "tarpit_enter" and tarpit_visits >= AGAIN_N:
+        points += 1
+        why.append(f"again:{tarpit_visits}")
     if e.get("rs") and kind == "syn":
         points -= 2
         why.append("noise")

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Console, tarpit and alerts:**
+  - the interest level counts the tarpit: a minute or more held (two points from ten minutes),
+    and a third visit within the hour;
+  - a listed source gets its own alert only when its record reaches interest level 2
+    (`alerts.new_listed_min_level`); the others are counted in one alert an hour;
+  - buttons by kind of alert, with counts, to show one kind only;
+  - the live list holds still while the pointer is on it, and a bar shows the reasons of the
+    row under the pointer at once (tooltips never had time to appear).
+
 - **Console, what is worth a click:**
   - every record carries an interest level (0–3) and the reasons for it: a new or returning
     source, a known exploit (in KEV or not), a login, shell commands, a dropper, a password made

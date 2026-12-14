@@ -638,7 +638,10 @@
   }
 
   // Interest: icons and sentences for the reasons the console gives with each record.
-  const WHY_ICON = { new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
+  function fmtHeld(s) {
+    return s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
+  }
+  const WHY_ICON = { held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
     dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠" };
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
@@ -658,6 +661,8 @@
       case "newpattern": return `starts a ${KIND_LABELS[v] || v} pattern never seen before`;
       case "group": return `shares a distinctive pattern with ${v} sources`;
       case "tool": return `tool: ${v}`;
+      case "held": return `stayed ${fmtHeld(+v)} in the tarpit`;
+      case "again": return `back in the tarpit for the ${v}th time this hour`;
       case "noise": return "declared research scanner";
       default: return code;
     }
@@ -744,7 +749,22 @@
     return order;
   }
 
+  // While the pointer is on the list it holds still, so a row can be read and its reasons shown
+  // in the bar above without waiting for a tooltip.
+  let listHeld = false;
+  let listPending = false;
+
+  function showWhy(e) {
+    const bar = $("why-bar");
+    if (!e) { bar.textContent = listHeld ? "held while the pointer is on the list" : ""; return; }
+    const why = whySentence(e);
+    bar.textContent = `${e.ip} · ${why || "nothing stands out"}`;
+    bar.classList.toggle("has", !!why);
+  }
+
   function renderList(list) {
+    if (listHeld) { listPending = true; return; }
+    listPending = false;
     const body = $("events");
     const frag = document.createDocumentFragment();
     if (groupRepeats) {
@@ -762,8 +782,7 @@
           td(g.n > 1 ? `×${g.n}` : e.k, "dim"), tdDetail(e));
         const cls = rowClass(e);
         if (cls) tr.className = cls;
-        const why = whySentence(e);
-        tr.title = why ? `${why}\n${[...g.kinds].join(", ")}` : [...g.kinds].join(", ");
+        tr.addEventListener("mouseenter", () => showWhy(e));
         tr.addEventListener("click", () => openDetail(g.e));
         frag.append(tr);
       }
@@ -776,8 +795,7 @@
       const tr = document.createElement("tr");
       const cls = rowClass(e);
       if (cls) tr.className = cls;
-      const why = whySentence(e);
-      if (why) tr.title = why;
+      tr.addEventListener("mouseenter", () => showWhy(e));
       const ports = eventPorts(e);
       const ant = document.createElement("td");
       const sw = document.createElement("span");
@@ -1909,6 +1927,13 @@
     if (!out.length) $("highlights").append(Object.assign(document.createElement("li"), { className: "hint", textContent: "Nothing above this level in the window yet." }));
   }
   $("hl-level").addEventListener("change", renderHighlights);
+  $("events").addEventListener("mouseenter", () => { listHeld = true; showWhy(null); });
+  $("events").addEventListener("mouseleave", () => {
+    listHeld = false;
+    showWhy(null);
+    $("why-bar").classList.remove("has");
+    if (listPending) renderList(matching);
+  });
   $("group-repeats").addEventListener("click", (ev) => {
     groupRepeats = !groupRepeats;
     ev.currentTarget.setAttribute("aria-pressed", String(groupRepeats));
@@ -2740,9 +2765,32 @@
     else if (a.port !== undefined) setField("f-ports", a.port, false);
   }
 
+  const ALERT_NAMES = { new_listed_source: "new listed source", listed_digest: "listed, hourly",
+    port_spike: "port spike", new_data_port: "first data on a port", new_pattern: "new pattern",
+    trend: "tag trend", targeted_password: "targeted password" };
+  let alertType = "";
+
+  function renderAlertTypes() {
+    const counts = new Map();
+    for (const a of state.alerts) counts.set(a.type, (counts.get(a.type) || 0) + 1);
+    if (alertType && !counts.has(alertType)) alertType = "";
+    const chip = (type, label, n) => {
+      const b = document.createElement("button");
+      b.className = "btn small";
+      b.setAttribute("aria-pressed", String(alertType === type));
+      b.textContent = `${label} ${n}`;
+      b.addEventListener("click", () => { alertType = type; renderAlerts(); });
+      return b;
+    };
+    $("alert-types").replaceChildren(chip("", "all", state.alerts.length),
+      ...[...counts].sort((a, b) => b[1] - a[1]).map(([t, n]) => chip(t, ALERT_NAMES[t] || t, n)));
+  }
+
   function renderAlerts() {
     const ol = $("alerts");
-    ol.replaceChildren(...state.alerts.slice().reverse().map((a) => {
+    renderAlertTypes();
+    const shown = alertType ? state.alerts.filter((a) => a.type === alertType) : state.alerts;
+    ol.replaceChildren(...shown.slice().reverse().map((a) => {
       const li = document.createElement("li");
       li.className = "alert " + a.type;
       const t = document.createElement("time");

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 from .config import AlertConfig
@@ -26,6 +26,9 @@ class Alerts:
         self.minute = 0
         self.sent: dict[str, int] = {}
         self.suppressed = 0
+        self.quiet_hour = 0
+        self.quiet_listed: Counter[str] = Counter()
+        self.quiet_sources = 0
 
     def learn(self, e: dict[str, Any]) -> None:
         """Take in a record from history without raising alerts."""
@@ -45,10 +48,24 @@ class Alerts:
         ip = e.get("ip", "")
         place = (e.get("g") or {}).get("country") or (e.get("g") or {}).get("cc") or ""
 
+        hour = int(t // 3600)
+        if hour != self.quiet_hour:
+            if self.quiet_sources and self.cfg.listed_digest:
+                lists = ", ".join(f"{name} {n}" for name, n in self.quiet_listed.most_common(4))
+                out.append({"type": "listed_digest", "a": e.get("a"),
+                            "title": f"{self.quiet_sources} new sources in IoC lists "
+                                     f"in the last hour",
+                            "detail": f"nothing more than scanning from them · {lists}"})
+            self.quiet_hour, self.quiet_listed, self.quiet_sources = hour, Counter(), 0
+
         if e.get("i"):
             first = ip not in self.listed_seen
             self.listed_seen[ip] = t
-            if first and warm and self.cfg.new_listed_source:
+            if (first and warm and self.cfg.new_listed_source
+                    and int(e.get("iv") or 0) < self.cfg.new_listed_min_level):
+                self.quiet_sources += 1
+                self.quiet_listed.update(e["i"])
+            elif first and warm and self.cfg.new_listed_source:
                 out.append({"type": "new_listed_source", "ip": ip, "a": e.get("a"),
                             "title": f"New source in IoC lists: {ip}",
                             "detail": f"{', '.join(e['i'])}{' · ' + place if place else ''}"})
