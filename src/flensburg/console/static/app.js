@@ -1243,6 +1243,93 @@
   $("open-changes").addEventListener("click", openChanges);
   $("changes-day").addEventListener("change", openChanges);
 
+  /* ---------------------------------------------------------------- query */
+
+  let sqlSchema = null;
+  async function openSql() {
+    if (!sqlSchema) {
+      const r = await fetch("/api/sql/schema");
+      if (!r.ok) { toast({ type: "info", title: "Query", detail: await r.text() }); return; }
+      sqlSchema = await r.json();
+      $("sql-examples").append(...sqlSchema.examples.map((x, i) => Object.assign(document.createElement("option"), { value: String(i), textContent: x.title })));
+      $("sql-schema").replaceChildren(...sqlSchema.tables.map((t) => {
+        const item = document.createElement("li");
+        const name = document.createElement("code");
+        name.textContent = t.name;
+        name.title = t.type;
+        const cols = document.createElement("small");
+        cols.textContent = t.columns.join(", ");
+        item.append(name, " ", cols);
+        item.addEventListener("click", () => insertSql(t.name));
+        return item;
+      }));
+      try { $("sql-text").value = localStorage.getItem("flensburg.sql") || ""; } catch (err) { /* no storage */ }
+    }
+    if (!$("sql").open) $("sql").showModal();
+    $("sql-text").focus();
+  }
+
+  function insertSql(text) {
+    const ta = $("sql-text");
+    const at = ta.selectionStart ?? ta.value.length;
+    ta.value = ta.value.slice(0, at) + text + ta.value.slice(ta.selectionEnd ?? at);
+    ta.focus();
+  }
+
+  async function runSql() {
+    const query = $("sql-text").value;
+    try { localStorage.setItem("flensburg.sql", query); } catch (err) { /* no storage */ }
+    $("sql-state").textContent = "running…";
+    $("sql-run").disabled = true;
+    let d;
+    try {
+      const r = await fetch("/api/sql", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "flensburg" }, body: JSON.stringify({ query }) });
+      const text = await r.text();
+      try { d = JSON.parse(text); } catch (err) { d = { error: text }; }
+    } catch (err) { d = { error: "the console did not answer" }; }
+    $("sql-run").disabled = false;
+    const table = $("sql-result");
+    if (d.error) {
+      $("sql-state").textContent = d.error;
+      $("sql-state").className = "hint bad";
+      table.replaceChildren();
+      return;
+    }
+    $("sql-state").className = "hint";
+    $("sql-state").textContent = `${d.rows.length}${d.more ? "+" : ""} rows in ${d.ms} ms${d.more ? " (first 1000 shown)" : ""}`;
+    const head = document.createElement("tr");
+    head.append(...d.columns.map((c) => Object.assign(document.createElement("th"), { textContent: c })));
+    const ipCol = d.columns.findIndex((c) => c.toLowerCase() === "ip");
+    const body = d.rows.map((row) => {
+      const tr = document.createElement("tr");
+      row.forEach((v, i) => {
+        const cell = document.createElement("td");
+        cell.textContent = v === null ? "" : String(v);
+        if (v === null) cell.className = "dim";
+        if (i === ipCol && v) {
+          cell.className = "link";
+          cell.addEventListener("click", () => { $("sql").close(); openProfile(String(v)); });
+        }
+        tr.append(cell);
+      });
+      return tr;
+    });
+    table.replaceChildren(Object.assign(document.createElement("thead"), {}), document.createElement("tbody"));
+    table.tHead.append(head);
+    table.tBodies[0].append(...body);
+  }
+
+  $("open-sql").addEventListener("click", openSql);
+  $("sql-run").addEventListener("click", runSql);
+  $("sql-text").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); runSql(); }
+  });
+  $("sql-examples").addEventListener("change", (ev) => {
+    const x = sqlSchema && sqlSchema.examples[+ev.target.value];
+    if (x) { $("sql-text").value = x.query; runSql(); }
+    ev.target.value = "";
+  });
+
   /* ------------------------------------------------------------- patterns */
 
   const KIND_LABELS = { tcp: "TCP", http: "HTTP client", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };

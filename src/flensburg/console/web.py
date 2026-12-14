@@ -29,6 +29,7 @@ from .hub import Hub
 from .intel import SIGNATURES, Kev
 from .lookup import LookupError_, Lookups
 from .memory import LongMemory
+from .sql import QueryError, SqlConsole
 from .store import Store, check_note
 
 BATCH_S = 0.25
@@ -91,7 +92,8 @@ class ConsoleWeb:
                  users: dict[str, str] | None = None, status: Any = None,
                  store: Store | None = None, lookups: Lookups | None = None,
                  export_token: str | None = None, correlator: Correlator | None = None,
-                 memory: LongMemory | None = None, kev: Kev | None = None) -> None:
+                 memory: LongMemory | None = None, kev: Kev | None = None,
+                 sql: SqlConsole | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -104,6 +106,8 @@ class ConsoleWeb:
         self.correlator = correlator
         self.memory = memory
         self.kev = kev
+        self.sql = sql
+        self.sql_running = asyncio.Semaphore(2)
         self.clients = 0
         self._verified: dict[str, float] = {}
         self._session: aiohttp.ClientSession | None = None
@@ -131,6 +135,8 @@ class ConsoleWeb:
         app.router.add_get("/api/exploits", self.exploits)
         app.router.add_get("/api/credentials", self.credentials)
         app.router.add_get("/api/changes", self.changes)
+        app.router.add_get("/api/sql/schema", self.sql_schema)
+        app.router.add_post("/api/sql", self.sql_query)
         app.router.add_put("/api/notes/{target}", self.put_note)
         app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
         app.router.add_get("/api/export/ips.txt", self.export_ips)
@@ -506,6 +512,39 @@ class ConsoleWeb:
             raise web.HTTPBadRequest(text="ago is between 0 and 400")
         day = int(time.time() // 86400) - ago
         return web.json_response(await asyncio.to_thread(self.memory.changes, day))
+
+    def _need_sql(self) -> SqlConsole:
+        if self.sql is None:
+            raise web.HTTPNotFound(text="the SQL console is switched off (web.sql)")
+        return self.sql
+
+    async def sql_schema(self, request: web.Request) -> web.Response:
+        sql = self._need_sql()
+        try:
+            return web.json_response(await asyncio.to_thread(sql.schema))
+        except Exception as exc:  # noqa: BLE001 - a damaged or missing file is reported
+            raise web.HTTPServiceUnavailable(text=str(exc)) from None
+
+    async def sql_query(self, request: web.Request) -> web.Response:
+        """One read-only query over the history and the long memory."""
+        sql = self._need_sql()
+        try:
+            body = await request.json()
+            query = body.get("query")
+            if not isinstance(query, str):
+                raise TypeError
+        except (ValueError, TypeError, AttributeError):
+            raise web.HTTPBadRequest(text='expected {"query": "SELECT ..."}') from None
+        if self.sql_running.locked():
+            raise web.HTTPTooManyRequests(text="two queries are already running")
+        async with self.sql_running:
+            if self.store is not None:
+                await asyncio.to_thread(self.store.flush)
+            try:
+                result = await asyncio.to_thread(sql.run, query)
+            except QueryError as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response(result)
 
     async def exploits(self, request: web.Request) -> web.Response:
         """The known-exploit list, with what the CISA catalogue says about each CVE."""

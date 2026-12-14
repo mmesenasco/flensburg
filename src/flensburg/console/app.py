@@ -23,6 +23,7 @@ from .ioc import IocStore
 from .lookup import Lookups
 from .memory import LongMemory
 from .scanners import ResearchScanners
+from .sql import SqlConsole
 from .store import Store, run_store
 from .web import ConsoleWeb, load_users
 
@@ -63,6 +64,9 @@ class Console:
                               max_rate=cfg.web.max_rate, users=users, status=self.status,
                               store=self.store, lookups=Lookups(cfg.lookup),
                               correlator=self.correlator, kev=self.kev,
+                              sql=SqlConsole(self.store.path,
+                                             self.memory.path if cfg.memory.enabled else None)
+                              if cfg.web.sql else None,
                               memory=self.memory if cfg.memory.enabled else None,
                               export_token=token)
 

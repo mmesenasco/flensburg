@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Console, Query:** read-only SQL over the history and the long memory, with an `ev` view of
+  the records, examples, a 5-second and 1000-row limit (`web.sql`).
+
 - **Console, logins and changes:**
   - usernames and passwords tried against the antennas, when they keep them, with new *Login*
     and *Wordlist* patterns;
