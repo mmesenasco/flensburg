@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Console, Practice:** triage cases from the records at the top interest level, with the
+  console's reading revealed after the answers and a prediction settled from the long memory;
+  three daily missions checked against the traffic; a daily logbook with the best catch and
+  everything heard for the first time ever; points, ranks, streaks and the species of the week
+  (`practice.db`).
+
 - **Console, clearer interface:**
   - Analysis, Logins, Changes and Query move into an *Investigate* menu;
   - filter sections fold, show how many settings are active and stay open when they have some;

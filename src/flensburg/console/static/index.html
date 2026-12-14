@@ -43,6 +43,7 @@
         <button id="open-sql" title="Read-only SQL over the history and the long memory">Query</button>
       </div>
     </div>
+    <button id="open-practice" class="btn" title="Triage cases, daily missions and the logbook">Practice <span id="practice-count" class="badge" hidden>0</span></button>
     <span class="sep" aria-hidden="true"></span>
     <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
       <label for="squelch">SQ</label>
@@ -509,6 +510,37 @@
       <h3>Countries</h3><ol id="changes-countries" class="tops"></ol>
       <h3>Networks</h3><ol id="changes-networks" class="tops"></ol>
     </section>
+  </div>
+</dialog>
+
+<dialog id="practice" class="profile wide"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Practice</h2>
+    <div id="pr-stats" class="pr-stats"></div>
+  </header>
+  <nav class="ptabs" role="tablist" aria-label="Practice">
+    <button role="tab" data-prtab="cases" aria-selected="true">Cases <span class="n" id="pr-n-cases"></span></button>
+    <button role="tab" data-prtab="missions" aria-selected="false">Missions <span class="n" id="pr-n-missions"></span></button>
+    <button role="tab" data-prtab="logbook" aria-selected="false">Logbook</button>
+  </nav>
+  <div class="prtab" id="prtab-cases">
+    <div class="pr-cases">
+      <section>
+        <h3>Open cases</h3>
+        <ol id="pr-open" class="tops"></ol>
+        <p class="hint" id="pr-open-hint">A record at the top interest level opens a case, one per source a day.</p>
+        <h3>Solved lately</h3>
+        <ol id="pr-recent" class="tops"></ol>
+      </section>
+      <section id="pr-case"><p class="hint">Pick a case on the left. Look at the evidence, investigate as you like (the source profile is one click away), answer, then compare with the console's reading.</p></section>
+    </div>
+  </div>
+  <div class="prtab" id="prtab-missions" hidden>
+    <p class="hint">Three a day, from the live traffic. Find a source that fits and give its address: the console checks it against the records that qualified. A mission is worth twice a right answer.</p>
+    <ol id="pr-missions" class="missions"></ol>
+  </div>
+  <div class="prtab" id="prtab-logbook" hidden>
+    <div id="pr-species" class="species" hidden></div>
+    <ol id="pr-logbook" class="logbook"></ol>
   </div>
 </dialog>
 

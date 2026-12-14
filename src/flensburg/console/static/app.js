@@ -2480,6 +2480,253 @@
   for (const id of ["an-rkey", "an-rdays", "an-rwhat"]) $(id).addEventListener("change", loadRhythm);
   $("an-rval").addEventListener("change", loadRhythm);
 
+  /* -------------------------------------------------------------- practice */
+
+  let practice = null;
+  let prTab = "cases";
+
+  async function loadPractice() {
+    try {
+      const r = await fetch("/api/practice");
+      if (!r.ok) { $("open-practice").hidden = true; return; }
+      practice = await r.json();
+    } catch (err) { return; }
+    $("open-practice").hidden = false;
+    const open = practice.open.length;
+    $("practice-count").hidden = !open;
+    $("practice-count").textContent = open;
+    if ($("practice").open) renderPractice();
+  }
+
+  function showPracticeTab(name) {
+    prTab = name;
+    for (const b of document.querySelectorAll("[data-prtab]")) b.setAttribute("aria-selected", String(b.dataset.prtab === name));
+    for (const div of document.querySelectorAll("#practice .prtab")) div.hidden = div.id !== "prtab-" + name;
+  }
+  for (const b of document.querySelectorAll("[data-prtab]")) b.addEventListener("click", () => showPracticeTab(b.dataset.prtab));
+
+  function el(tag, cls, text) {
+    const x = document.createElement(tag);
+    if (cls) x.className = cls;
+    if (text !== undefined) x.textContent = text;
+    return x;
+  }
+
+  function renderPractice() {
+    const p = practice;
+    if (!p) return;
+    const stats = $("pr-stats");
+    const progress = el("span", "pr-progress");
+    if (p.next) {
+      const bar = el("span", "bar");
+      const prev = [0, 100, 400, 1000, 2500].filter((x) => x <= p.points).pop();
+      bar.style.width = `${Math.round((p.points - prev) / (p.next.points - prev) * 100)}%`;
+      progress.append(bar);
+      progress.title = `${p.next.points - p.points} points to ${p.next.rank}`;
+    }
+    stats.replaceChildren(
+      el("b", "pr-rank", p.rank), progress, el("span", "", `${p.points} points`),
+      el("span", "", p.streak ? `🔥 ${p.streak}-day streak` : "no streak yet"),
+      el("span", "", `${p.cases_solved} case${p.cases_solved === 1 ? "" : "s"}${p.accuracy !== null ? ` · ${Math.round(p.accuracy * 100)}% right` : ""}`),
+      el("span", "", `${p.missions_done} mission${p.missions_done === 1 ? "" : "s"}`),
+      el("span", "", p.predictions.settled ? `predictions ${p.predictions.right}/${p.predictions.settled}` : "no predictions settled yet"));
+    $("pr-n-cases").textContent = p.open.length || "";
+    const todo = p.missions.filter((m) => !m.done).length;
+    $("pr-n-missions").textContent = todo || "";
+    $("pr-open").replaceChildren(...p.open.map((c) => {
+      const item = li(`${timeOf(c.t * 1000)} · ${c.ip} · ${c.event.k}${c.event.dp ? " :" + c.event.dp : ""}`, c.event.g && c.event.g.cc || "", () => openCase(c.id));
+      return item;
+    }));
+    $("pr-open-hint").hidden = p.open.length > 0;
+    $("pr-recent").replaceChildren(...p.recent.map((c) => {
+      const pred = c.predict ? (c.outcome ? (c.predict === c.outcome ? " · prediction ✓" : " · prediction ✗") : " · prediction pending") : "";
+      return li(`${c.ip}${pred}`, `${c.score}/${c.max}`, () => openCase(c.id));
+    }));
+    renderMissions(p.missions);
+    renderLogbook(p.logbook, p.species);
+  }
+
+  function evidenceKv(ev) {
+    const g = ev.g || {};
+    const d = ev.d || {};
+    const rows = [
+      ["When", new Date(ev.t * 1000).toLocaleString([], { hour12: false })],
+      ["Record", `${ev.k}${ev.dp ? " on port " + ev.dp : ""}${ev.p ? " (" + ev.p + ")" : ""}`],
+      ["From", [g.country || g.cc, g.asn ? `AS${g.asn} ${g.org || ""}` : ""].filter(Boolean).join(" · ")],
+      ["Detail", ev.x || ""],
+    ];
+    if (d.method || d.path) rows.push(["Request", `${d.method || ""} ${d.path || ""}`.trim()]);
+    if (d.logins && d.logins.length) rows.push(["Logins", d.logins.map(([u, pw]) => credLabel(u, pw)).join(", ")]);
+    if (d.duration_s) rows.push(["Held", `${d.duration_s} s`]);
+    return rows.filter(([, v]) => v);
+  }
+
+  async function openCase(id) {
+    const box = $("pr-case");
+    box.replaceChildren(el("p", "hint", "Loading…"));
+    const r = await fetch(`/api/practice/cases/${id}`);
+    if (!r.ok) { box.replaceChildren(el("p", "hint", await r.text())); return; }
+    renderCase(await r.json());
+  }
+
+  function renderCase(c) {
+    const box = $("pr-case");
+    const head = el("div", "case-head");
+    const title = el("h3", "", `Case #${c.id} · ${c.ip}`);
+    const inv = el("button", "btn small", "Investigate the source");
+    inv.type = "button";
+    inv.addEventListener("click", () => { $("practice").close(); openProfile(c.ip); });
+    head.append(title, inv);
+    const kv = el("dl", "kv");
+    fillKv(kv, evidenceKv(c.event));
+    box.replaceChildren(head, kv);
+    const d = c.event.d || {};
+    if (d.commands && d.commands.length) {
+      box.append(el("pre", "shell-log", d.commands.map((x) => "# " + x).join("\n")));
+    }
+    if (d.downloads && d.downloads.length) box.append(el("p", "hint", `Asked to download from: ${d.downloads.join(", ")} (nothing was fetched).`));
+    const form = el("form", "case-form");
+    for (const q of c.questions) {
+      const fs = el("fieldset", "q");
+      fs.append(el("legend", "", q.prompt));
+      for (const opt of q.options) {
+        const lab = el("label", "opt");
+        const input = Object.assign(document.createElement("input"), { type: "radio", name: q.id, value: opt });
+        if (c.status === "solved") {
+          input.disabled = true;
+          input.checked = q.given === opt;
+          if (opt === q.answer) lab.classList.add("right");
+          else if (q.given === opt) lab.classList.add("wrong");
+        }
+        lab.append(input, " ", opt);
+        fs.append(lab);
+      }
+      if (c.status === "solved") {
+        fs.append(el("p", "explain " + (q.given === q.answer ? "right" : "wrong"), `${q.given === q.answer ? "✓" : "✗"} ${q.explain}`));
+      }
+      form.append(fs);
+    }
+    const pfs = el("fieldset", "q");
+    pfs.append(el("legend", "", "Prediction: will it come back on another day within a week?"));
+    for (const [v, label] of [["", "No guess"], ["back", "It will come back"], ["gone", "It will not"]]) {
+      const lab = el("label", "opt");
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "predict", value: v });
+      if (c.status === "solved") { input.disabled = true; input.checked = (c.predict || "") === v; } else input.checked = v === "";
+      lab.append(input, " ", label);
+      pfs.append(lab);
+    }
+    if (c.status === "solved" && c.predict) {
+      pfs.append(el("p", "explain", c.outcome ? `It ${c.outcome === "back" ? "came back" : "did not come back"}: ${c.predict === c.outcome ? "right" : "wrong"}.` : "Settled from the long memory a day after, at most a week."));
+    }
+    form.append(pfs);
+    if (c.status === "open") {
+      const submit = el("button", "btn", "Check my answers");
+      submit.type = "submit";
+      const skip = el("button", "btn", "Skip");
+      skip.type = "button";
+      skip.addEventListener("click", async () => {
+        await fetch(`/api/practice/cases/${c.id}/skip`, { method: "POST", headers: HEADERS, body: "{}" });
+        $("pr-case").replaceChildren(el("p", "hint", "Skipped."));
+        loadPractice();
+      });
+      const msg = el("span", "hint");
+      form.append(submit, " ", skip, " ", msg);
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const answers = {};
+        for (const q of c.questions) {
+          const v = form.querySelector(`input[name="${q.id}"]:checked`);
+          if (!v) { msg.textContent = "Answer every question first."; return; }
+          answers[q.id] = v.value;
+        }
+        const pv = form.querySelector('input[name="predict"]:checked');
+        const r = await fetch(`/api/practice/cases/${c.id}`, { method: "POST", headers: HEADERS, body: JSON.stringify({ answers, predict: pv && pv.value ? pv.value : null }) });
+        if (!r.ok) { msg.textContent = await r.text(); return; }
+        const solved = await r.json();
+        renderCase(solved);
+        loadPractice();
+      });
+    } else if (c.status === "solved") {
+      form.append(el("p", "case-score", `${c.score} of ${c.max} points`));
+    } else {
+      form.append(el("p", "hint", `This case is ${c.status}.`));
+    }
+    box.append(form);
+  }
+
+  function renderMissions(missions) {
+    $("pr-missions").replaceChildren(...missions.map((m) => {
+      const item = el("li", m.done ? "done" : "");
+      item.append(el("b", "", (m.done ? "✓ " : "") + m.title));
+      const meta = el("p", "hint", m.done ? `Done with ${m.ip}.` : `${m.qualified} source${m.qualified === 1 ? "" : "s"} qualified so far today.`);
+      item.append(meta);
+      if (!m.done) {
+        const hint = el("button", "link", "Hint");
+        hint.type = "button";
+        hint.addEventListener("click", () => { hint.replaceWith(el("span", "hint", m.hint)); });
+        const form = el("form", "mission-form");
+        const input = Object.assign(document.createElement("input"), { placeholder: "address of the source", spellcheck: false });
+        const go = el("button", "btn small", "Check");
+        const msg = el("span", "hint");
+        form.append(input, " ", go, " ", msg);
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const r = await fetch(`/api/practice/missions/${m.id}`, { method: "POST", headers: HEADERS, body: JSON.stringify({ ip: input.value.trim() }) });
+          if (!r.ok) { msg.textContent = await r.text(); return; }
+          const res = await r.json();
+          msg.textContent = res.ok ? "Right!" : "Not that one: it did not qualify today.";
+          if (res.ok) loadPractice();
+        });
+        item.append(hint, form);
+      }
+      return item;
+    }));
+  }
+
+  function renderLogbook(days, species) {
+    const sp = $("pr-species");
+    sp.hidden = !species;
+    if (species) {
+      sp.replaceChildren(el("h3", "", "Species of the week"), el("b", "", species.name),
+        el("span", "dim", ` · ${species.family} · ${species.sources} source-days this week`),
+        el("p", "", species.about || ""));
+      const filter = el("button", "btn small", "Show its records");
+      filter.addEventListener("click", () => { $("practice").close(); setField("f-tag", species.tag, false); });
+      sp.append(filter);
+    }
+    $("pr-logbook").replaceChildren(...days.map((d) => {
+      const item = el("li", "");
+      const date = new Date(d.day * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+      item.append(el("h4", "", date));
+      item.append(el("p", "", `${(d.records || 0).toLocaleString()} records · ${(d.sources || 0).toLocaleString()} sources · ${d.countries || 0} countries · ${d.cases} case${d.cases === 1 ? "" : "s"} (${d.points} points) · ${d.missions} mission${d.missions === 1 ? "" : "s"}`));
+      const facts = el("ul", "facts");
+      const ipLink = (ip) => { const b = el("button", "link", ip); b.type = "button"; b.addEventListener("click", () => { $("practice").close(); openProfile(ip); }); return b; };
+      if (d.best) {
+        const x = el("li", "");
+        x.append("Best catch: ", ipLink(d.best.ip), ` ${"●".repeat(d.best.iv)} ${d.best.why.map(whyText).join(" · ")}`);
+        facts.append(x);
+      }
+      if (d.tarpit) { const x = el("li", ""); x.append("Longest in the tarpit: ", ipLink(d.tarpit.ip), ` ${fmtHeld(Math.round(d.tarpit.s))}`); facts.append(x); }
+      if (d.shell) { const x = el("li", ""); x.append("Longest shell session: ", ipLink(d.shell.ip), ` ${d.shell.commands} commands`); facts.append(x); }
+      item.append(facts);
+      if (d.new && d.new.length) {
+        const chips = el("div", "tag-chips");
+        for (const n of d.new) chips.append(el("span", "chip", `${n.kind}: ${n.name}`));
+        item.append(el("p", "hint", "Heard for the first time ever:"), chips);
+      }
+      return item;
+    }));
+  }
+
+  $("open-practice").addEventListener("click", () => {
+    if (!$("practice").open) $("practice").showModal();
+    showPracticeTab(prTab);
+    renderPractice();
+    loadPractice();
+  });
+  loadPractice();
+  setInterval(loadPractice, 60000);
+
   /* ---------------------------------------------------------------- query */
 
   let sqlSchema = null;
