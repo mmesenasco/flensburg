@@ -217,6 +217,11 @@ class AlertConfig(_Strict):
     enabled: bool = True
     # A source in an IoC list seen for the first time in the last ``history.hours``.
     new_listed_source: bool = True
+    # With IPsum and the other big lists most scanners are listed, so an alert for each would
+    # drown everything else: only those whose record reaches this interest level (0 = all) get
+    # one, and the others are counted in one alert an hour.
+    new_listed_min_level: int = Field(2, ge=0, le=3)
+    listed_digest: bool = True
     # A destination port with ``spike_factor`` times its usual 5-minute volume (and at least
     # ``spike_min`` records).
     port_spike: bool = True

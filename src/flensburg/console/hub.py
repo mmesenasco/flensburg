@@ -88,6 +88,7 @@ class Hub:
         self.cred_tokens: list[str] = []
         self.kev: Any = None  # the CISA catalogue, set by the app
         self.targeted_seen: set[tuple[str, str]] = set()
+        self.tarpit_visits: dict[str, list[float]] = {}
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -207,8 +208,10 @@ class Hub:
                                 if pid not in self.memory.first_seen]
                 self.memory.observe(event, joined)
         hit = bool(self.cred_tokens and event.get("cr") and self._targeted(event))
+        visits = self._tarpit_visit(event) if event["k"] == "tarpit_enter" else 0
         lvl, why = assess(event, first_seen=first_seen, last_day=last_day, memory_since=since,
-                          new_patterns=new_patterns, groups=groups, kev=self.kev, targeted=hit)
+                          new_patterns=new_patterns, groups=groups, kev=self.kev, targeted=hit,
+                          tarpit_visits=visits)
         if lvl:
             event["iv"] = lvl
         if why:
@@ -224,6 +227,16 @@ class Hub:
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
+
+    def _tarpit_visit(self, event: dict[str, Any]) -> int:
+        """How many times this source came into a tarpit in the last hour, this time included."""
+        ip, t = event.get("ip") or "", float(event.get("t") or 0)
+        if len(self.tarpit_visits) > 20_000:
+            self.tarpit_visits = {k: v for k, v in self.tarpit_visits.items() if v[-1] > t - 3600}
+        times = [x for x in self.tarpit_visits.get(ip, ()) if x > t - 3600][-50:]
+        times.append(t)
+        self.tarpit_visits[ip] = times
+        return len(times)
 
     def _targeted(self, event: dict[str, Any]) -> bool:
         found = False

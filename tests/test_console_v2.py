@@ -220,7 +220,8 @@ def test_filters_match_the_page():
 # -- alerts ---------------------------------------------------------------------------------
 
 def test_alerts():
-    alerts = Alerts(AlertConfig(warmup_min=0, spike_min=5, spike_factor=3), 86400)
+    cfg = AlertConfig(new_listed_min_level=0, warmup_min=0, spike_min=5, spike_factor=3)
+    alerts = Alerts(cfg, 86400)
     assert alerts.observe(ev(1, i=["feodo"], g={"country": "Netherlands"}), now=NOW)[0][
         "type"] == "new_listed_source"
     assert alerts.observe(ev(2, i=["feodo"]), now=NOW) == []  # seen already
@@ -231,13 +232,13 @@ def test_alerts():
     for i in range(10):
         spikes += alerts.observe(ev(10 + i, dp=5555), now=NOW)
     assert [a["type"] for a in spikes] == ["port_spike"]  # once per port and window
-    flood = Alerts(AlertConfig(warmup_min=0), 86400)
+    flood = Alerts(AlertConfig(new_listed_min_level=0, warmup_min=0), 86400)
     many = [a for i in range(30) for a in flood.observe(
         ev(100 + i, ip=f"192.0.2.{i + 1}", i=["feodo"]), now=NOW)]
     assert len(many) == 10 and flood.suppressed == 20
     quiet = Alerts(AlertConfig(warmup_min=60), 86400)
     assert quiet.observe(ev(1, i=["feodo"]), now=time.time()) == []
-    learned = Alerts(AlertConfig(warmup_min=0), 86400)
+    learned = Alerts(AlertConfig(new_listed_min_level=0, warmup_min=0), 86400)
     learned.learn(ev(1, i=["feodo"]))
     assert learned.observe(ev(2, i=["feodo"]), now=NOW) == []
 
@@ -257,7 +258,7 @@ def make_web(tmp_path, **kwargs):
     ioc.load_text("bad", "198.51.100.7\n")
     store = Store(HistoryConfig(), tmp_path)
     hub = Hub(NoGeo(), ioc, 100, store=store,
-              alerts=Alerts(AlertConfig(warmup_min=0), 86400))
+              alerts=Alerts(AlertConfig(new_listed_min_level=0, warmup_min=0), 86400))
     web = ConsoleWeb(hub, title="t", max_clients=4, max_rate=10, store=store, **kwargs)
     return hub, web
 

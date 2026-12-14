@@ -198,8 +198,9 @@
       <div class="live-bar">
         <button id="group-repeats" class="btn small" aria-pressed="false" title="One row per source, updated as it goes on">Group repeats</button>
         <button id="dim-noise" class="btn small" aria-pressed="true" title="Dim declared scanners' SYNs and other records of no particular interest">Dim noise</button>
-        <span class="hint">● interest · hover a row for why</span>
+        <span class="hint">● interest · point at the list to hold it</span>
       </div>
+      <div id="why-bar" class="why-bar" aria-live="polite"></div>
       <table class="events"><thead><tr><th></th><th></th><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
       <tbody id="events"></tbody></table>
     </div>
@@ -263,6 +264,7 @@
       <ol id="tp-held" class="tops"></ol>
     </div>
     <div id="tab-alerts" class="tab" hidden>
+      <div id="alert-types" class="live-bar wrap"></div>
       <ol id="alerts" class="alerts"></ol>
       <p class="hint" id="alerts-hint">No alerts yet.</p>
     </div>

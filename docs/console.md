@@ -38,7 +38,8 @@ one" shows who scans all of them.
 
 The live list can scroll by at several records a second. Each record carries an interest level,
 shown as one to three dots in the second column, and the reasons for it, shown as icons in the
-Detail column and spelled out when you hover a row:
+Detail column. Point at the list and it holds still: the bar above it spells out the reasons of
+the row under the pointer, and the list catches up as soon as the pointer leaves.
 
 | Icon | Reason | Points |
 |---|---|---|
@@ -53,6 +54,8 @@ Detail column and spelled out when you hover a row:
 | ◆ | starts a pattern never seen before (HTTP, TLS, credentials, commands, payload…) | 2 |
 | ⛓ | shares a distinctive pattern with three or more sources | 1 |
 | 🛠 | a less common tool | 1 |
+| ⏳ | stayed a minute or more in a tarpit; two points from ten minutes | 1 (2) |
+| ⟳ | back in a tarpit for the third time or more within an hour | 1 |
 
 A declared research scanner's SYN loses two points. One or two points make level 1, three or
 four level 2, five or more level 3. The levels are a reading aid, not a verdict.
@@ -565,13 +568,15 @@ Simple and explainable, with no learning beyond a one-hour baseline:
 | Alert | When |
 |---|---|
 | New pattern | a pattern first seen in the last `memory.new_hours` reaches `memory.new_pattern_alert` sources |
-| New source in IoC lists | a listed address shows up for the first time in the last `history.hours` |
+| New source in IoC lists | a listed address shows up for the first time in the last `history.hours`, and its record reaches interest level `alerts.new_listed_min_level` (2; 0 for all) |
+| New sources in IoC lists, hourly | how many listed sources came for the first time in the last hour without doing more than scanning (`alerts.listed_digest`) |
 | Spike on a port | a port gets `spike_factor` times (5) its usual 5-minute volume, and at least `spike_min` (50) records |
 | First data on a port | a listener or decoy records data on a port that never had any before |
 
 The console stays quiet for `alerts.warmup_min` (60) minutes after it starts, and shows at most
 10 alerts of one kind per minute. Alerts are kept for 30 days. Click one to filter on its
-source or port.
+source or port. The buttons above the list show how many alerts of each kind there are and
+show only one kind.
 
 ## Wall display
 
@@ -652,7 +657,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
-| `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
+| `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |
 | `web.export_token_file` | | token that opens the address list for firewalls |

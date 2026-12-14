@@ -55,3 +55,20 @@ def test_hub_marks_events(tmp_path):
     e = json.loads(hub.buffer[-1])
     assert e["iv"] == 3 and "exploit:huawei-hg532" in e["why"]
     assert any(w.startswith("newpattern:") for w in e["why"])
+
+
+def test_tarpit_reasons():
+    assert assess({"t": NOW, "k": "tarpit_exit", "d": {"duration_s": 30}}) == (0, [])
+    assert assess({"t": NOW, "k": "tarpit_exit", "d": {"duration_s": 150.3}}) == (1, ["held:150"])
+    assert assess({"t": NOW, "k": "tarpit_exit", "d": {"duration_s": 900}})[0] == 1
+    assert assess({"t": NOW, "k": "tarpit_exit", "d": {"duration_s": 900}})[1] == ["held:900"]
+    assert assess({"t": NOW, "k": "tarpit_enter"}, tarpit_visits=2) == (0, [])
+    assert assess({"t": NOW, "k": "tarpit_enter"}, tarpit_visits=3) == (1, ["again:3"])
+
+
+def test_hub_counts_tarpit_visits(tmp_path):
+    hub, _ = make_web(tmp_path)
+    for i in range(3):
+        hub.publish("vps", rec(10 + i, ip="192.0.2.9", port=22, kind="tarpit_enter"))
+    e = json.loads(hub.buffer[-1])
+    assert e["why"] == ["again:3"]
