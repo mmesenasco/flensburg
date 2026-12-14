@@ -23,9 +23,12 @@ import time
 from collections import Counter, deque
 from typing import Any
 
-KINDS = ("tcp", "http", "payload", "decoy", "ports")
-KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "payload": "Payload",
-              "decoy": "Decoy action", "ports": "Port set"}
+from .intel import BY_ID
+
+KINDS = ("tcp", "http", "exploit", "host", "payload", "decoy", "ports")
+KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "exploit": "Known exploit",
+              "host": "Points to", "payload": "Payload", "decoy": "Decoy action",
+              "ports": "Port set"}
 MAX_PORTS = 64
 MAX_SIGS = 16
 MAX_MEMBERS = 20_000
@@ -274,6 +277,15 @@ class Correlator:
                 fp = http_fingerprint(detail)
                 if fp:
                     joined.append(self._join(s, "http", fp[0], fp[1], t))
+            for sid in e.get("ex") or ():
+                sig = BY_ID.get(sid)
+                if sig is not None:
+                    label = sig.name + (f" · {', '.join(sig.cves)}" if sig.cves else "")
+                    joined.append(self._join(s, "exploit", sid, label, t))
+            ind = e.get("ix") or {}
+            for host in (ind.get("hosts") or [])[:4]:
+                label = f"{host}{' · download and run' if ind.get('dropper') else ''}"
+                joined.append(self._join(s, "host", host, label, t))
         elif kind == "tarpit_exit":
             held = detail.get("duration_s")
             if isinstance(held, int | float):

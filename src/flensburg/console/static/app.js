@@ -29,6 +29,7 @@
     unseenAlerts: 0,
     status: null,
     notes: {},           // "ip:<addr>" or "pattern:<id>" -> {label, note}
+    exploits: {},        // signature id -> {name, kind, cves: [{id, kev, ...}]}
     pinnedSource: null,
     pinnedPattern: null,
   };
@@ -127,6 +128,7 @@
       minn: +$("f-minn").value || 0,
       maxn: +$("f-maxn").value || 0,
       label: $("f-label").value,
+      exploit: $("f-exploit").value,
     };
   }
 
@@ -175,6 +177,13 @@
     if (f.asn.size && !f.asn.has(asn)) return false;
     if (f.noasn.size && f.noasn.has(asn)) return false;
     if (f.payload && e.k !== "payload" && e.k !== "decoy") return false;
+    if (f.exploit) {
+      const ids = e.ex || [];
+      if (!ids.length) return false;
+      if (f.exploit === "exploit" || f.exploit === "recon") {
+        if (!ids.some((i) => state.exploits[i] && state.exploits[i].kind === f.exploit)) return false;
+      } else if (f.exploit !== "any" && !ids.includes(f.exploit)) return false;
+    }
     if (f.label) {
       const lab = labelOf(e.ip).toLowerCase();
       if (f.label === "*" ? !lab : f.label === "-" ? lab : lab !== f.label.toLowerCase()) return false;
@@ -202,6 +211,7 @@
     if (+$("f-minn").value) q.set("minn", String(+$("f-minn").value));
     if (+$("f-maxn").value) q.set("maxn", String(+$("f-maxn").value));
     if ($("f-label").value) q.set("lab", $("f-label").value);
+    if ($("f-exploit").value) q.set("ex", $("f-exploit").value);
     for (const id of TEXT_FIELDS) if ($(id).value.trim()) q.set(id.slice(2), $(id).value.trim());
     for (const [id, key] of CHECK_GROUPS) {
       const all = $(id).querySelectorAll("input");
@@ -231,6 +241,7 @@
     const lab = q.get("lab") || "";
     if (lab && ![...$("f-label").options].some((o) => o.value === lab)) $("f-label").append(new Option(lab, lab));
     $("f-label").value = lab;
+    $("f-exploit").value = q.get("ex") || "";
     for (const id of TEXT_FIELDS) $(id).value = q.get(id.slice(2)) || "";
     for (const [id, key] of CHECK_GROUPS) {
       const on = q.has(key) ? new Set(q.get(key).split(",")) : null;
@@ -586,6 +597,28 @@
     return c;
   }
 
+  function exploitName(id) {
+    const x = state.exploits[id];
+    return x ? x.name : id;
+  }
+
+  function isKev(id) {
+    const x = state.exploits[id];
+    return !!(x && x.cves.some((c) => c.kev));
+  }
+
+  function tdDetail(e) {
+    const c = td(e.x || (e.rs ? e.rs : e.g ? e.g.cc || "" : ""), "");
+    if (e.ex && e.ex.length) {
+      const tag = document.createElement("span");
+      const kev = e.ex.some(isKev);
+      tag.className = "tag " + (kev ? "kev" : "ex");
+      tag.textContent = exploitName(e.ex[0]);
+      c.prepend(tag, " ");
+    }
+    return c;
+  }
+
   function renderList(list) {
     const body = $("events");
     const frag = document.createDocumentFragment();
@@ -606,7 +639,7 @@
         tdSource(e),
         td(ports.length === 1 ? ports[0] : ports.length ? ports.length + " ports" : "", ""),
         td(e.k, "dim"),
-        td(e.x || (e.rs ? e.rs : e.g ? e.g.cc || "" : ""), ""),
+        tdDetail(e),
       );
       tr.addEventListener("click", () => openDetail(e));
       frag.append(tr);
@@ -908,6 +941,26 @@
       const key = `${r.k} → ${eventPorts(r).join(",")}: ${text}`.slice(0, 400);
       samples.set(key, (samples.get(key) || 0) + 1);
     }
+    const ex = new Map(), hosts = new Map();
+    for (const r of records) {
+      for (const id of r.ex || []) ex.set(id, (ex.get(id) || 0) + 1);
+      for (const u of (r.ix && r.ix.urls) || []) hosts.set(u, (hosts.get(u) || 0) + 1);
+      for (const h of (r.ix && r.ix.hosts) || []) if (![...hosts.keys()].some((u) => u.includes(h))) hosts.set(h, (hosts.get(h) || 0) + 1);
+    }
+    $("profile-intel-box").hidden = !ex.size && !hosts.size;
+    $("profile-exploits").replaceChildren(...[...ex.entries()].map(([id, n]) => {
+      const x = state.exploits[id];
+      const cves = x ? x.cves.map((c) => c.id + (c.kev ? " (KEV)" : "")).join(", ") : "";
+      return li(`${exploitName(id)}${cves ? " · " + cves : ""}`, n, () => { $("f-exploit").value = id; filtersChanged(); }, isKev(id) ? "listed" : "");
+    }));
+    $("profile-hosts").replaceChildren(...[...hosts.entries()].map(([h, n]) => {
+      const item = document.createElement("li");
+      const code = document.createElement("code");
+      code.textContent = h;
+      const count = Object.assign(document.createElement("span"), { className: "n", textContent: n > 1 ? `×${n}` : "" });
+      item.append(code, count);
+      return item;
+    }));
     const sampleList = $("profile-payloads");
     sampleList.replaceChildren(...[...samples.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, n]) => {
       const item = document.createElement("li");
@@ -1120,7 +1173,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", exploit: "Exploit", host: "Points to", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -1532,6 +1585,13 @@
 
   /* --------------------------------------------------------------- views */
 
+  async function loadExploits() {
+    try {
+      const list = await (await fetch("/api/exploits")).json();
+      state.exploits = Object.fromEntries(list.map((x) => [x.id, x]));
+    } catch (err) { /* names fall back to ids */ }
+  }
+
   async function loadNotes() {
     try {
       state.notes = await (await fetch("/api/notes")).json();
@@ -1716,6 +1776,12 @@
         ...(rs.error ? [["error", rs.error, "bad"]] : []),
         ["terms", rs.license],
       ] : [["list", "switched off"]]);
+      const kev = st.kev || {};
+      fillKv($("st-kev"), kev.enabled ? [
+        ["CISA KEV", `${(kev.entries || 0).toLocaleString()} entries, ${age(kev.updated)}`, kev.error ? "bad" : ""],
+        ...(kev.error ? [["error", kev.error, "bad"]] : []),
+        ["terms", kev.license],
+      ] : [["CISA KEV", "switched off"]]);
       fillKv($("st-geo"), [["database", st.geo.ready ? st.geo.database : "not available", st.geo.ready ? "" : "bad"]]);
       const h = st.history || {};
       fillKv($("st-history"), h.enabled ? [
@@ -1737,7 +1803,7 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", "f-multi", "f-score", "f-research", "f-minn", "f-maxn", "f-label", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-multi", "f-score", "f-research", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }
@@ -1780,6 +1846,8 @@
   window.addEventListener("load", () => { map.invalidateSize(); sizeCanvases(); });
   loadViews();
   loadNotes();
+  loadExploits();
+  setInterval(loadExploits, 3600000);
   pollStatus().then(() => {
     if (!state.filters) { loadFromHash(); state.filters = readFilters(); }
     rebuild();

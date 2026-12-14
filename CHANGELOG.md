@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Console, reading payloads:** URLs and download servers read out of payloads ("Points to"),
+  a list of well-known exploits and probes with their CVEs, CISA KEV flags, new *Known exploit*
+  and *Points to* patterns and a "known exploits only" filter.
+
 - **Live stream:** `/v1/stream` sends records as Server-Sent Events as soon as they are stored,
   resuming from a cursor or `Last-Event-ID`.
 - **Flensburg - Console:** the receiver. A live world map, a port spectrum and waterfall and

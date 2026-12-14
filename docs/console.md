@@ -129,6 +129,31 @@ The TCP fingerprint comes with a hint, read from the fields:
 These are hints, not verdicts: tools can be set to look like anything, and TTLs depend on the
 path.
 
+## Reading payloads
+
+**Where a payload points.** Many exploits ask the target to download and run a program:
+`wget http://…/bins.sh; chmod +x …`. The console reads the URLs and addresses out of what the
+antenna recorded (the bytes, the HTTP path, decoy log data) and shows them in the source
+profile, marked *download and run* when the payload holds a download or shell command. Private
+addresses, XML namespaces and the Host header sent to the antenna itself are left out. Nothing
+is fetched or contacted: the console only reads.
+
+**Known exploits.** A short, hand-written list of well-known exploit and probe patterns names
+what a payload looks like: Huawei HG532 (CVE-2017-17215), Realtek UPnP, GPON routers,
+ThinkPHP, PHPUnit, the Apache 2.4.49 traversal, Log4Shell (including the `${lower:j}` disguises),
+Spring4Shell, F5, Citrix, FortiOS, Pulse and Ivanti VPNs, Cisco IOS XE, Hikvision, D-Link,
+Docker and ADB on open ports, and probes for `.env` files, `.git`, phpMyAdmin and WordPress
+logins. The list is in `console/intel.py`; each entry has an id, a name, its CVEs and the
+paths or text that identify it. A match is a hint that the request *looks like* that exploit,
+not proof that it would work. The live list shows the name; *Known exploit* in Patterns groups
+sources by exploit and *Points to* groups them by the server their payloads name, which is often
+the quickest way to see one botnet behind many addresses.
+
+**CISA KEV.** The console downloads the CISA catalogue of Known Exploited Vulnerabilities (public
+domain) once a day. An exploit whose CVE is in the catalogue is shown in red with *KEV*; the
+profile lists each CVE with the date CISA added it. Switch it off with `intel.kev: false`.
+`/api/exploits` returns the list with what the catalogue says about each CVE.
+
 ## Filters
 
 All filters apply to the map, the waterfall, the lists and the counters at once:
@@ -147,6 +172,7 @@ All filters apply to the map, the waterfall, the lists and the counters at once:
 | Country | ISO codes, "only" and "never" |
 | Network | AS numbers, "only" and "never" |
 | Content | text found anywhere in the record detail, or `/regex/`; "only records with data" |
+| Known exploits | only records that match a known exploit or probe, only exploits, only probes |
 
 **Summaries.** An antenna in `both` mode sends each record and, every 5 minutes, one summary
 per source (`summary`, with counts such as `syn:3`). The console leaves out the summaries of an
@@ -264,6 +290,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `memory.days`, `memory.max_mb` | 30, 300 | one line per source and pattern per day |
 | `memory.new_hours`, `memory.new_pattern_alert` | 24, 10 | when a pattern is new, and when it raises an alert |
 | `lookup.rdns` | true | reverse DNS in the profile |
+| `intel.kev` | true | CISA Known Exploited Vulnerabilities, downloaded daily |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |

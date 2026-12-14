@@ -15,6 +15,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from .intel import BY_ID
+
 KINDS = ("syn", "connect", "payload", "decoy", "tarpit_enter", "tarpit_exit", "udp", "summary")
 PROTOS = ("tcp", "udp", "mixed")
 DEFAULT_WINDOW = 900
@@ -89,6 +91,7 @@ class Filters:
     min_n: int = 0
     max_n: int = 0
     label: str | None = None
+    exploit: str | None = None  # "any", "exploit", "recon", or a signature id
     # Labels of sources ("ip" -> label), set by the caller when the label filter is used.
     labels: dict[str, str] = field(default_factory=dict)
 
@@ -111,6 +114,8 @@ class Filters:
                 f.max_n = max(0, int(q["maxn"]))
         except ValueError:
             raise FilterError("w, sc, minn and maxn are integers") from None
+        if q.get("ex"):
+            f.exploit = q["ex"].strip()
         if q.get("lab"):
             f.label = q["lab"].strip().lower()
         if "k" in q:
@@ -203,6 +208,8 @@ class Filters:
             return False
         if self.data and e.get("k") not in ("payload", "decoy"):
             return False
+        if self.exploit is not None and not self._exploit_ok(e.get("ex") or ()):
+            return False
         if self.label is not None:
             label = self.labels.get(ip, "").lower()
             if self.label == "*" and not label or self.label == "-" and label:
@@ -218,6 +225,16 @@ class Filters:
             if self.text and self.text not in blob:
                 return False
         return True
+
+    def _exploit_ok(self, ids) -> bool:
+        if not ids:
+            return False
+        if self.exploit == "any":
+            return True
+        if self.exploit in ("exploit", "recon"):
+            return any((sig := BY_ID.get(i)) is not None and sig.kind == self.exploit
+                       for i in ids)
+        return self.exploit in ids
 
     def iter_matching(self, batches: Iterable[list[str]], now: float | None = None):
         """Matching records. Summaries of an antenna that also sends raw records repeat the

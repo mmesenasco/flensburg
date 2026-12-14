@@ -18,6 +18,7 @@ from .correlate import Correlator
 from .geo import Geo
 from .hub import Hub
 from .ingest import AntennaClient
+from .intel import Kev
 from .ioc import IocStore
 from .lookup import Lookups
 from .memory import LongMemory
@@ -39,6 +40,7 @@ class Console:
         self.ioc = IocStore(cfg.ioc.all_feeds(), cfg.ioc.max_entries)
         self.research = ResearchScanners(cfg.research, cfg.data_dir)
         self.store = Store(cfg.history, cfg.data_dir)
+        self.kev = Kev(cfg.data_dir, cfg.intel.kev)
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
                                      cfg.correlation.enabled)
@@ -60,7 +62,7 @@ class Console:
         self.web = ConsoleWeb(self.hub, title=cfg.title, max_clients=cfg.web.max_clients,
                               max_rate=cfg.web.max_rate, users=users, status=self.status,
                               store=self.store, lookups=Lookups(cfg.lookup),
-                              correlator=self.correlator,
+                              correlator=self.correlator, kev=self.kev,
                               memory=self.memory if cfg.memory.enabled else None,
                               export_token=token)
 
@@ -73,6 +75,7 @@ class Console:
             "gaps": self.hub.gaps,
             "research": self.research.status(),
             "correlation": self.correlator.status(),
+            "kev": self.kev.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "reset": self.store.reset_reason or self.memory.reset_reason,
@@ -99,6 +102,8 @@ class Console:
                 await self.ioc.fetch(session, name, cache)
             if self.research.due():
                 await self.research.fetch(session)
+            if self.kev.due():
+                await self.kev.fetch(session)
             first.set()
             await asyncio.sleep(IOC_CHECK_S)
 
