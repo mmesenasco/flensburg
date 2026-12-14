@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import calendar
 import csv
 import functools
 import hashlib
@@ -12,6 +13,7 @@ import html
 import io
 import ipaddress
 import json
+import re
 import secrets
 import time
 import urllib.parse
@@ -24,7 +26,7 @@ import aiohttp
 from aiohttp import web
 
 from .. import __version__
-from .correlate import KINDS, Correlator, Investigations
+from .correlate import KINDS, Analysis, Correlator, Investigations, pattern_id
 from .filters import FilterError, Filters
 from .hub import Hub
 from .intel import SIGNATURES, Kev
@@ -141,6 +143,11 @@ class ConsoleWeb:
         app.router.add_get("/api/knowledge", self.knowledge)
         app.router.add_get("/api/tarpit", self.tarpit)
         app.router.add_get("/api/curiosities", self.curiosities)
+        app.router.add_get("/api/analysis/campaigns", self.campaigns)
+        app.router.add_get("/api/analysis/ports", self.port_matrix)
+        app.router.add_get("/api/analysis/scanners", self.undeclared)
+        app.router.add_get("/api/analysis/rhythm", self.rhythm)
+        app.router.add_get("/api/analysis/exploits", self.exploit_timeline)
         app.router.add_get("/api/urlhaus/{host}", self.urlhaus)
         app.router.add_get("/api/credentials", self.credentials)
         app.router.add_get("/api/changes", self.changes)
@@ -366,6 +373,75 @@ class ConsoleWeb:
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise web.HTTPBadGateway(text=f"URLhaus did not answer: {exc}") from None
         return web.json_response(result)
+
+    @staticmethod
+    def _int(request: web.Request, name: str, default: int, lo: int, hi: int) -> int:
+        try:
+            value = int(request.query.get(name, str(default)))
+        except ValueError:
+            raise web.HTTPBadRequest(text=f"{name} is a whole number") from None
+        if not lo <= value <= hi:
+            raise web.HTTPBadRequest(text=f"{name} is between {lo} and {hi}")
+        return value
+
+    async def campaigns(self, request: web.Request) -> web.Response:
+        """Sources tied together by the distinctive patterns they share."""
+        analysis = Analysis(self._need_correlator())
+        shared = self._int(request, "shared", 2, 1, 8)
+        memberships = analysis.campaign_input(self._window(request))
+        groups = await asyncio.to_thread(Analysis.group_campaigns, memberships, shared)
+        return web.json_response({"groups": analysis.describe_campaigns(groups),
+                                  "min_shared": shared, "patterns_used": len(memberships)})
+
+    async def port_matrix(self, request: web.Request) -> web.Response:
+        analysis = Analysis(self._need_correlator())
+        top = self._int(request, "top", 30, 5, 60)
+        sets = analysis.port_sets(self._window(request))
+        return web.json_response(await asyncio.to_thread(Analysis.port_matrix, sets, top))
+
+    async def undeclared(self, request: web.Request) -> web.Response:
+        analysis = Analysis(self._need_correlator())
+        return web.json_response(analysis.undeclared_scanners(
+            self._window(request), min_ports=self._int(request, "min_ports", 40, 5, 1000)))
+
+    async def rhythm(self, request: web.Request) -> web.Response:
+        """Records and sources by weekday and hour, for everything, a country or an AS."""
+        if self.memory is None:
+            raise web.HTTPNotFound(text="long memory is switched off")
+        key = request.query.get("key", "*")
+        if not (key == "*" or re.fullmatch(r"cc:[A-Z]{2}|as:\d{1,10}", key)):
+            raise web.HTTPBadRequest(text="key is *, cc:XX or as:NUMBER")
+        days = self._int(request, "days", 28, 1, 400)
+        return web.json_response(await asyncio.to_thread(self.memory.rhythm, key, days))
+
+    async def exploit_timeline(self, request: web.Request) -> web.Response:
+        """For each known exploit seen here: when CISA listed its CVEs, and when it first
+        reached the antennas."""
+        corr = self._need_correlator()
+        rows = []
+        for sig in SIGNATURES:
+            pid = pattern_id("exploit", sig.id)
+            p = corr.patterns.get(pid)
+            first = self.memory.first_seen.get(pid) if self.memory is not None else None
+            if first is None and p is None:
+                continue
+            first = min(x for x in (first, p.first if p else None) if x is not None)
+            cves = []
+            for cve in sig.cves:
+                entry = self.kev.get(cve) if self.kev is not None else None
+                added = None
+                if entry and entry.get("added"):
+                    try:
+                        added = calendar.timegm(time.strptime(entry["added"], "%Y-%m-%d"))
+                    except ValueError:
+                        added = None
+                cves.append({"id": cve, "kev_added": entry.get("added") if entry else None,
+                             "days_after_kev": round((first - added) / 86400) if added else None})
+            rows.append({"id": sig.id, "name": sig.name, "kind": sig.kind, "first_here": first,
+                         "sources": len(p.members) if p else 0, "cves": cves})
+        rows.sort(key=lambda r: -r["first_here"])
+        since = (self.memory.started_day or 0) * 86400 if self.memory is not None else None
+        return web.json_response({"exploits": rows, "memory_since": since})
 
     async def curiosities(self, request: web.Request) -> web.Response:
         """Patterns first seen in the window that only one to three sources share."""

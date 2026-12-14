@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Console, Analysis:**
+  - campaign graphs, a matrix of ports scanned together with lift, and weekday-by-hour rhythm
+    (stored hourly in the long memory);
+  - undeclared scanners;
+  - exploit arrival against CISA KEV dates;
+  - "comes back on schedule" in profiles.
+
 - **Console, reading protocols:**
   - dissectors for TLS (with JA4), RDP, SMB, MQTT, Redis, Docker and SSH;
   - a *TLS* pattern by JA4;

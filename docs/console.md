@@ -257,6 +257,43 @@ in order, which tends to identify one dictionary, and so one family of bots.
 Days are UTC. The current day is still being counted, and the memory is written once a minute,
 so "today" is a partial picture. `/api/changes?ago=1` returns the same for yesterday.
 
+## Analysis
+
+*Analysis* in the top bar opens five views over all sources at once.
+
+**Campaigns.** Sources are tied together when they share at least two distinctive patterns:
+- exploits;
+- download servers;
+- wordlists and logins;
+- HTTP and TLS clients;
+- payloads;
+- decoy actions.
+
+TCP fingerprints and port sets are left out because thousands of unrelated sources share
+them. So are patterns with more than 150 members, which are background noise rather than a
+campaign. Each group is drawn as a graph: red for sources in IoC lists, grey for research
+scanners, yellow for the rest. A dot opens the profile, and the shared patterns are listed
+under the graph.
+
+**Ports together.** A matrix of the 30 busiest ports: each cell is the share of one port's
+sources that also touched the other. Next to it, the pairs found together far more often than
+chance would give (lift ≥ 3). These pairs are counted only over sources that touched 20 ports
+or fewer, because wide sweeps scan everything together and say nothing about target lists. A
+standing pair, such as 37215 with 52869, is often one botnet's list.
+
+**Rhythm.** Records or sources by day of the week and hour (UTC), from the long memory, for
+everything, one country or one network. The memory keeps one row per hour for each. Office
+hours on weekdays suggest people at work; the whole week lit evenly is automation. A source
+that starts at about the same time on four days or more gets "comes back on schedule" in its
+profile.
+
+**Undeclared scanners.** Sources that touched 40 ports or more and are in no published list
+of research scanners, with a reverse DNS button. Networks with three or more of them are listed
+apart. Those that also sent exploits or logins come last and are marked.
+
+**Exploits and KEV.** Each known exploit seen here, when it first arrived, and how many days
+after CISA added its CVE to the KEV catalogue.
+
 ## Tarpit
 
 The *Tarpit* tab answers one question: does the tarpit catch anything? Counting records

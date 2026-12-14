@@ -727,6 +727,7 @@
   }
 
   let detailEvent = null;
+  let detailHistory = null;
 
   function openDetail(e) {
     detailEvent = e;
@@ -885,6 +886,7 @@
     const records = data.records || [];
     const last = records[records.length - 1] || clicked || {};
     const hist = data.history;
+    detailHistory = hist;
     if (hist && hist.days.length) {
       $("profile-days-box").hidden = false;
       drawDays($("profile-days"), hist.days, hist.since, null);
@@ -1379,6 +1381,10 @@
     const hopText = explainHops(p, last);
     if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
     if (p.source_ports) add("Source ports", p.source_ports.text);
+    const daily = detailHistory && detailHistory.daily;
+    if (daily && daily.regular) {
+      add("Comes back on schedule", `On ${daily.days} days it started at about ${daily.time_utc} UTC (within ${daily.spread_min} minutes): a scheduled job, like a cron entry, rather than a person.`);
+    }
     if (records.some((r) => (r.ex || []).some(isKev))) add("KEV", k.badges.kev);
     if (records.some((r) => r.ix && r.ix.dropper)) add("Download and run", k.badges.dropper);
     if ((p.patterns || []).some((x) => x.kind === "wordlist")) add("Wordlist", k.badges.wordlist);
@@ -1463,6 +1469,246 @@
   }
   $("open-changes").addEventListener("click", openChanges);
   $("changes-day").addEventListener("change", openChanges);
+
+  /* ------------------------------------------------------------- analysis */
+
+  let anView = "campaigns";
+  let anGroups = [];
+
+  function anColor(n) {
+    if (n.listed && n.listed.length) return "#e5484d";
+    if (n.research) return "#8792a0";
+    return "#f2c14e";
+  }
+
+  async function anFetch(url) {
+    $("an-state").textContent = "working…";
+    try {
+      const r = await fetch(url);
+      if (!r.ok) { $("an-state").textContent = await r.text(); return null; }
+      $("an-state").textContent = "";
+      return await r.json();
+    } catch (err) { $("an-state").textContent = "the console did not answer"; return null; }
+  }
+
+  async function loadCampaigns() {
+    const d = await anFetch(`/api/analysis/campaigns?w=${windowSeconds()}&shared=${$("an-shared").value}`);
+    if (!d) return;
+    anGroups = d.groups;
+    $("an-groups").replaceChildren(...anGroups.map((g, i) => {
+      const cc = g.countries.map(([c, v]) => `${c} ${v}`).join(" ");
+      const top = g.patterns[0] ? `${KIND_LABELS[g.patterns[0].kind] || g.patterns[0].kind}: ${g.patterns[0].label}` : "";
+      return li(`${g.sources} sources · ${cc}${g.listed ? ` · ${g.listed} listed` : ""}\n${top}`, "", () => drawCampaign(i), g.listed ? "listed" : "");
+    }));
+    if (!anGroups.length) $("an-groups").append(li(`No group in this window (${d.patterns_used} patterns looked at). Try a longer window or 1 fewer pattern in common… or let the memory grow.`, ""));
+    else drawCampaign(0);
+  }
+
+  function drawCampaign(i) {
+    const g = anGroups[i];
+    if (!g) return;
+    for (const [j, el] of [...$("an-groups").children].entries()) el.classList.toggle("open", j === i);
+    const canvas = $("an-graph");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    const nodes = g.nodes.map((n, k) => ({ ...n, x: W / 2 + Math.cos(k) * 200 * Math.random(), y: H / 2 + Math.sin(k) * 150 * Math.random(), vx: 0, vy: 0 }));
+    const at = new Map(nodes.map((n) => [n.ip, n]));
+    const edges = g.edges.map((e) => ({ a: at.get(e.a), b: at.get(e.b), w: e.shared })).filter((e) => e.a && e.b);
+    // A small force layout: nodes push each other away, edges pull, gravity keeps the centre.
+    const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.6;
+    for (let it = 0; it < 220; it += 1) {
+      const temp = 20 * (1 - it / 220) + 0.5;
+      for (const a of nodes) { a.dx = (W / 2 - a.x) * 0.01; a.dy = (H / 2 - a.y) * 0.01; }
+      for (let p = 0; p < nodes.length; p += 1) {
+        for (let q = p + 1; q < nodes.length; q += 1) {
+          const a = nodes[p], b = nodes[q];
+          let dx = a.x - b.x, dy = a.y - b.y;
+          const d2 = dx * dx + dy * dy + 0.01, d = Math.sqrt(d2);
+          const f = (k * k) / d2;
+          dx = dx / d * f; dy = dy / d * f;
+          a.dx += dx; a.dy += dy; b.dx -= dx; b.dy -= dy;
+        }
+      }
+      for (const e of edges) {
+        const dx = e.a.x - e.b.x, dy = e.a.y - e.b.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.01;
+        const f = (d * d) / k * (0.5 + e.w * 0.25) / d;
+        e.a.dx -= dx * f; e.a.dy -= dy * f; e.b.dx += dx * f; e.b.dy += dy * f;
+      }
+      for (const a of nodes) {
+        const len = Math.sqrt(a.dx * a.dx + a.dy * a.dy) + 0.01;
+        a.x = Math.min(W - 20, Math.max(20, a.x + a.dx / len * Math.min(len, temp)));
+        a.y = Math.min(H - 20, Math.max(20, a.y + a.dy / len * Math.min(len, temp)));
+      }
+    }
+    ctx.clearRect(0, 0, W, H);
+    for (const e of edges) {
+      ctx.strokeStyle = `rgba(154,165,177,${Math.min(0.9, 0.2 + e.w * 0.15)})`;
+      ctx.lineWidth = Math.min(4, e.w * 0.7);
+      ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y); ctx.stroke();
+    }
+    for (const n of nodes) {
+      const r = 3 + Math.min(9, Math.log2(1 + n.n));
+      ctx.fillStyle = anColor(n);
+      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+      n.r = r;
+      if (nodes.length <= 40) {
+        ctx.fillStyle = "#9aa5b1"; ctx.font = "10px ui-monospace, monospace";
+        ctx.fillText(n.ip, n.x + r + 3, n.y + 3);
+      }
+    }
+    canvas.onclick = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * W / box.width, y = (ev.clientY - box.top) * H / box.height;
+      const hit = nodes.find((n) => (n.x - x) ** 2 + (n.y - y) ** 2 <= (n.r + 4) ** 2);
+      if (hit) { $("analysis").close(); openProfile(hit.ip); }
+    };
+    canvas.onmousemove = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * W / box.width, y = (ev.clientY - box.top) * H / box.height;
+      const hit = nodes.find((n) => (n.x - x) ** 2 + (n.y - y) ** 2 <= (n.r + 4) ** 2);
+      canvas.style.cursor = hit ? "pointer" : "default";
+      $("an-graph-note").textContent = hit
+        ? `${hit.ip} · ${[hit.research, hit.org, hit.cc].filter(Boolean).join(" · ")} · ${hit.n} records${hit.listed.length ? " · listed: " + hit.listed.join(", ") : ""}`
+        : `${g.sources} sources, ${edges.length} links. Red: in IoC lists; grey: research scanners; yellow: the rest. Click a dot for its profile.`;
+    };
+    canvas.onmousemove({ clientX: -1e6, clientY: -1e6 });
+    $("an-group-patterns").replaceChildren(...g.patterns.map((p) =>
+      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, `${p.pairs} links`, () => { $("analysis").close(); showPattern(p.kind, p.id); })));
+  }
+
+  async function loadPortMatrix() {
+    const d = await anFetch(`/api/analysis/ports?w=${windowSeconds()}&top=30`);
+    if (!d) return;
+    const canvas = $("an-matrix");
+    const ctx = canvas.getContext("2d");
+    const n = d.ports.length, pad = 56, cell = Math.floor((canvas.width - pad) / Math.max(1, n));
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillStyle = "#9aa5b1";
+    d.ports.forEach((p, i) => {
+      ctx.save(); ctx.translate(pad + i * cell + cell / 2 + 3, pad - 4); ctx.rotate(-Math.PI / 2); ctx.fillText(String(p), 0, 0); ctx.restore();
+      ctx.fillText(String(p), 2, pad + i * cell + cell / 2 + 3);
+    });
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 0; j < n; j += 1) {
+        const share = d.matrix[i][i] ? d.matrix[i][j] / d.matrix[i][i] : 0;
+        ctx.fillStyle = i === j ? "#323a43" : `rgba(242,193,78,${Math.min(1, share)})`;
+        ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
+      }
+    }
+    canvas.onmousemove = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * canvas.width / box.width - pad, y = (ev.clientY - box.top) * canvas.height / box.height - pad;
+      const i = Math.floor(y / cell), j = Math.floor(x / cell);
+      if (i < 0 || j < 0 || i >= n || j >= n) { $("an-matrix-note").textContent = `${d.sources} sources in the window.`; return; }
+      const both = d.matrix[i][j];
+      $("an-matrix-note").textContent = `${both} sources touched both ${d.ports[i]} and ${d.ports[j]}: ${Math.round(100 * both / Math.max(1, d.matrix[i][i]))}% of those on ${d.ports[i]}, ${Math.round(100 * both / Math.max(1, d.matrix[j][j]))}% of those on ${d.ports[j]}.`;
+    };
+    canvas.onclick = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * canvas.width / box.width - pad, y = (ev.clientY - box.top) * canvas.height / box.height - pad;
+      const i = Math.floor(y / cell), j = Math.floor(x / cell);
+      if (i >= 0 && j >= 0 && i < n && j < n) { $("analysis").close(); setField("f-ports", `${d.ports[i]}, ${d.ports[j]}`, false); }
+    };
+    $("an-matrix-note").textContent = `${d.sources} sources in the window, ${d.narrow_sources} of them touched 2 to ${d.max_ports} ports.`;
+    $("an-together").replaceChildren(...d.together.map((t) =>
+      li(`${t.a} + ${t.b}`, `${t.sources} src · ×${t.lift}`, () => { $("analysis").close(); setField("f-ports", `${t.a}, ${t.b}`, false); })));
+    if (!d.together.length) $("an-together").append(li("no pair stands out yet", ""));
+  }
+
+  async function loadRhythm() {
+    const kind = $("an-rkey").value;
+    $("an-rval").hidden = kind === "*";
+    let key = "*";
+    if (kind !== "*") {
+      const v = $("an-rval").value.trim();
+      if (!v) { $("an-rhythm-note").textContent = kind === "cc" ? "Type a country code, such as CN." : "Type an AS number, such as 4134."; return; }
+      key = kind === "cc" ? `cc:${v.toUpperCase()}` : `as:${v.replace(/^as/i, "")}`;
+    }
+    const d = await anFetch(`/api/analysis/rhythm?key=${encodeURIComponent(key)}&days=${$("an-rdays").value}`);
+    if (!d) return;
+    const grid = d[$("an-rwhat").value];
+    const canvas = $("an-rhythm-grid");
+    const ctx = canvas.getContext("2d");
+    const padL = 40, padT = 18, cw = Math.floor((canvas.width - padL) / 24), ch = Math.floor((canvas.height - padT) / 7);
+    const max = Math.max(1, ...grid.flat());
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillStyle = "#9aa5b1";
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach((day, i) => ctx.fillText(day, 4, padT + i * ch + ch / 2 + 3));
+    for (let h = 0; h < 24; h += 3) ctx.fillText(String(h).padStart(2, "0"), padL + h * cw + 2, 12);
+    for (let i = 0; i < 7; i += 1) {
+      for (let h = 0; h < 24; h += 1) {
+        ctx.fillStyle = `rgba(242,193,78,${0.05 + 0.95 * grid[i][h] / max})`;
+        ctx.fillRect(padL + h * cw, padT + i * ch, cw - 2, ch - 2);
+      }
+    }
+    const weekday = grid.slice(0, 5).flat().reduce((a, b) => a + b, 0) / 5;
+    const weekend = grid.slice(5).flat().reduce((a, b) => a + b, 0) / 2;
+    const office = grid.slice(0, 5).map((r) => r.slice(7, 18).reduce((a, b) => a + b, 0)).reduce((a, b) => a + b, 0);
+    const all = grid.slice(0, 5).flat().reduce((a, b) => a + b, 0) || 1;
+    let reading = "";
+    if (d.days < 7) reading = `Only ${d.days} days in memory: the pattern will mean more after a week or two.`;
+    else if (weekday > 1.5 * weekend && office / all > 0.6) reading = "Mostly weekday office hours (UTC 07–18): looks like people at work rather than bots.";
+    else if (weekday > 1.5 * weekend) reading = "Busier on weekdays than at weekends.";
+    else reading = "Spread across the week and the day: the usual signature of automated scanning.";
+    $("an-rhythm-note").textContent = `${d.total.toLocaleString()} records over ${d.days} days. ${reading}`;
+  }
+
+  async function loadUndeclared() {
+    const d = await anFetch(`/api/analysis/scanners?w=${windowSeconds()}`);
+    if (!d) return;
+    $("an-undeclared").replaceChildren(...d.sources.map((s) => {
+      const item = li(`${s.ip}  ${[s.org, s.cc].filter(Boolean).join(" · ")}${s.attacks ? " · also attacks" : ""}${s.listed.length ? " · listed" : ""}`,
+        `${s.ports} ports · ${Math.round(s.syn_share * 100)}% syn`, () => { $("analysis").close(); openProfile(s.ip); }, s.attacks ? "listed" : "");
+      const rdns = Object.assign(document.createElement("button"), { className: "btn small", textContent: "rDNS" });
+      rdns.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        rdns.disabled = true;
+        const r = await fetch("/api/rdns/" + encodeURIComponent(s.ip));
+        const x = r.ok ? await r.json() : null;
+        rdns.textContent = x && x.name ? x.name + (x.confirmed ? " ✓" : "") : (r.ok ? "no name" : "lookup failed");
+      });
+      item.append(rdns);
+      return item;
+    }));
+    if (!d.sources.length) $("an-undeclared").append(li(`nothing with ${d.min_ports} ports or more in this window`, ""));
+    $("an-undeclared-nets").replaceChildren(...d.networks.map(([net, n, ips]) =>
+      li(`${net} · ${ips.join(", ")}${n > ips.length ? "…" : ""}`, n, () => { $("analysis").close(); openNetwork({ asn: net.split(" ")[0] }); })));
+    if (!d.networks.length) $("an-undeclared-nets").append(li("none", ""));
+  }
+
+  async function loadExploitTimeline() {
+    const d = await anFetch("/api/analysis/exploits");
+    if (!d) return;
+    const head = document.createElement("tr");
+    head.append(...["Exploit", "First here", "Sources", "CVE", "In KEV since", "Days after KEV"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+    const rows = d.exploits.flatMap((x) => (x.cves.length ? x.cves : [{ id: "", kev_added: null, days_after_kev: null }]).map((c, i) => {
+      const tr = document.createElement("tr");
+      const first = new Date(x.first_here * 1000).toISOString().slice(0, 10);
+      const before = d.memory_since && x.first_here - d.memory_since < 86400 ? " (memory start)" : "";
+      const cells = [i ? "" : x.name, i ? "" : first + before, i ? "" : x.sources, c.id, c.kev_added || "", c.days_after_kev === null ? "" : c.days_after_kev.toLocaleString()];
+      tr.append(...cells.map((v) => Object.assign(document.createElement("td"), { textContent: String(v) })));
+      tr.addEventListener("click", () => { $("analysis").close(); $("f-exploit").value = x.id; filtersChanged(); });
+      return tr;
+    }));
+    $("an-exploit-table").replaceChildren(head, ...rows);
+    if (!rows.length) $("an-exploit-table").append(Object.assign(document.createElement("tr"), { textContent: "No known exploit seen yet." }));
+  }
+
+  const AN_LOADERS = { campaigns: loadCampaigns, ports: loadPortMatrix, rhythm: loadRhythm, scanners: loadUndeclared, exploits: loadExploitTimeline };
+  function showAnalysis(view) {
+    anView = view;
+    for (const b of document.querySelectorAll("#analysis [data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+    for (const s of document.querySelectorAll("#analysis .an-view")) s.hidden = s.id !== "an-" + view;
+    AN_LOADERS[view]();
+  }
+  for (const b of document.querySelectorAll("#analysis [data-view]")) b.addEventListener("click", () => showAnalysis(b.dataset.view));
+  $("open-analysis").addEventListener("click", () => { if (!$("analysis").open) $("analysis").showModal(); showAnalysis(anView); });
+  $("an-shared").addEventListener("change", loadCampaigns);
+  for (const id of ["an-rkey", "an-rdays", "an-rwhat"]) $(id).addEventListener("change", loadRhythm);
+  $("an-rval").addEventListener("change", loadRhythm);
 
   /* ---------------------------------------------------------------- query */
 

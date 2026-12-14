@@ -20,7 +20,7 @@ import hashlib
 import ipaddress
 import statistics
 import time
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from typing import Any
 
@@ -787,3 +787,168 @@ class Investigations:
         return {"id": pid, "label": found["label"], "kind": found["kind"],
                 "from": start, "to": now, "members": members, "start_span_s": span,
                 "shape": shape}
+
+
+# Pattern kinds strong enough to tie two sources to one campaign. TCP fingerprints and port
+# sets are left out: thousands of unrelated sources share them.
+CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "http", "tls", "payload", "decoy", "cred")
+CAMPAIGN_MAX_MEMBERS = 150  # bigger patterns are background noise, not a campaign
+
+
+class Analysis:
+    """Views over all sources at once: campaigns, ports scanned together, scanners."""
+
+    def __init__(self, corr: Correlator) -> None:
+        self.corr = corr
+
+    def campaign_input(self, window_s: float, now: float | None = None) -> list[tuple]:
+        """Pattern memberships to group (call on the event loop; cheap)."""
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        out = []
+        for p in self.corr.patterns.values():
+            if p.kind not in CAMPAIGN_KINDS or p.last < cutoff:
+                continue
+            members = sorted(s.ip for s in self.corr._alive(p.members, cutoff))
+            if 2 <= len(members) <= CAMPAIGN_MAX_MEMBERS:
+                out.append((p.id, p.kind, p.label, members))
+        return out
+
+    @staticmethod
+    def group_campaigns(memberships: list[tuple], min_shared: int = 2, max_groups: int = 30,
+                        max_nodes: int = 400) -> list[dict[str, Any]]:
+        """Tie sources sharing ``min_shared`` patterns; can run in a thread."""
+        shared: Counter = Counter()
+        pair_patterns: dict[tuple[str, str], list[str]] = defaultdict(list)
+        labels = {pid: (kind, label) for pid, kind, label, _ in memberships}
+        for pid, _, _, members in memberships:
+            for i, a in enumerate(members):
+                for b in members[i + 1:]:
+                    shared[(a, b)] += 1
+                    if len(pair_patterns[(a, b)]) < 8:
+                        pair_patterns[(a, b)].append(pid)
+        edges = [(a, b, n) for (a, b), n in shared.items() if n >= min_shared]
+        parent: dict[str, str] = {}
+
+        def find(x: str) -> str:
+            while parent.setdefault(x, x) != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for a, b, _ in edges:
+            parent[find(a)] = find(b)
+        groups: dict[str, list[str]] = defaultdict(list)
+        for ip in list(parent):
+            groups[find(ip)].append(ip)
+        out, nodes_left = [], max_nodes
+        for members in sorted(groups.values(), key=len, reverse=True)[:max_groups]:
+            if nodes_left <= 0:
+                break
+            members = sorted(members)[:nodes_left]
+            nodes_left -= len(members)
+            keep = set(members)
+            group_edges = [{"a": a, "b": b, "shared": n} for a, b, n in edges
+                           if a in keep and b in keep]
+            counts: Counter = Counter()
+            for e in group_edges:
+                counts.update(pair_patterns[(e["a"], e["b"])])
+            out.append({"members": members, "edges": group_edges,
+                        "patterns": [{"id": pid, "kind": labels[pid][0],
+                                      "label": labels[pid][1], "pairs": n}
+                                     for pid, n in counts.most_common(8)]})
+        return out
+
+    def describe_campaigns(self, groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add what is known about each member (call on the event loop)."""
+        out = []
+        for g in groups:
+            sources = [self.corr.sources[ip] for ip in g.pop("members")
+                       if ip in self.corr.sources]
+            if not sources:
+                continue
+            out.append({
+                "sources": len(sources),
+                "nodes": [{"ip": s.ip, "cc": s.cc, "org": s.org, "asn": s.asn,
+                           "listed": list(s.feeds), "research": s.research, "n": s.n}
+                          for s in sources],
+                **g,
+                **{k: v for k, v in self.corr._summary(sources).items()
+                   if k in ("countries", "networks", "first", "last", "listed")},
+            })
+        return out
+
+    def port_sets(self, window_s: float, now: float | None = None) -> list[frozenset]:
+        """The ports of each source in the window (call on the event loop; cheap)."""
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        return [frozenset(s.ports) for s in self.corr.sources.values()
+                if s.last >= cutoff and s.ports]
+
+    @staticmethod
+    def port_matrix(sets: list[frozenset], top: int = 30, min_support: int = 3,
+                    max_ports: int = 20) -> dict[str, Any]:
+        """Which ports the same sources scan: counts for the busiest ports, and the pairs
+        found together far more often than chance would say (lift). Pairs are counted over
+        sources that touched at most ``max_ports`` ports: wide sweeps scan everything
+        together and say nothing about target lists. Can run in a thread."""
+        total = len(sets)
+        freq: Counter = Counter(p for ports in sets for p in ports)
+        ports = [p for p, _ in freq.most_common(top)]
+        index = {p: i for i, p in enumerate(ports)}
+        matrix = [[0] * len(ports) for _ in ports]
+        pairs: Counter = Counter()
+        narrow = 0
+        for s in sets:
+            mine = [index[p] for p in s if p in index]
+            for a in mine:
+                row = matrix[a]
+                for b in mine:
+                    row[b] += 1
+            if 2 <= len(s) <= max_ports:
+                narrow += 1
+                kept = sorted(p for p in s if freq[p] >= min_support)
+                for i, a in enumerate(kept):
+                    for b in kept[i + 1:]:
+                        pairs[(a, b)] += 1
+        narrow_freq: Counter = Counter(p for s in sets if 2 <= len(s) <= max_ports for p in s)
+        lifted = []
+        for (a, b), n in pairs.items():
+            if n < min_support:
+                continue
+            expected = narrow_freq[a] * narrow_freq[b] / narrow if narrow else 0
+            lift = n / expected if expected else 0
+            if lift >= 3:
+                lifted.append({"a": a, "b": b, "sources": n, "lift": round(lift, 1),
+                               "a_sources": narrow_freq[a], "b_sources": narrow_freq[b]})
+        lifted.sort(key=lambda x: (-x["sources"] * min(x["lift"], 50), -x["lift"]))
+        return {"sources": total, "narrow_sources": narrow, "max_ports": max_ports,
+                "ports": ports, "port_sources": [freq[p] for p in ports],
+                "matrix": matrix, "together": lifted[:40]}
+
+    def undeclared_scanners(self, window_s: float, now: float | None = None,
+                            min_ports: int = 40, limit: int = 100) -> dict[str, Any]:
+        """Sources that scan like research scanners but are in no published list."""
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        rows = []
+        for s in self.corr.sources.values():
+            if s.last < cutoff or s.research:
+                continue
+            distinct = len(s.ports) + s.ports_other
+            if distinct < min_ports:
+                continue
+            syn_share = s.kinds.get("syn", 0) / max(1, s.n)
+            attacks = sum(1 for pid in s.patterns if (p := self.corr.patterns.get(pid))
+                          is not None and p.kind in ("exploit", "cred", "wordlist", "host"))
+            rows.append({"ip": s.ip, "ports": distinct, "records": s.n,
+                         "syn_share": round(syn_share, 2), "attacks": attacks, "cc": s.cc,
+                         "asn": s.asn, "org": s.org, "listed": list(s.feeds)})
+        rows.sort(key=lambda r: (r["attacks"] > 0, -r["ports"]))
+        networks: dict[tuple, list] = defaultdict(list)
+        for r in rows:
+            if r["asn"] and not r["attacks"]:
+                networks[(r["asn"], r["org"])].append(r["ip"])
+        nets = sorted(([f"AS{a} {o or ''}".strip(), len(ips), ips[:5]]
+                       for (a, o), ips in networks.items() if len(ips) >= 3),
+                      key=lambda x: -x[1])
+        return {"sources": rows[:limit], "networks": nets[:20], "min_ports": min_ports}
