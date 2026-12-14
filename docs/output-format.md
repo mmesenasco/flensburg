@@ -10,7 +10,7 @@ Records are JSON objects, one per line (JSON Lines), UTF-8.
 | `seq` | integer | strictly increasing per sensor; use it as the feed cursor |
 | `ts` | string | RFC 3339, UTC, millisecond precision |
 | `sensor` | string | `sensor.name` from the configuration |
-| `kind` | string | `syn`, `connect`, `payload`, `decoy`, `tarpit_enter`, `tarpit_exit`, `udp`, `summary` |
+| `kind` | string | `syn`, `connect`, `payload`, `decoy`, `session`, `tarpit_enter`, `tarpit_exit`, `udp`, `summary` |
 | `src_ip` | string | source address as seen by the sensor |
 | `src_port` | integer | absent in summaries |
 | `dst_port` | integer | absent in summaries |
@@ -28,6 +28,7 @@ and bytes are given as escaped text plus base64, never interpreted.
 | `connect` | a listener connection where the client sent nothing: `handler`, `protocol` (`empty`), `bytes` (0), `timed_out`, `duration_ms` |
 | `payload` | a listener connection with data: `handler`, `protocol` (best guess), `bytes`, `truncated`, `timed_out`, `duration_ms`, `text` (escaped, first 256 bytes), `data_b64` (everything read, up to `listener.read_limit_bytes`), `redacted` (when credentials were removed), plus protocol fields below |
 | `decoy` | `handler` (`opencanary`), `module`, `logtype`, `logdata` (OpenCanary's fields, truncated and escaped), `redacted`, `decoy_time` |
+| `session` | `handler` (`shell`), `protocol` (`telnet`), `logins` (`[user, password]` pairs; passwords `[redacted]` unless `shell.capture_credentials`), `logged_in`, `commands`, `downloads` (addresses named by `wget`/`curl`/`tftp`/`ftpget`, never fetched), `echo_bytes`, `ended` (`closed`, `idle`, `timeout`, `limit`), `duration_ms`, `bytes`, `text`, `data_b64` (what the client sent after the login) |
 | `tarpit_enter` | `handler` (`tarpit`), `style` |
 | `tarpit_exit` | `handler`, `style`, `reason` (`client_closed`, `max_duration`, `write_timeout`, `shutdown`), `duration_s`, `bytes_sent`, `bytes_received` |
 | `udp` | `length`, `bytes_b64` (truncated) |

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import statistics
 import time
 from collections import Counter, defaultdict, deque
@@ -28,14 +29,15 @@ from .dissect import source_port_habit
 from .intel import BY_ID
 from .tags import describe, verdict
 
-KINDS = ("tcp", "http", "tls", "exploit", "host", "cred", "wordlist", "payload", "decoy",
-         "ports")
+KINDS = ("tcp", "http", "tls", "exploit", "host", "cred", "wordlist", "commands", "payload",
+         "decoy", "ports")
 KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS client (JA4)",
+              "commands": "Shell commands",
               "exploit": "Known exploit",
               "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
               "payload": "Payload", "decoy": "Decoy action", "ports": "Port set"}
 # Kinds where something never seen before is worth a look, most interesting first.
-CURIOUS_KINDS = ("exploit", "host", "payload", "tls", "http", "wordlist", "decoy")
+CURIOUS_KINDS = ("exploit", "host", "commands", "payload", "tls", "http", "wordlist", "decoy")
 MAX_CREDS = 64  # distinct username and password pairs kept per source
 WORDLIST_OPENING = 3  # the first pairs a source tries, in order, identify its list
 MAX_PORTS = 64
@@ -143,6 +145,32 @@ def cred_label(user: str | None, password: str | None) -> str:
             return "(not recorded)"
         return v if v else "(empty)"
     return f"{show(user)} / {show(password)}"[:120]
+
+
+_URL = re.compile(r"(?i)\b(?:https?|ftp|tftp)://\S+")
+_IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
+_BYTES = re.compile(r"(?:\\x[0-9a-fA-F]{2}|\\[0-7]{3})+")
+_CHECK = re.compile(r"\b(busybox)\s+[A-Z0-9]{3,12}\b")
+_NUM = re.compile(r"\b\d{3,}\b")
+
+
+def normalize_command(cmd: str) -> str:
+    """A command with what changes from bot to bot taken out: addresses, URLs, bytes written
+    with echo, the made-up applet names of BusyBox checks, long numbers."""
+    cmd = _URL.sub("<url>", cmd)
+    cmd = _IP.sub("<ip>", cmd)
+    cmd = _BYTES.sub("<bytes>", cmd)
+    cmd = _CHECK.sub(r"\1 <check>", cmd)
+    cmd = _NUM.sub("<n>", cmd)
+    return " ".join(cmd.split())[:200]
+
+
+def command_sequence(commands: list[str], keep: int = 8) -> tuple[str, str] | None:
+    """Key and label of the first commands of a shell session, normalised."""
+    norm = [normalize_command(c) for c in commands if isinstance(c, str) and c.strip()][:keep]
+    if not norm:
+        return None
+    return "\n".join(norm), " ; ".join(norm[:3])[:160]
 
 
 def pattern_id(kind: str, key: str) -> str:
@@ -300,10 +328,14 @@ class Correlator:
                 s.hops[e["hop"]] += 1
             if isinstance(e.get("sp"), int):
                 s.sports.append(e["sp"])
-        elif kind in ("payload", "decoy"):
-            sig = payload_signature(kind, detail)
+        elif kind in ("payload", "decoy", "session"):
+            sig = payload_signature(kind, detail) if kind != "session" else None
             if sig:
                 joined.append(self._join(s, sig[0], sig[1], sig[2], t))
+            if kind == "session":
+                seq = command_sequence(detail.get("commands") or [])
+                if seq:
+                    joined.append(self._join(s, "commands", seq[0], seq[1], t))
             if kind == "payload" and detail.get("protocol") == "http":
                 fp = http_fingerprint(detail)
                 if fp:
@@ -815,7 +847,8 @@ class Investigations:
 
 # Pattern kinds strong enough to tie two sources to one campaign. TCP fingerprints and port
 # sets are left out: thousands of unrelated sources share them.
-CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "http", "tls", "payload", "decoy", "cred")
+CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "commands", "http", "tls", "payload", "decoy",
+                  "cred")
 CAMPAIGN_MAX_MEMBERS = 150  # bigger patterns are background noise, not a campaign
 
 

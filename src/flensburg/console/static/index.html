@@ -222,6 +222,7 @@
       <div class="seg" role="group" aria-label="Kind of pattern">
         <button data-kind="cred" aria-pressed="false">Login</button>
         <button data-kind="wordlist" aria-pressed="false">Wordlist</button>
+        <button data-kind="commands" aria-pressed="false">Commands</button>
       </div>
       <div class="seg small" role="group" aria-label="Order">
         <button data-sort="size" aria-pressed="true">Largest</button>
@@ -309,6 +310,10 @@
       <div id="profile-creds-box" hidden>
         <h3>Logins it tried, in order</h3>
         <ol id="profile-creds" class="tops creds"></ol>
+      </div>
+      <div id="profile-shell-box" hidden>
+        <h3>Shell sessions (make-believe BusyBox)</h3>
+        <ol id="profile-shell" class="dissect"></ol>
       </div>
       <div id="profile-dx-box" hidden>
         <h3>What the protocol says</h3>

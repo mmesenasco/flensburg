@@ -19,6 +19,7 @@ from .pipeline import FileSink, Pipeline, Sink, StreamSink
 from .push import Pusher, PushError
 from .recent import RecentRecords
 from .records import Sequencer
+from .shell import ShellError, Shells
 from .sniffer import CaptureError, SynSniffer
 from .summary import ScannerTable, Summarizer
 from .tarpit import TarpitError, Tarpits, styles_from_rules
@@ -140,6 +141,11 @@ async def run(cfg: Config) -> None:
     if listener_ports:
         listeners = Listeners(listener_ports, cfg.listener, pipeline)
         tasks.append(asyncio.create_task(listeners.run(), name="listeners"))
+    shell_ports = [port for rule in cfg.ports.rules if rule.handler is HandlerKind.SHELL
+                   for port in rule.ports]
+    if shell_ports:
+        shells = Shells(shell_ports, cfg.shell, pipeline)
+        tasks.append(asyncio.create_task(shells.run(), name="shells"))
     if cfg.budget.stats_interval_s:
         tasks.append(asyncio.create_task(pipeline.run_stats(cfg.budget.stats_interval_s),
                                          name="stats"))
@@ -147,7 +153,7 @@ async def run(cfg: Config) -> None:
 
     _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface,
          next_seq=archive.next_seq, listener_ports=len(listener_ports),
-         tarpit_ports=len(tarpit_styles),
+         tarpit_ports=len(tarpit_styles), shell_ports=len(shell_ports),
          mode=cfg.mode.value,
          feed=f"{cfg.feed.host}:{cfg.feed.port}" if cfg.feed.enabled else None)
     try:
@@ -155,7 +161,8 @@ async def run(cfg: Config) -> None:
         for task in done:
             if task is not stopper and task.exception() is not None:
                 exc = task.exception()
-                if isinstance(exc, CaptureError | FeedError | ListenerError | TarpitError):
+                if isinstance(exc, CaptureError | FeedError | ListenerError | TarpitError
+                              | ShellError):
                     raise StartupError(str(exc)) from exc
                 raise exc
     finally:

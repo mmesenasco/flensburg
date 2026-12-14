@@ -30,9 +30,9 @@ def test_build_config_matches_rules():
     conf = build_config(cfg)
     enabled = {k[:-8]: conf.get(k[:-8] + ".port") for k, v in conf.items()
                if k.endswith(".enabled") and v}
-    assert enabled == {"ftp": 21, "telnet": 23, "mssql": 1433, "mysql": 3306, "rdp": 3389,
+    assert enabled == {"ftp": 21, "mssql": 1433, "mysql": 3306, "rdp": 3389,
                        "vnc": 5900, "redis": 6379, "http": 8080}
-    for off in ("portscan", "snmp", "ntp", "tftp", "sip", "smb", "ssh"):
+    for off in ("portscan", "snmp", "ntp", "tftp", "sip", "smb", "ssh", "telnet"):
         assert conf[f"{off}.enabled"] is False
     handler = conf["logger"]["kwargs"]["handlers"]["file"]
     assert handler["class"] == "logging.handlers.RotatingFileHandler"
