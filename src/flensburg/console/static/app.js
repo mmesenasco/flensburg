@@ -745,6 +745,21 @@
   let detailHistory = null;
   let currentProfile = null;
 
+  // A link that opens the bytes in CyberChef, decoded from Base64. The data travels in the
+  // part of the address after "#", which browsers never send to the server: CyberChef works
+  // on it inside the browser.
+  function chefLink(b64) {
+    const base = state.status && state.status.cyberchef;
+    if (!base || !b64) return null;
+    const input = btoa(b64).replace(/=+$/, "");
+    const recipe = "From_Base64('A-Za-z0-9%2B/%3D',true)";
+    return Object.assign(document.createElement("a"), {
+      className: "chef", href: `${base.replace(/#.*$/, "")}#recipe=${recipe}&input=${encodeURIComponent(input)}`,
+      target: "_blank", rel: "noopener noreferrer", textContent: "CyberChef",
+      title: "Open these bytes in CyberChef (it works inside your browser)",
+    });
+  }
+
   function extLinks(nav, links) {
     nav.replaceChildren(Object.assign(document.createElement("span"), { className: "hint", textContent: "Elsewhere:" }),
       ...links.map(([label, href]) => Object.assign(document.createElement("a"), { href, textContent: label, target: "_blank", rel: "noopener noreferrer" })));
@@ -1065,6 +1080,7 @@
     if (p.ports_other) $("profile-ports").append(li(`${p.ports_other} more on other ports`, ""));
 
     const samples = new Map();
+    const raw = new Map();
     for (const r of records) {
       if (r.k !== "payload" && r.k !== "decoy") continue;
       let text = r.x || "";
@@ -1072,6 +1088,7 @@
       if (r.k === "decoy" && r.d.logdata) text = `${r.x} ${JSON.stringify(r.d.logdata)}`;
       const key = `${r.k} → ${eventPorts(r).join(",")}: ${text}`.slice(0, 400);
       samples.set(key, (samples.get(key) || 0) + 1);
+      if (r.d && r.d.data_b64 && !raw.has(key)) raw.set(key, r.d.data_b64);
     }
     const ex = new Map(), hosts = new Map();
     for (const r of records) {
@@ -1100,14 +1117,16 @@
       if (!r.dx) continue;
       const key = JSON.stringify([r.dx.protocol, r.dx.fields, r.dx.ja4 || ""]);
       const seen = dxs.get(key);
-      if (seen) seen.n += 1; else dxs.set(key, { dx: r.dx, n: 1, port: r.dp });
+      if (seen) seen.n += 1; else dxs.set(key, { dx: r.dx, n: 1, port: r.dp, b64: r.d && r.d.data_b64 });
     }
     $("profile-dx-box").hidden = !dxs.size;
-    $("profile-dx").replaceChildren(...[...dxs.values()].slice(0, 12).map(({ dx, n, port }) => {
+    $("profile-dx").replaceChildren(...[...dxs.values()].slice(0, 12).map(({ dx, n, port, b64 }) => {
       const item = document.createElement("li");
       const head = document.createElement("div");
       head.className = "dx-head";
       head.textContent = `${dx.protocol}${port ? " · port " + port : ""}${n > 1 ? ` · ×${n}` : ""}`;
+      const chef = chefLink(b64);
+      if (chef) head.append(" ", chef);
       const dl = document.createElement("dl");
       dl.className = "kv";
       const fields = [...dx.fields];
@@ -1132,6 +1151,8 @@
       count.className = "n";
       count.textContent = n > 1 ? `×${n}` : "";
       item.append(code, count);
+      const link = chefLink(raw.get(k));
+      if (link) item.append(" ", link);
       return item;
     }));
     if (!samples.size) sampleList.append(li("nothing but connection attempts", ""));
@@ -1342,6 +1363,46 @@
     ctx.fillText(new Date(t0 * 1000).toLocaleTimeString([], { hour12: false }), 2, h - 2);
     ctx.fillText("now", w - 24, h - 2);
   }
+
+  /* ---------------------------------------------------------------- mirror */
+
+  async function loadMirror(refresh) {
+    const box = $("st-mirror");
+    box.replaceChildren(Object.assign(document.createElement("p"), { className: "hint", textContent: "Asking…" }));
+    let d;
+    try {
+      const r = await fetch("/api/mirror" + (refresh ? "?refresh=1" : ""));
+      if (!r.ok) { box.firstChild.textContent = await r.text(); return; }
+      d = await r.json();
+    } catch (err) { box.firstChild.textContent = "the console did not answer"; return; }
+    box.replaceChildren();
+    for (const a of d.antennas) {
+      const head = document.createElement("p");
+      head.className = "mirror-head";
+      const db = a.internetdb || {};
+      head.textContent = `${a.name} · ${a.ip || "address unknown"}` +
+        (a.share_seen !== null && a.share_seen !== undefined ? ` · search engines see ${a.share_seen}% of what it exposes` : "") +
+        (a.tags.length ? ` · tags: ${a.tags.join(", ")}` : "") + (a.listed && a.listed.length ? ` · listed: ${a.listed.join(", ")}` : "");
+      const table = document.createElement("table");
+      table.className = "tp-table mirror";
+      const hr = document.createElement("tr");
+      hr.append(...["Port", "Antenna", "Search engines"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+      table.append(hr);
+      for (const p of a.ports) {
+        const tr = document.createElement("tr");
+        const cls = p.exposed && p.seen ? "" : "dim";
+        tr.append(...[String(p.port), p.what || "not the antenna", p.seen ? "seen" : "not seen"].map((t) => Object.assign(document.createElement("td"), { textContent: t, className: cls })));
+        if (p.seen && !p.exposed) tr.classList.add("odd");
+        table.append(tr);
+      }
+      box.append(head, table);
+      for (const n of a.notes) box.append(Object.assign(document.createElement("p"), { className: "hint", textContent: n }));
+      if (db.vulns && db.vulns.length) box.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `CVEs attributed to the address by InternetDB: ${db.vulns.slice(0, 10).join(", ")}. On an antenna these come from the banners its decoys show, not from real software.` }));
+      if (a.lookup_error) box.append(Object.assign(document.createElement("p"), { className: "hint bad", textContent: a.lookup_error }));
+    }
+    box.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `Checked ${new Date(d.at * 1000).toLocaleString([], { hour12: false })}${d.cached ? " (kept from earlier)" : ""}. Source: Shodan InternetDB.` }));
+  }
+  $("mirror-refresh").addEventListener("click", () => loadMirror(true));
 
   /* ---------------------------------------------------------------- tarpit */
 
@@ -2775,6 +2836,7 @@
     if (name === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
     if (name === "patterns") loadPatterns();
     if (name === "tarpit") loadTarpit();
+    if (name === "status" && $("st-mirror").children.length <= 1 && !$("st-mirror").dataset.loaded) { $("st-mirror").dataset.loaded = "1"; loadMirror(false); }
   }
   for (const tab of document.querySelectorAll(".tabs button")) {
     tab.addEventListener("click", () => { openPattern = null; selectTab(tab.dataset.tab); });

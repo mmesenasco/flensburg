@@ -104,7 +104,8 @@ def _error(status: int, message: str) -> web.Response:
 class Feed:
     def __init__(self, cfg: FeedConfig, archive: Archive, pipeline: Pipeline,
                  tokens: list[bytes] | None = None, opencanary: Any = None,
-                 scanners: Any = None, push: Any = None, recent: Any = None) -> None:
+                 scanners: Any = None, push: Any = None, recent: Any = None,
+                 services: dict[str, list[int]] | None = None) -> None:
         self.cfg = cfg
         self.archive = archive
         self.pipeline = pipeline
@@ -113,6 +114,7 @@ class Feed:
         self.limiter = RateLimiter(cfg.requests_per_minute)
         self.started = time.monotonic()
         self.opencanary = opencanary
+        self.services = services or {}
         self.scanners = scanners
         self.push = push
         self.recent = recent
@@ -331,6 +333,10 @@ class Feed:
             "push": self.push.status() if self.push is not None else None,
             "queue": self.pipeline.queue.qsize(),
             "counters": dict(sorted(self.pipeline.counters.items())),
+            # What answers on which port, so a reader can compare it with what the
+            # Internet's search engines say about this address.
+            "services": self.services,
+            "feed_port": self.cfg.port,
         }
         return web.Response(text=json.dumps(data, separators=(",", ":")),
                             content_type="application/json")

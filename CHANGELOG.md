@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Antenna:** `/v1/status` lists the services it exposes (`services`, `feed_port`).
+- **Console:**
+  - *CyberChef* links on payloads;
+  - *Mirror*: how search engines and blocklists see each antenna.
+
 - **Console, squelch and audio:**
   - a squelch slider (with inversion for weak signals);
   - live sonification of the traffic: pitch by port, timbre by kind, pan by longitude, and a

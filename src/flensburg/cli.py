@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from . import SCHEMA_VERSION, __version__
-from .config import ConfigError, HandlerKind, _fmt_ports, load_config
+from .config import ConfigError, _fmt_ports, exposed_services, load_config
 
 
 def _check_config(path: str) -> int:
@@ -17,14 +17,7 @@ def _check_config(path: str) -> int:
         print(f"invalid configuration: {exc}", file=sys.stderr)
         return 2
 
-    by_kind: dict[str, list[int]] = {}
-    for rule in cfg.ports.rules:
-        label = rule.handler.value
-        if rule.handler is HandlerKind.TARPIT and rule.style:
-            label = f"tarpit/{rule.style.value}"
-        elif rule.handler is HandlerKind.OPENCANARY and rule.module:
-            label = f"opencanary/{rule.module}"
-        by_kind.setdefault(label, []).extend(rule.ports)
+    by_kind = exposed_services(cfg)
 
     print(f"configuration OK: {path}")
     print(f"  sensor      {cfg.sensor.name} on {cfg.sensor.interface}, mode {cfg.mode.value}")

@@ -402,3 +402,16 @@ def _fmt_ports(ports: list[int]) -> str:
         start = prev = port
     parts.append(str(start) if start == prev else f"{start}-{prev}")
     return ",".join(parts)
+
+
+def exposed_services(cfg: Config) -> dict[str, list[int]]:
+    """What answers on which TCP port: "listener", "tarpit/ssh", "opencanary/ftp"..."""
+    by_kind: dict[str, list[int]] = {}
+    for rule in cfg.ports.rules:
+        label = rule.handler.value
+        if rule.handler is HandlerKind.TARPIT and rule.style:
+            label = f"tarpit/{rule.style.value}"
+        elif rule.handler is HandlerKind.OPENCANARY and rule.module:
+            label = f"opencanary/{rule.module}"
+        by_kind.setdefault(label, []).extend(rule.ports)
+    return {k: sorted(set(v)) for k, v in sorted(by_kind.items())}

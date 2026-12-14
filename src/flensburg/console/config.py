@@ -287,6 +287,8 @@ class WebConfig(_Strict):
     max_rate: int = Field(500, ge=10, le=10_000)
     # Read-only SQL over the history and the long memory, from the page (Query).
     sql: bool = True
+    # "Open in CyberChef" next to payloads: the public site, or your own copy. Empty: no link.
+    cyberchef_url: str = "https://gchq.github.io/CyberChef/"
 
 
 class ConsoleConfig(_Strict):

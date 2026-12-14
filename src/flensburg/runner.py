@@ -11,7 +11,7 @@ import time
 
 from . import __version__
 from .archive import Archive
-from .config import Config, HandlerKind, Mode
+from .config import Config, HandlerKind, Mode, exposed_services
 from .feed import Feed, FeedError, build_ssl_context, load_tokens
 from .listener import ListenerError, Listeners
 from .opencanary import LogFollower
@@ -109,7 +109,7 @@ async def run(cfg: Config) -> None:
         recent = RecentRecords(cfg.feed.stream_buffer)
         pipeline.on_written.append(recent.add)
         feed = Feed(cfg.feed, archive, pipeline, tokens, opencanary=follower, scanners=scanners,
-                    push=pusher, recent=recent)
+                    push=pusher, recent=recent, services=exposed_services(cfg))
         feed_task = asyncio.create_task(feed.serve(ssl_context), name="feed")
 
     stop = asyncio.Event()

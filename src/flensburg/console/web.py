@@ -33,6 +33,7 @@ from .intel import SIGNATURES, Epss, Kev
 from .knowledge import glossary, scanner_cards
 from .lookup import LookupError_, Lookups
 from .memory import LongMemory
+from .mirror import compare, resolve
 from .sql import QueryError, SqlConsole
 from .store import Store, check_note
 from .tarpit import analyse as analyse_tarpit
@@ -99,7 +100,9 @@ class ConsoleWeb:
                  export_token: str | None = None, correlator: Correlator | None = None,
                  memory: LongMemory | None = None, kev: Kev | None = None,
                  sql: SqlConsole | None = None, epss: Epss | None = None,
-                 antennas: Callable[[], dict[str, dict]] | None = None) -> None:
+                 antennas: Callable[[], dict[str, dict]] | None = None,
+                 sources: Callable[[], list[dict]] | None = None,
+                 cyberchef_url: str | None = None) -> None:
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -115,6 +118,9 @@ class ConsoleWeb:
         self.sql = sql
         self.epss = epss
         self.antennas = antennas
+        self.sources = sources
+        self.cyberchef_url = cyberchef_url
+        self.mirror_cache: tuple[float, dict] | None = None
         self.sql_running = asyncio.Semaphore(2)
         self.clients = 0
         self._verified: dict[str, float] = {}
@@ -143,6 +149,7 @@ class ConsoleWeb:
         app.router.add_get("/api/exploits", self.exploits)
         app.router.add_get("/api/knowledge", self.knowledge)
         app.router.add_get("/api/tarpit", self.tarpit)
+        app.router.add_get("/api/mirror", self.mirror)
         app.router.add_get("/api/curiosities", self.curiosities)
         app.router.add_get("/api/analysis/campaigns", self.campaigns)
         app.router.add_get("/api/analysis/ports", self.port_matrix)
@@ -233,6 +240,7 @@ class ConsoleWeb:
                      "rdns": bool(self.lookups and self.lookups.cfg.rdns),
                      "urlhaus": bool(self.lookups and self.lookups.urlhaus_key),
                      "ripestat": bool(self.lookups and self.lookups.cfg.ripestat),
+                     "cyberchef": self.cyberchef_url,
                      "memory": self.memory is not None})
         return web.json_response(body)
 
@@ -456,6 +464,43 @@ class ConsoleWeb:
             mem.first_seen.get if mem is not None else (lambda _pid: None),
             (mem.started_day or 0) * 86400 if mem is not None and mem.started_day else None)
         return web.json_response(rows)
+
+    async def mirror(self, request: web.Request) -> web.Response:
+        """How the Internet's search engines and blocklists see each antenna."""
+        now = time.time()
+        if (self.mirror_cache is not None and now - self.mirror_cache[0] < 6 * 3600
+                and request.query.get("refresh") != "1"):
+            return web.json_response({**self.mirror_cache[1], "cached": True})
+        out = []
+        for src in (self.sources() if self.sources is not None else []):
+            ip = await resolve(src["url"])
+            row: dict[str, Any] = {"name": src["name"], "ip": ip}
+            status = src.get("status") or {}
+            seen = None
+            if ip and self.lookups is not None and self.lookups.cfg.internetdb:
+                if self._session is None:
+                    self._session = aiohttp.ClientSession()
+                try:
+                    seen = await self.lookups.internetdb(self._session, ip)
+                except (LookupError_, aiohttp.ClientError, TimeoutError, ValueError) as exc:
+                    row["lookup_error"] = str(exc) or exc.__class__.__name__
+            row["internetdb"] = seen
+            row.update(compare(status.get("services"), status.get("feed_port"), seen))
+            if not status.get("services"):
+                row["notes"].insert(0, "This antenna does not say what it exposes (an older "
+                                       "version): only the search engine's side is shown.")
+            if ip:
+                hits, score = self.hub.ioc.lookup(ip)
+                row["listed"] = hits
+                row["score"] = score
+                if hits:
+                    row["notes"].append(
+                        f"The antenna itself is in {', '.join(hits)}: decoys answer, and "
+                        "some lists name every address that answers on many ports.")
+            out.append(row)
+        result = {"antennas": out, "at": now}
+        self.mirror_cache = (now, result)
+        return web.json_response({**result, "cached": False})
 
     async def tarpit(self, request: web.Request) -> web.Response:
         """Who knocked on the tarpits, who came in, how long they stayed, why they left."""
