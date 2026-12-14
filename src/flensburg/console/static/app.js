@@ -1643,6 +1643,63 @@
       li(credLabel(u, pw), `${srcs} src · ${n}`, () => { $("creds").close(); showPattern("cred", id); })));
     $("creds-services").replaceChildren(...d.services.map(([sv, n]) => li(sv, n)));
     if (!$("creds").open) $("creds").showModal();
+    loadPasswords();
+  }
+
+  function bars(id, rows) {
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    $(id).replaceChildren(...rows.map(([label, n]) => {
+      const item = li(label, n);
+      const bar = Object.assign(document.createElement("span"), { className: "bar-fill" });
+      bar.style.width = `${100 * n / max}%`;
+      item.append(bar);
+      return item;
+    }));
+  }
+
+  async function loadPasswords() {
+    $("pw-reading").textContent = "Reading the passwords…";
+    let d;
+    try {
+      const r = await fetch(`/api/passwords?w=${windowSeconds()}`);
+      if (!r.ok) { $("pw-reading").textContent = await r.text(); return; }
+      d = await r.json();
+    } catch (err) { $("pw-reading").textContent = "the console did not answer"; return; }
+    if (!d.attempts) { $("pw-reading").textContent = "No passwords in this window."; return; }
+    bars("pw-shapes", d.shapes);
+    bars("pw-lengths", d.lengths);
+    $("pw-targeted-box").hidden = !d.targeted.length;
+    $("pw-targeted").replaceChildren(...d.targeted.map((t) => li(`${credLabel(t.user, t.password)}  (contains "${t.token}")`, `${t.sources} src`, () => searchFor(t.password), "listed")));
+    const head = document.createElement("tr");
+    head.append(...["Password", "Sources", "Attempts", "In breaches"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+    let checked = 0, inBreach = 0, weight = 0, weightIn = 0;
+    const rows = d.top.map(([pw, srcs, n, pwned]) => {
+      const tr = document.createElement("tr");
+      if (pwned !== null && pwned !== undefined) {
+        checked += 1; weight += n;
+        if (pwned > 0) { inBreach += 1; weightIn += n; }
+      }
+      tr.append(...[pw === "" ? "(empty)" : pw, srcs, n, pwned === null || pwned === undefined ? "" : pwned ? pwned.toLocaleString() + " times" : "never"].map((v) => Object.assign(document.createElement("td"), { textContent: String(v) })));
+      tr.addEventListener("click", () => searchFor(pw));
+      return tr;
+    });
+    $("pw-top").replaceChildren(head, ...rows);
+    const parts = [`${d.attempts.toLocaleString()} attempts with ${d.distinct.toLocaleString()} different passwords.`];
+    const top = d.shapes[0];
+    if (top) parts.push(`Most are ${top[0]} (${Math.round(100 * top[1] / d.attempts)}%).`);
+    if (checked) {
+      const share = Math.round(100 * weightIn / Math.max(1, weight));
+      parts.push(share >= 70
+        ? `${share}% of the attempts with the most tried passwords use passwords known from breaches: dictionaries built from leaks.`
+        : share <= 30
+          ? `Only ${share}% of those attempts use passwords known from breaches: mostly factory defaults of devices, or lists of their own.`
+          : `${share}% of those attempts use passwords known from breaches: a mix of leaked dictionaries and factory defaults.`);
+    }
+    if (d.targeted.length) parts.push(d.targeted.length === 1 ? "One password was made for this antenna." : `${d.targeted.length} passwords were made for this antenna.`);
+    $("pw-reading").textContent = parts.join(" ");
+    $("pw-note").textContent = d.pwned.enabled
+      ? `Breach counts from ${d.pwned.source}: only the first five characters of each password's SHA-1 hash leave the console.${d.pwned.error ? " Last error: " + d.pwned.error : ""}`
+      : "Breach counts are switched off (lookup.pwned_passwords).";
   }
   $("open-creds").addEventListener("click", openCreds);
 

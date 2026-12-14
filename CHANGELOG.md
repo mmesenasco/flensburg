@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Console, passwords:**
+  - shape and length of the passwords tried;
+  - passwords made for the antenna, with an alert;
+  - breach counts from Pwned Passwords (k-anonymity).
+
 - **Console, verdicts and tags:**
   - tool, exploit, activity, actor and network tags on every record;
   - a verdict per source (benign, suspicious, malicious, unknown) with filters;

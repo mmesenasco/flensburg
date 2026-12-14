@@ -369,3 +369,6 @@ a.chef:hover { color: var(--text); }
 .spark { display: inline-block; width: 6px; margin-right: 2px; background: var(--line-2); vertical-align: bottom; }
 .spark.today { background: var(--unlisted); }
 .tp-table tr.spike td { color: var(--unlisted); }
+h2.sub { font-size: 14px; margin: 18px 0 4px; }
+.profile-grid.three .span2 { grid-column: span 2; }
+#pw-top td:first-child { font-family: var(--mono); max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
