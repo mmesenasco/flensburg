@@ -113,6 +113,9 @@ class LongMemory:
             self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
             self.db.execute("PRAGMA journal_mode = WAL")
             self.db.execute("PRAGMA synchronous = NORMAL")
+            # Sorts and temporary tables in memory: the container's root file system,
+            # /tmp included, may be read-only.
+            self.db.execute("PRAGMA temp_store = MEMORY")
             self.db.executescript(SCHEMA)
 
     def close(self) -> None:

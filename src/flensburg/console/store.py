@@ -75,6 +75,9 @@ class Store:
             self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
             self.db.execute("PRAGMA journal_mode = WAL")
             self.db.execute("PRAGMA synchronous = NORMAL")
+            # Sorts and temporary tables in memory: the container's root file system,
+            # /tmp included, may be read-only.
+            self.db.execute("PRAGMA temp_store = MEMORY")
             self.db.executescript(SCHEMA)
             columns = {r[1] for r in self.db.execute("PRAGMA table_info(events)")}
             if "ip" not in columns:  # databases made by an earlier version
@@ -132,10 +135,9 @@ class Store:
     def recent(self, limit: int) -> list[str]:
         """The last ``limit`` records, oldest first."""
         with self.lock:
-            rows = self.db.execute(
-                "SELECT line FROM (SELECT id, line FROM events ORDER BY id DESC LIMIT ?) "
-                "ORDER BY id", (limit,)).fetchall()
-        return [r[0] for r in rows]
+            rows = self.db.execute("SELECT line FROM events ORDER BY id DESC LIMIT ?",
+                                   (limit,)).fetchall()
+        return [r[0] for r in reversed(rows)]
 
     def since(self, ts: float, batch: int = 5000) -> Iterator[list[str]]:
         """Records from ``ts`` on, oldest first, in batches."""

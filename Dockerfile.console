@@ -12,7 +12,9 @@ LABEL org.opencontainers.image.title="flensburg-console" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /dist/*.whl /tmp/
 RUN WHEEL=$(ls /tmp/*.whl) && pip install --no-cache-dir "${WHEEL}[console]" && rm -f /tmp/*.whl \
-    && useradd --system --uid 10001 --home-dir /var/lib/flensburg-console --create-home console \
+    && useradd --system --uid 10001 --home-dir /var/lib/flensburg-console --no-create-home \
+       --shell /usr/sbin/nologin console \
+    && mkdir -p /var/lib/flensburg-console && chown 10001 /var/lib/flensburg-console \
     && chmod 700 /var/lib/flensburg-console
 # The console needs no capability: it only connects out and serves one unprivileged port.
 USER 10001

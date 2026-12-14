@@ -202,3 +202,14 @@ def test_damaged_databases_are_set_aside(tmp_path):
     mem = LongMemory(MemoryConfig(), tmp_path)
     assert mem.reset_reason and mem.source_history("x")["days"] == []
     assert len(list(tmp_path.glob("*.broken-*"))) == 2
+
+
+def test_databases_keep_temporary_data_in_memory(tmp_path):
+    store = Store(HistoryConfig(), tmp_path)
+    mem = LongMemory(MemoryConfig(), tmp_path)
+    assert store.db.execute("PRAGMA temp_store").fetchone()[0] == 2
+    assert mem.db.execute("PRAGMA temp_store").fetchone()[0] == 2
+    for i in range(1, 30):
+        store.add(i, float(i), f'{{"id":{i}}}', None)
+    store.flush()
+    assert [json.loads(x)["id"] for x in store.recent(3)] == [27, 28, 29]
