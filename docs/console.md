@@ -223,6 +223,27 @@ the console saw:
 It is a draft to read and edit. The console sends nothing; *Open in mail* hands it to the
 mail program.
 
+**CyberChef.** Payloads in the profile (*What it sent*, *What the protocol says*) have a
+*CyberChef* link that opens the recorded bytes in CyberChef (GCHQ, Apache-2.0), already
+decoded, for hex dumps, strings, decompression and the rest. The bytes travel in the part
+of the address after `#`, which browsers do not send to the server: CyberChef works on them
+inside the browser. `web.cyberchef_url` points to the public site by default; set it to
+your own copy, or to an empty string to remove the link.
+
+**Mirror.** In *Status*, *Mirror* shows how the Internet sees each antenna. The console:
+- asks Shodan InternetDB what it knows about the antenna's address;
+- compares that with the services the antenna reports (listeners, tarpits, decoys, the feed
+  port) and with the console's own IoC lists.
+
+It points out:
+- exposed ports the search engines have not seen yet;
+- ports they see that the antenna does not expose, such as an administration SSH port;
+- a "honeypot" tag, which makes some tools skip the address;
+- the antenna's address appearing in a blocklist.
+
+The check runs on request and is kept for six hours. Antennas older than this version do not
+report their services, so only the search engine's side is shown for them.
+
 **EPSS.** For the CVEs of the known exploits, the console downloads FIRST's EPSS scores once a
 day: the estimated probability that a vulnerability is exploited in the next 30 days. They
 appear next to the exploits in profiles and in *Analysis → Exploits and KEV*, with links to
@@ -541,6 +562,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `web.export_token_file` | | token that opens the address list for firewalls |
 | `web.max_clients` | 16 | browsers at once |
 | `web.sql` | true | read-only SQL from the page (*Query*) |
+| `web.cyberchef_url` | the public CyberChef | where *CyberChef* links point; empty removes them |
 | `web.max_rate` | 500 | records per second sent to each browser on average; bursts of 20 seconds pass, what is left after that is counted as skipped |
 | `buffer` | 20000 | records kept in memory for browsers that open later |
 

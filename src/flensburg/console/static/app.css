@@ -352,3 +352,9 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 @media (max-width: 1500px) { .squelch label, .audio input[type=range] { display: none; } .squelch input[type=range] { width: 54px; } }
 .tp-table a { color: var(--text-2); }
 #audio[aria-pressed=true] { background: transparent; }
+a.chef { font-size: 10px; color: var(--text-3); margin-left: 4px; }
+a.chef:hover { color: var(--text); }
+.mirror-head { font-family: var(--mono); font-size: 11px; color: var(--text-2); margin: 6px 0 2px; }
+.tp-table.mirror td { cursor: default; }
+.tp-table.mirror tr.odd td { color: var(--unlisted); }
+#tab-status h3 .btn.small { margin-left: 6px; vertical-align: middle; }

@@ -75,7 +75,13 @@ class Console:
                                              self.memory.path if cfg.memory.enabled else None)
                               if cfg.web.sql else None,
                               memory=self.memory if cfg.memory.enabled else None,
-                              export_token=token, antennas=self.antenna_counters)
+                              export_token=token, antennas=self.antenna_counters,
+                              sources=self.antenna_sources,
+                              cyberchef_url=cfg.web.cyberchef_url or None)
+
+    def antenna_sources(self) -> list[dict]:
+        return [{"name": c.src.name, "url": c.src.url, "status": c.sensor_status}
+                for c in self.clients]
 
     def antenna_counters(self) -> dict[str, dict]:
         out = {}
