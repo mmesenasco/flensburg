@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Console, clearer interface:**
+  - Analysis, Logins, Changes and Query move into an *Investigate* menu;
+  - filter sections fold, show how many settings are active and stay open when they have some;
+  - brighter secondary text, a wider side panel, full times in the live list, a longer Detail
+    column;
+  - tags of a source move from the profile's header into its Overview.
+
 - **Antenna, shell:** `session` records keep when each command came (`times_ms`) and the start of
   each answer (`replies`), for a replay.
 - **Console, source profile in tabs:** Overview, Activity, Content, Relations, Network, Look it

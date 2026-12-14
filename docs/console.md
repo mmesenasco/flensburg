@@ -406,7 +406,7 @@ of default passwords, almost never anyone's real account. An antenna keeps them 
 `capture_credentials: true` (under `listener` and under `opencanary`); otherwise they are
 replaced by `[redacted]` before they leave the sensor and the console shows *(not recorded)*.
 The console reads them from decoy logs (SSH, Telnet, FTP, HTTP, MySQL and the other OpenCanary
-modules), HTTP Basic authentication, Redis `AUTH` and FTP `USER`/`PASS`. *Logins* in the top
+modules), HTTP Basic authentication, Redis `AUTH` and FTP `USER`/`PASS`. *Investigate → Logins* in the top
 bar lists the usernames, passwords and pairs tried in the window, with how many sources tried
 each. The source profile lists what that source tried, in order. In Patterns, *Login* groups
 sources by the pair they tried. *Wordlist* groups sources by the first three pairs they tried
@@ -430,7 +430,7 @@ in order, which tends to identify one dictionary, and so one family of bots.
 
 ## What changed
 
-*Changes* in the top bar compares one day with the day before, from the long memory. It shows:
+*Investigate → Changes* compares one day with the day before, from the long memory. It shows:
 - sources and records;
 - how many sources had never been seen before, how many came back after a pause, and how many
   were not seen again;
@@ -443,7 +443,7 @@ so "today" is a partial picture. `/api/changes?ago=1` returns the same for yeste
 
 ## Analysis
 
-*Analysis* in the top bar opens five views over all sources at once.
+*Investigate → Analysis* opens five views over all sources at once.
 
 **Campaigns.** Sources are tied together when they share at least two distinctive patterns:
 - exploits;
@@ -519,7 +519,7 @@ an hour leaves only two. So the tab counts sources and seconds over the selected
 
 ## Query
 
-*Query* in the top bar runs SQL over the history (`console.db`) and the long memory
+*Investigate → Query* runs SQL over the history (`console.db`) and the long memory
 (`memory.db`, as `memory.…`). It is for questions the page has no button for.
 
 Queries run on a separate read-only connection. Only `SELECT` is allowed (with `WITH`, joins
@@ -540,7 +540,9 @@ console off with `web.sql: false`.
 
 ## Filters
 
-All filters apply to the map, the waterfall, the lists and the counters at once:
+All filters apply to the map, the waterfall, the lists and the counters at once. Each section
+of the panel folds away with a click on its name and shows how many of its settings differ from
+the default; a section with active settings stays open, and the panel's title counts them all.
 
 | Filter | Values |
 |---|---|

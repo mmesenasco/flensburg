@@ -34,10 +34,16 @@
         <button id="copy-ips">Copy address list URL</button>
       </div>
     </div>
-    <button id="open-creds" class="btn" title="Usernames and passwords tried against the antennas">Logins</button>
-    <button id="open-changes" class="btn" title="What changed from one day to the next">Changes</button>
-    <button id="open-analysis" class="btn" title="Campaigns, ports scanned together, rhythm, undeclared scanners, exploits">Analysis</button>
-    <button id="open-sql" class="btn" title="Read-only SQL over the history and the long memory">Query</button>
+    <div class="menu">
+      <button id="tools" class="btn" aria-haspopup="true" aria-expanded="false">Investigate ▾</button>
+      <div id="tools-menu" class="menu-list" hidden>
+        <button id="open-analysis" title="Campaigns, ports scanned together, rhythm, undeclared scanners, exploits">Analysis</button>
+        <button id="open-creds" title="Usernames and passwords tried against the antennas">Logins</button>
+        <button id="open-changes" title="What changed from one day to the next">Changes</button>
+        <button id="open-sql" title="Read-only SQL over the history and the long memory">Query</button>
+      </div>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
     <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
       <label for="squelch">SQ</label>
       <input id="squelch" type="range" min="0" max="8" step="1" value="0">
@@ -56,7 +62,7 @@
 
 <main class="layout">
   <aside id="filters" class="panel filters" aria-label="Filters">
-    <div class="panel-head"><h2>Filters</h2><button id="reset" class="link">Reset</button></div>
+    <div class="panel-head"><h2>Filters <span id="filters-active" class="count"></span></h2><button id="reset" class="link">Reset</button></div>
 
     <fieldset><legend>Window</legend>
       <select id="f-window">
@@ -322,6 +328,8 @@
         </div>
         <h3>At a glance</h3>
         <dl id="profile-activity" class="kv"></dl>
+        <h3>Tags <span class="hint">click one to filter on it</span></h3>
+        <div id="profile-tags"></div>
       </section>
       <section>
         <details id="profile-explain-box" class="explain" open hidden>

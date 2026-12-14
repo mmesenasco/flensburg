@@ -1045,7 +1045,7 @@
       const item = document.createElement("li");
       item.className = t.family;
       const name = Object.assign(document.createElement("b"), { textContent: t.name });
-      const kind = Object.assign(document.createElement("span"), { className: "dim", textContent: t.family === "family" ? " family" : " technique" });
+      const kind = Object.assign(document.createElement("span"), { className: "dim", textContent: t.family === "family" ? "" : " · technique" });
       const about = Object.assign(document.createElement("p"), { textContent: t.about });
       item.append(name, kind, about);
       const ev = evidence.get(t.tag);
@@ -1413,9 +1413,7 @@
       vb.title = verdictText[p.verdict] || "";
       badges.prepend(vb);
     }
-    const chipsOld = $("detail").querySelector(".tag-chips");
-    if (chipsOld) chipsOld.remove();
-    if ((p.tags || []).length) $("profile-badges").after(tagChips(p.tags));
+    $("profile-tags").replaceChildren(...((p.tags || []).length ? [tagChips(p.tags)] : []));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
     if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
@@ -2844,6 +2842,7 @@
   }
 
   function rebuild() {
+    updateFilterCounts();
     const f = state.filters;
     const now = Date.now();
     ipCount.clear();
@@ -3157,6 +3156,69 @@
     $("export-csv").href = "/api/export/events.csv?" + q;
     $("export-json").href = "/api/export/events.json?" + q;
     $("export-ips").href = "/api/export/ips.txt?" + q;
+  }
+
+  // The Investigate menu: the views that open in their own window.
+  $("tools").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const menu = $("tools-menu");
+    menu.hidden = !menu.hidden;
+    $("tools").setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  $("tools-menu").addEventListener("click", () => {
+    $("tools-menu").hidden = true;
+    $("tools").setAttribute("aria-expanded", "false");
+  });
+  document.addEventListener("click", (ev) => {
+    if (!$("tools-menu").hidden && !ev.target.closest("#tools-menu, #tools")) {
+      $("tools-menu").hidden = true;
+      $("tools").setAttribute("aria-expanded", "false");
+    }
+  });
+
+  // Filter sections fold away; each says how many of its settings differ from the default,
+  // and a section with active settings stays open.
+  function controlActive(el) {
+    if (el.type === "checkbox") return el.closest(".checks") ? !el.checked : el.checked !== el.defaultChecked;
+    if (el.tagName === "SELECT") {
+      const def = [...el.options].findIndex((o) => o.defaultSelected);
+      return el.selectedIndex !== Math.max(0, def);
+    }
+    if (el.type === "button" || el.type === "submit") return false;
+    return el.value !== el.defaultValue;
+  }
+  let folded = {};
+  try { folded = JSON.parse(localStorage.getItem("flensburg.folded") || "{}"); } catch (err) { folded = {}; }
+  const OPEN_BY_DEFAULT = new Set(["Window", "Antennas", "Record kinds", "IoC lists"]);
+  const filterSections = [];
+  for (const fs of document.querySelectorAll("#filters fieldset")) {
+    const legend = fs.querySelector("legend");
+    if (!legend) continue;
+    const name = legend.textContent.trim();
+    const n = Object.assign(document.createElement("span"), { className: "count" });
+    legend.append(" ", n);
+    legend.tabIndex = 0;
+    legend.setAttribute("role", "button");
+    const toggle = () => {
+      fs.classList.toggle("folded");
+      folded[name] = fs.classList.contains("folded");
+      try { localStorage.setItem("flensburg.folded", JSON.stringify(folded)); } catch (err) { /* fine */ }
+    };
+    legend.addEventListener("click", toggle);
+    legend.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
+    if (name in folded ? folded[name] : !OPEN_BY_DEFAULT.has(name)) fs.classList.add("folded");
+    filterSections.push({ fs, n });
+  }
+  function updateFilterCounts() {
+    let total = 0;
+    for (const { fs, n } of filterSections) {
+      const count = [...fs.querySelectorAll("input, select")].filter(controlActive).length;
+      total += count;
+      n.textContent = count ? String(count) : "";
+      if (count) fs.classList.remove("folded");
+      fs.classList.toggle("active", count > 0);
+    }
+    $("filters-active").textContent = total ? `${total} active` : "";
   }
 
   $("export").addEventListener("click", () => {
