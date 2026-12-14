@@ -187,6 +187,7 @@
   <aside class="panel side" aria-label="Details">
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="live" aria-selected="true">Live</button>
+      <button role="tab" data-tab="highlights" aria-selected="false">Highlights</button>
       <button role="tab" data-tab="tops" aria-selected="false">Top</button>
       <button role="tab" data-tab="patterns" aria-selected="false">Patterns</button>
       <button role="tab" data-tab="tarpit" aria-selected="false">Tarpit</button>
@@ -194,8 +195,20 @@
       <button role="tab" data-tab="status" aria-selected="false">Status</button>
     </div>
     <div id="tab-live" class="tab">
-      <table class="events"><thead><tr><th></th><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
+      <div class="live-bar">
+        <button id="group-repeats" class="btn small" aria-pressed="false" title="One row per source, updated as it goes on">Group repeats</button>
+        <button id="dim-noise" class="btn small" aria-pressed="true" title="Dim declared scanners' SYNs and other records of no particular interest">Dim noise</button>
+        <span class="hint">● interest · hover a row for why</span>
+      </div>
+      <table class="events"><thead><tr><th></th><th></th><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
       <tbody id="events"></tbody></table>
+    </div>
+    <div id="tab-highlights" class="tab" hidden>
+      <div class="live-bar">
+        <label class="hint">At least <select id="hl-level"><option value="1">●</option><option value="2" selected>●●</option><option value="3">●●●</option></select></label>
+        <span id="hl-count" class="hint"></span>
+      </div>
+      <ol id="highlights" class="highlights"></ol>
     </div>
     <div id="tab-tops" class="tab" hidden>
       <h3>Ports</h3><ol id="top-ports" class="tops"></ol>

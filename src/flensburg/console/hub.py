@@ -16,6 +16,7 @@ from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
 from .geo import Geo
 from .intel import credentials, indicators, match_exploits
+from .interest import assess
 from .ioc import IocStore
 from .memory import LongMemory
 from .networks import CloudRanges, TorExits
@@ -85,6 +86,7 @@ class Hub:
         # Strings that would only appear in a password made for one of our antennas (their
         # names, addresses, host names); filled in by the console now and then.
         self.cred_tokens: list[str] = []
+        self.kev: Any = None  # the CISA catalogue, set by the app
         self.targeted_seen: set[tuple[str, str]] = set()
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
@@ -183,6 +185,34 @@ class Hub:
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:
         event = self.enrich(antenna, rec)
+        joined: list[tuple[str, str, str]] = []
+        first_seen = last_day = since = None
+        new_patterns: list[tuple[str, str]] = []
+        groups: list[tuple[str, int]] = []
+        if self.correlator is not None:
+            joined = self.correlator.observe(event)
+            ip = event.get("ip")
+            src = self.correlator.sources.get(ip) if ip else None
+            if src is not None and event["k"] == "syn":
+                event["np"] = len(src.ports) + src.ports_other
+            for pid, kind, _ in joined:
+                p = self.correlator.patterns.get(pid)
+                if p is not None:
+                    groups.append((kind, len(p.members)))
+            if self.memory is not None:
+                if ip:
+                    first_seen, last_day = self.memory.peek(ip)
+                since = self.memory.since
+                new_patterns = [(pid, kind) for pid, kind, _ in joined
+                                if pid not in self.memory.first_seen]
+                self.memory.observe(event, joined)
+        hit = bool(self.cred_tokens and event.get("cr") and self._targeted(event))
+        lvl, why = assess(event, first_seen=first_seen, last_day=last_day, memory_since=since,
+                          new_patterns=new_patterns, groups=groups, kev=self.kev, targeted=hit)
+        if lvl:
+            event["iv"] = lvl
+        if why:
+            event["why"] = why
         line = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
         self.total += 1
         self.buffer.append(line)
@@ -191,28 +221,26 @@ class Hub:
             if isinstance(event.get("seq"), int):
                 self.store.cursor(antenna, event["seq"])
         self._send("batch", line)
-        if self.correlator is not None:
-            joined = self.correlator.observe(event)
-            if self.memory is not None:
-                self.memory.observe(event, joined)
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
-            if self.cred_tokens and event.get("cr"):
-                self._targeted(event)
 
-    def _targeted(self, event: dict[str, Any]) -> None:
+    def _targeted(self, event: dict[str, Any]) -> bool:
+        found = False
         for _service, user, password in event["cr"]:
             if not password:
                 continue
             token = targeted(password, self.cred_tokens)
+            found = found or bool(token)
             key = (event["ip"], password)
-            if token and key not in self.targeted_seen and len(self.targeted_seen) < 10_000:
+            if (token and self.alerting is not None and key not in self.targeted_seen
+                    and len(self.targeted_seen) < 10_000):
                 self.targeted_seen.add(key)
                 self.raise_alert({"type": "targeted_password", "ip": event["ip"],
                                   "title": f"Password made for this antenna from {event['ip']}",
                                   "detail": f"{user or ''} / {password} contains \"{token}\""},
                                  event["t"])
+        return found
 
     def raise_alert(self, alert: dict[str, Any], t: float) -> None:
         alert = {"id": next(self.ids), "t": round(t, 3), **alert}

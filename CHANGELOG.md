@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Console, what is worth a click:**
+  - every record carries an interest level (0–3) and the reasons for it: a new or returning
+    source, a known exploit (in KEV or not), a login, shell commands, a dropper, a password made
+    for the antenna, a pattern never seen before, a pattern shared by many, a rare tool;
+  - declared research scanners' SYNs are dimmed; *Group repeats* shows one row per source;
+  - icons for the reasons in the Detail column, and the tool or "port #N" when there is nothing
+    else to say;
+  - a *Highlights* tab with only the records above a chosen level, each with its reasons.
+
 - **Antenna, shell handler:**
   - a make-believe BusyBox shell behind Telnet for Mirai-style bots: logins, every command and
     the download addresses, in `session` records;

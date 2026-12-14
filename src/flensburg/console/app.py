@@ -63,6 +63,7 @@ class Console:
                        correlator=self.correlator,
                        memory=self.memory if cfg.memory.enabled else None,
                        cloud=self.cloud, tor=self.tor if cfg.intel.tor else None)
+        self.hub.kev = self.kev
         cursors = self.store.cursors()
         self.clients = [AntennaClient(src, self.hub.publish, self.hub.gap,
                                       resume=cursors.get(src.name))

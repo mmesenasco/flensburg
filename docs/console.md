@@ -34,6 +34,38 @@ antenna (VPS or DMZ) ── /v1/stream ──► console ── browser
 Each antenna has its own colour. With more than one antenna, "only sources seen by more than
 one" shows who scans all of them.
 
+## What is worth a click
+
+The live list can scroll by at several records a second. Each record carries an interest level,
+shown as one to three dots in the second column, and the reasons for it, shown as icons in the
+Detail column and spelled out when you hover a row:
+
+| Icon | Reason | Points |
+|---|---|---|
+| ★ | first time this source is seen (once the console has more than a day of memory) | 1 |
+| ↺ | back after three days or more | 1 |
+| ⚡ | a known exploit; one more point if its CVE is in CISA KEV | 2 (+1) |
+| ⌕ | a known probe | 1 |
+| 🔑 | tried to log in | 2 |
+| ⌨ | typed commands in the shell | 2 |
+| ⬇ | tries to download and run a program | 2 |
+| 🎯 | a password made for this antenna | 3 |
+| ◆ | starts a pattern never seen before (HTTP, TLS, credentials, commands, payload…) | 2 |
+| ⛓ | shares a distinctive pattern with three or more sources | 1 |
+| 🛠 | a less common tool | 1 |
+
+A declared research scanner's SYN loses two points. One or two points make level 1, three or
+four level 2, five or more level 3. The levels are a reading aid, not a verdict.
+
+- **Dim noise** (on by default) greys out records of no interest from research scanners and
+  plain SYNs.
+- **Group repeats** shows one row per source with how many records and ports it has in the
+  window, the highest level reached and all its reasons.
+- When nothing else stands out, the Detail column shows the tool and, for SYNs, which port of
+  this source this is ("port #12" for a sweep in progress).
+- The **Highlights** tab lists only the records at or above a chosen level, newest first, each
+  with a sentence of reasons. Click one to open the source.
+
 ## Investigating
 
 The console keeps, for the last `history.hours`, what every source did and which sources behave
