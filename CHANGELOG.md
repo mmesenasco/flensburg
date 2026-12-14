@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Console, squelch and audio:**
+  - a squelch slider (with inversion for weak signals);
+  - live sonification of the traffic: pitch by port, timbre by kind, pan by longitude, and a
+    hiss when traffic overflows.
+
+- **Console, looking further:**
+  - links to other services from profiles and networks;
+  - RIPEstat routing facts (prefix age, RPKI, MOAS, abuse contact);
+  - a draft abuse report;
+  - EPSS scores for the known exploits.
+
+- **Console, Analysis:**
+  - campaign graphs, a matrix of ports scanned together with lift, and weekday-by-hour rhythm
+    (stored hourly in the long memory);
+  - undeclared scanners;
+  - exploit arrival against CISA KEV dates;
+  - "comes back on schedule" in profiles.
+
+- **Console, reading protocols:**
+  - dissectors for TLS (with JA4), RDP, SMB, MQTT, Redis, Docker and SSH;
+  - a *TLS* pattern by JA4;
+  - hop counts from the TTL, compared with the distance to the antenna;
+  - how sources pick their source ports;
+  - *Curious* patterns: new and rare.
+
 - **Console, Tarpit tab:** sources that knocked and came in, time held, durations, reasons for
   leaving and the antennas' refusal counters. The Patterns tab gains the Login and Wordlist
   buttons.

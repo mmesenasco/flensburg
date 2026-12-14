@@ -36,7 +36,18 @@
     </div>
     <button id="open-creds" class="btn" title="Usernames and passwords tried against the antennas">Logins</button>
     <button id="open-changes" class="btn" title="What changed from one day to the next">Changes</button>
+    <button id="open-analysis" class="btn" title="Campaigns, ports scanned together, rhythm, undeclared scanners, exploits">Analysis</button>
     <button id="open-sql" class="btn" title="Read-only SQL over the history and the long memory">Query</button>
+    <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
+      <label for="squelch">SQ</label>
+      <input id="squelch" type="range" min="0" max="8" step="1" value="0">
+      <output id="squelch-v">off</output>
+      <button id="squelch-inv" class="btn small" aria-pressed="false" title="Invert the squelch">⇅</button>
+    </span>
+    <span class="audio" title="Hear the traffic: pitch follows the port, the sound follows the kind of record, left and right follow the longitude.">
+      <button id="audio" class="btn" aria-pressed="false">Audio</button>
+      <input id="audio-vol" type="range" min="0" max="100" value="40" aria-label="Volume">
+    </span>
     <button id="pause" class="btn" aria-pressed="false">Pause</button>
     <button id="ops" class="btn" title="Full-screen view for an operations room">Wall</button>
   </div>
@@ -187,6 +198,7 @@
       <div class="seg" role="group" aria-label="Kind of pattern">
         <button data-kind="tcp" aria-pressed="true">TCP</button>
         <button data-kind="http" aria-pressed="false">HTTP</button>
+        <button data-kind="tls" aria-pressed="false">TLS</button>
         <button data-kind="exploit" aria-pressed="false">Exploit</button>
         <button data-kind="host" aria-pressed="false">Points to</button>
       </div>
@@ -202,6 +214,7 @@
       <div class="seg small" role="group" aria-label="Order">
         <button data-sort="size" aria-pressed="true">Largest</button>
         <button data-sort="new" aria-pressed="false">Newest</button>
+        <button data-sort="curious" aria-pressed="false" title="First seen ever in this window, and shared by three sources at most, all kinds together">Curious</button>
       </div>
       <p class="hint" id="patterns-hint">Sources that behave the same, over the selected window.</p>
       <ol id="patterns" class="patterns"></ol>
@@ -249,8 +262,14 @@
       <button id="compare-source" class="btn" hidden></button>
       <button id="open-net24" class="btn">This /24</button>
       <button id="open-asn" class="btn" hidden>This network (AS)</button>
+      <button id="open-ripe" class="btn" title="Announced prefix, how long, RPKI, abuse contact (RIPEstat)">Routing</button>
+      <button id="open-abuse" class="btn" title="A report to the network's abuse contact, ready to edit">Report…</button>
     </div>
+    <nav id="profile-links" class="ext-links" aria-label="Look it up elsewhere"></nav>
   </header>
+  <section id="ripe-box" class="lookup" hidden>
+    <h3>Routing (RIPEstat)</h3><dl id="ripe-kv" class="kv"></dl><p class="hint" id="ripe-note"></p>
+  </section>
   <details id="profile-explain-box" class="explain" open hidden>
     <summary>What this means</summary>
     <dl id="profile-explain"></dl>
@@ -276,6 +295,10 @@
       <div id="profile-creds-box" hidden>
         <h3>Logins it tried, in order</h3>
         <ol id="profile-creds" class="tops creds"></ol>
+      </div>
+      <div id="profile-dx-box" hidden>
+        <h3>What the protocol says</h3>
+        <ol id="profile-dx" class="dissect"></ol>
       </div>
       <h3>What it sent</h3>
       <ol id="profile-payloads" class="samples"></ol>
@@ -314,8 +337,21 @@
   <div id="compare-body" class="compare-grid"></div>
 </dialog>
 
+<dialog id="abuse" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Report to the network</h2></header>
+  <p class="hint" id="abuse-note"></p>
+  <label>To <input id="abuse-to" size="40"></label>
+  <label>Subject <input id="abuse-subject" size="70"></label>
+  <textarea id="abuse-body" rows="16" spellcheck="true"></textarea>
+  <div class="detail-actions">
+    <button id="abuse-copy" class="btn">Copy</button>
+    <a id="abuse-mail" class="btn" href="#">Open in mail</a>
+  </div>
+</dialog>
+
 <dialog id="network" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
-  <header class="profile-head"><h2 id="network-title"></h2><div id="network-badges" class="badges"></div></header>
+  <header class="profile-head"><h2 id="network-title"></h2><div id="network-badges" class="badges"></div>
+    <nav id="network-links" class="ext-links" aria-label="Look it up elsewhere"></nav></header>
   <div class="profile-grid">
     <section>
       <h3>Activity by hour (last records of each source)</h3>
@@ -368,6 +404,63 @@
       <h3>Networks</h3><ol id="changes-networks" class="tops"></ol>
     </section>
   </div>
+</dialog>
+
+<dialog id="analysis" class="profile wide"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Analysis</h2>
+    <div class="seg" role="tablist" aria-label="View">
+      <button data-view="campaigns" aria-pressed="true">Campaigns</button>
+      <button data-view="ports" aria-pressed="false">Ports together</button>
+      <button data-view="rhythm" aria-pressed="false">Rhythm</button>
+      <button data-view="scanners" aria-pressed="false">Undeclared scanners</button>
+      <button data-view="exploits" aria-pressed="false">Exploits and KEV</button>
+    </div>
+    <span id="an-state" class="hint"></span></header>
+
+  <section id="an-campaigns" class="an-view">
+    <p class="hint">Sources tied by at least <select id="an-shared"><option>2</option><option>3</option><option>4</option></select>
+      distinctive patterns in common (exploits, download servers, wordlists, logins, HTTP and TLS clients, payloads, decoy actions; not TCP fingerprints or port sets, which thousands of unrelated sources share). Over the selected window.</p>
+    <div class="an-split">
+      <ol id="an-groups" class="tops an-list"></ol>
+      <div><canvas id="an-graph" width="900" height="560"></canvas>
+        <p id="an-graph-note" class="hint"></p>
+        <ol id="an-group-patterns" class="tops"></ol></div>
+    </div>
+  </section>
+
+  <section id="an-ports" class="an-view" hidden>
+    <p class="hint">Rows and columns are the busiest ports. A cell is the share of the row port's sources that also touched the column port. The list shows ports found together far more often than chance would give (lift), counted over sources that touched 20 ports at most, since wide sweeps scan everything together. Those pairs are often a tool's or a botnet's list of targets.</p>
+    <div class="an-split">
+      <div><canvas id="an-matrix" width="720" height="720"></canvas><p id="an-matrix-note" class="hint"></p></div>
+      <ol id="an-together" class="tops an-list"></ol>
+    </div>
+  </section>
+
+  <section id="an-rhythm" class="an-view" hidden>
+    <p class="hint">Records or sources by day of the week and hour (UTC), from the long memory.
+      Bots tend to run around the clock; a block of office hours on weekdays suggests people at work.</p>
+    <div class="an-controls">
+      <select id="an-rkey"><option value="*">Everything</option><option value="cc">A country…</option><option value="as">A network (AS)…</option></select>
+      <input id="an-rval" placeholder="CN or 4134" size="10" hidden>
+      <select id="an-rdays"><option value="7">7 days</option><option value="28" selected>28 days</option><option value="90">90 days</option></select>
+      <select id="an-rwhat"><option value="sources">Sources</option><option value="records">Records</option></select>
+    </div>
+    <canvas id="an-rhythm-grid" width="900" height="260"></canvas>
+    <p id="an-rhythm-note" class="hint"></p>
+  </section>
+
+  <section id="an-scanners" class="an-view" hidden>
+    <p class="hint">Sources that touched many ports but are in no published list of research scanners. Some are research or commercial scanners nobody listed yet; reverse DNS often says so. Sources that also sent exploits or logins come last and are marked.</p>
+    <div class="an-split">
+      <ol id="an-undeclared" class="tops an-list"></ol>
+      <div><h3>Networks with three or more of them</h3><ol id="an-undeclared-nets" class="tops"></ol></div>
+    </div>
+  </section>
+
+  <section id="an-exploits" class="an-view" hidden>
+    <p class="hint">Each known exploit seen here: when it first reached the antennas, and how long after CISA added its CVE to the Known Exploited Vulnerabilities catalogue. Dates before the long memory began are not known.</p>
+    <table id="an-exploit-table" class="tp-table"></table>
+  </section>
 </dialog>
 
 <dialog id="sql" class="profile wide"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>

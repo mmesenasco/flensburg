@@ -18,7 +18,7 @@ from .correlate import Correlator
 from .geo import Geo
 from .hub import Hub
 from .ingest import AntennaClient
-from .intel import Kev
+from .intel import Epss, Kev
 from .ioc import IocStore
 from .lookup import Lookups
 from .memory import LongMemory
@@ -44,6 +44,7 @@ class Console:
         self.research = ResearchScanners(cfg.research, cfg.data_dir)
         self.store = Store(cfg.history, cfg.data_dir)
         self.kev = Kev(cfg.data_dir, cfg.intel.kev)
+        self.epss = Epss(cfg.data_dir, cfg.intel.epss)
         self.cloud = CloudRanges(cfg.data_dir, cfg.intel.cloud)
         self.cloud.load_cache()
         self.tor = TorExits(cfg.data_dir, cfg.intel.tor)
@@ -69,7 +70,7 @@ class Console:
         self.web = ConsoleWeb(self.hub, title=cfg.title, max_clients=cfg.web.max_clients,
                               max_rate=cfg.web.max_rate, users=users, status=self.status,
                               store=self.store, lookups=Lookups(cfg.lookup),
-                              correlator=self.correlator, kev=self.kev,
+                              correlator=self.correlator, kev=self.kev, epss=self.epss,
                               sql=SqlConsole(self.store.path,
                                              self.memory.path if cfg.memory.enabled else None)
                               if cfg.web.sql else None,
@@ -94,6 +95,7 @@ class Console:
             "research": self.research.status(),
             "correlation": self.correlator.status(),
             "kev": self.kev.status(),
+            "epss": self.epss.status(),
             "cloud": self.cloud.status(),
             "tor": self.tor.status(),
             "memory": self.memory.status(),
@@ -124,6 +126,8 @@ class Console:
                 await self.research.fetch(session)
             if self.kev.due():
                 await self.kev.fetch(session)
+            if self.epss.due():
+                await self.epss.fetch(session)
             if self.cloud.due():
                 await self.cloud.fetch(session)
             if self.tor.due():

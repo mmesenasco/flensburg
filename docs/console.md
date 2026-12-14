@@ -150,6 +150,84 @@ colour or a badge does not have to be taken on faith:
 - **The TCP hint, known exploits in KEV, "download and run", wordlists, and each record
   kind**, in a sentence each.
 
+## What the protocol says
+
+Listeners keep the first bytes a client sends. For the protocols below, the console reads
+them and shows the fields in the source profile, under *What the protocol says*, with a
+sentence on what they usually mean:
+
+| Protocol | What is shown |
+|---|---|
+| TLS (any port) | version, server name asked for (SNI), ALPN, number of cipher suites and extensions, and the JA4 fingerprint |
+| RDP | the user name in the `mstshash` cookie, and the security protocols asked for |
+| SMB | the dialects offered; SMB1 alone points to old tools and worms of the EternalBlue era |
+| MQTT | version, client id, user and password |
+| Redis | the commands, flagging replication attacks and `CONFIG SET dir` tricks |
+| Docker Engine API | the request, image, command, privileged mode and host mounts |
+| SSH | the client's version string |
+
+User names from RDP and user names and passwords from MQTT join the *Logins*. Parsing never
+answers the client and stops at the first byte that does not fit.
+
+**JA4.** The TLS ClientHello gives a JA4 fingerprint (FoxIO's JA4, TLS client fingerprinting,
+BSD 3-Clause; implemented here from the published specification). Clients built with the same
+library and options share it. *TLS* in Patterns groups sources by JA4. Only JA4 itself is used:
+the rest of the JA4+ family has a different, non-commercial licence.
+
+**Hops and source ports.** The TTL left in each SYN says roughly how many routers the packet
+crossed. The profile compares that with the distance between the antenna and where the address
+is placed. Very few hops for thousands of kilometres means the location is wrong (anycast, a VPN
+exit, an address moved to another country) or the packets are forged. Hop counts that jump
+between packets mean several machines behind one address. How a source picks its source ports
+tells the tool:
+- the same port for every SYN: masscan-like;
+- ports spread over the whole range: zmap-like;
+- ports going up one after another, or inside the Linux or Windows ranges: connections opened
+  through the operating system.
+
+**Curious.** In Patterns, *Curious* lists what showed up for the first time in the window and
+is shared by three sources at most. It covers exploits, download servers, payloads, TLS and HTTP
+clients, wordlists and decoy actions, rarest first. "First time" comes from the long memory,
+so the list gets better as the memory grows; nothing older than the memory is called new.
+
+## Looking further
+
+**Elsewhere.** Under the profile's title are links to the same address in other services:
+AbuseIPDB, GreyNoise, Shodan, Censys, VirusTotal, OTX, ThreatFox, RIPEstat and bgp.tools, and
+SANS ISC pages for its three busiest ports. The network view links to bgp.tools, Hurricane
+Electric, RIPEstat and PeeringDB. These are plain links: the console sends nothing to those
+services, and opening one is the reader's choice.
+
+**Routing.** The *Routing* button asks RIPEstat (RIPE NCC, free, no key) about the address:
+- the announced prefix and its origin network;
+- since when it has been announced, and how many RIPE RIS peers see it;
+- RPKI validity;
+- the abuse contact.
+
+The profile points out four cases:
+- an address that is not announced at all: forged, or withdrawn space;
+- a prefix that appeared less than 30 days ago: fresh space, often used for short campaigns;
+- an RPKI-invalid origin: a misconfiguration, or a hijack;
+- several origins for the same prefix.
+
+Switch it off with `lookup.ripestat: false`.
+
+**Report.** *Report…* prepares a message to the network's abuse contact, filled in from what
+the console saw:
+- period and ports;
+- known exploits;
+- logins;
+- download servers;
+- ten sample records.
+
+It is a draft to read and edit. The console sends nothing; *Open in mail* hands it to the
+mail program.
+
+**EPSS.** For the CVEs of the known exploits, the console downloads FIRST's EPSS scores once a
+day: the estimated probability that a vulnerability is exploited in the next 30 days. They
+appear next to the exploits in profiles and in *Analysis → Exploits and KEV*, with links to
+NVD. Switch them off with `intel.epss: false`.
+
 ## Kinds of network
 
 | Source | What | Refreshed |
@@ -216,6 +294,63 @@ in order, which tends to identify one dictionary, and so one family of bots.
 
 Days are UTC. The current day is still being counted, and the memory is written once a minute,
 so "today" is a partial picture. `/api/changes?ago=1` returns the same for yesterday.
+
+## Analysis
+
+*Analysis* in the top bar opens five views over all sources at once.
+
+**Campaigns.** Sources are tied together when they share at least two distinctive patterns:
+- exploits;
+- download servers;
+- wordlists and logins;
+- HTTP and TLS clients;
+- payloads;
+- decoy actions.
+
+TCP fingerprints and port sets are left out because thousands of unrelated sources share
+them. So are patterns with more than 150 members, which are background noise rather than a
+campaign. Each group is drawn as a graph: red for sources in IoC lists, grey for research
+scanners, yellow for the rest. A dot opens the profile, and the shared patterns are listed
+under the graph.
+
+**Ports together.** A matrix of the 30 busiest ports: each cell is the share of one port's
+sources that also touched the other. Next to it, the pairs found together far more often than
+chance would give (lift ≥ 3). These pairs are counted only over sources that touched 20 ports
+or fewer, because wide sweeps scan everything together and say nothing about target lists. A
+standing pair, such as 37215 with 52869, is often one botnet's list.
+
+**Rhythm.** Records or sources by day of the week and hour (UTC), from the long memory, for
+everything, one country or one network. The memory keeps one row per hour for each. Office
+hours on weekdays suggest people at work; the whole week lit evenly is automation. A source
+that starts at about the same time on four days or more gets "comes back on schedule" in its
+profile.
+
+**Undeclared scanners.** Sources that touched 40 ports or more and are in no published list
+of research scanners, with a reverse DNS button. Networks with three or more of them are listed
+apart. Those that also sent exploits or logins come last and are marked.
+
+**Exploits and KEV.** Each known exploit seen here, when it first arrived, and how many days
+after CISA added its CVE to the KEV catalogue.
+
+## Squelch and audio
+
+**Squelch.** The *SQ* slider in the top bar works like a radio's squelch. It hides the sources
+quieter than N records in the window (2, 3, 5, 10, 20, 50, 100 or 500). With ⇅ it works the
+other way round and shows only the quiet ones: the rare, weak signals that the busy scanners
+drown out. It sets the *At least* / *At most* records filters, so it also applies to exports and
+saved views.
+
+**Audio.** *Audio* plays the traffic that passes the filters as it arrives:
+- the pitch follows the destination port, from low ports to high, on a semitone scale;
+- the sound follows the kind of record: a short click for a SYN, a softer tone for a payload,
+  a buzz for a decoy action, a long low note when the tarpit catches someone;
+- known exploits play two notes;
+- sources in IoC lists play louder;
+- left and right follow the source's longitude.
+
+When more arrives than can be played note by note (about 25 per second), the excess becomes a
+hiss, like a receiver's noise floor rising. The browser starts sound only after a click, and the
+volume slider sits next to the button.
 
 ## Tarpit
 
@@ -396,6 +531,8 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `intel.kev` | true | CISA Known Exploited Vulnerabilities, downloaded daily |
 | `intel.cloud` | all five | cloud providers whose ranges are downloaded: `aws`, `gcp`, `oracle`, `digitalocean`, `linode` |
 | `intel.tor` | true | Tor exit relays |
+| `intel.epss` | true | FIRST EPSS scores for the known exploits' CVEs, daily |
+| `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -39,10 +40,29 @@ CREATE TABLE IF NOT EXISTS pattern_days (
     id TEXT NOT NULL, day INTEGER NOT NULL, sources INTEGER NOT NULL, records INTEGER NOT NULL,
     PRIMARY KEY (id, day));
 CREATE INDEX IF NOT EXISTS pattern_days_day ON pattern_days (day);
+CREATE TABLE IF NOT EXISTS hour_counts (
+    hour INTEGER NOT NULL, key TEXT NOT NULL, records INTEGER NOT NULL,
+    sources INTEGER NOT NULL, PRIMARY KEY (hour, key));
 CREATE TABLE IF NOT EXISTS patterns_seen (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, first REAL NOT NULL,
     last REAL NOT NULL, alerted INTEGER NOT NULL DEFAULT 0);
 """
+
+
+def daily_habit(firsts: list[float]) -> dict[str, Any] | None:
+    """Whether a source starts at about the same time every day it comes (UTC)."""
+    if len(firsts) < 4:
+        return None
+    angles = [(f % DAY) / DAY * 2 * math.pi for f in firsts]
+    x = sum(math.cos(a) for a in angles) / len(angles)
+    y = sum(math.sin(a) for a in angles) / len(angles)
+    r = math.hypot(x, y)
+    if r <= 0:
+        return None
+    spread_s = math.sqrt(-2 * math.log(r)) / (2 * math.pi) * DAY if r < 1 else 0.0
+    mean_s = (math.atan2(y, x) % (2 * math.pi)) / (2 * math.pi) * DAY
+    return {"days": len(firsts), "time_utc": time.strftime("%H:%M", time.gmtime(mean_s)),
+            "spread_min": round(spread_s / 60), "regular": spread_s <= 45 * 60}
 
 
 def day_of(t: float) -> int:
@@ -87,6 +107,9 @@ class LongMemory:
         self.patterns: dict[tuple[str, int], PatternDay] = {}
         self.dirty_sources: set[tuple[str, int]] = set()
         self.dirty_patterns: set[tuple[str, int]] = set()
+        # (epoch hour, key) -> [records, sources]; key is "*", "cc:XX" or "as:N"
+        self.hours: dict[tuple[int, str], list] = {}
+        self.dirty_hours: set[tuple[int, str]] = set()
         self.first_seen: dict[str, float] = {}
         self.alerted: set[str] = set()
         self.started_day: int | None = None
@@ -150,6 +173,17 @@ class LongMemory:
         if e.get("rs"):
             s.research = e["rs"]
         self.dirty_sources.add(key)
+        hour = int(t // 3600)
+        for hkey in ("*", f"cc:{s.cc}" if s.cc else None, f"as:{s.asn}" if s.asn else None):
+            if hkey is None:
+                continue
+            h = self.hours.get((hour, hkey))
+            if h is None:
+                h = self.hours[(hour, hkey)] = [0, set()]
+            h[0] += 1
+            if len(h[1]) < MAX_DAY_MEMBERS:
+                h[1].add(e["ip"])
+            self.dirty_hours.add((hour, hkey))
         for pid, kind, label in joined:
             if len(s.patterns) < MAX_PATTERNS:
                 s.patterns.add(pid)
@@ -221,8 +255,13 @@ class LongMemory:
     def flush(self) -> None:
         self.write(self.collect())
 
-    def collect(self) -> tuple[list, list, list]:
+    def collect(self) -> tuple[list, list, list, list]:
         """Rows to write for what changed (call from the thread that feeds the memory)."""
+        hkeys, self.dirty_hours = self.dirty_hours, set()
+        hrows = [(k[0], k[1], self.hours[k][0], len(self.hours[k][1]))
+                 for k in hkeys if k in self.hours]
+        current = int(time.time() // 3600)
+        self.hours = {k: v for k, v in self.hours.items() if k[0] >= current - 1}
         skeys, self.dirty_sources = self.dirty_sources, set()
         pkeys, self.dirty_patterns = self.dirty_patterns, set()
         srows = []
@@ -245,11 +284,12 @@ class LongMemory:
         today = day_of(time.time())
         self.sources = {k: v for k, v in self.sources.items() if k[1] >= today - 1}
         self.patterns = {k: v for k, v in self.patterns.items() if k[1] >= today - 1}
-        return srows, prows, seen
+        return srows, prows, seen, hrows
 
-    def write(self, rows: tuple[list, list, list]) -> None:
-        srows, prows, seen = rows
-        if not srows and not prows:
+    def write(self, rows: tuple[list, ...]) -> None:
+        srows, prows, seen = rows[:3]
+        hrows = rows[3] if len(rows) > 3 else []
+        if not srows and not prows and not hrows:
             return
         with self.lock:
             self.db.execute("BEGIN")
@@ -260,6 +300,7 @@ class LongMemory:
                 "INSERT INTO patterns_seen (id, kind, label, first, last) VALUES (?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET last = max(last, excluded.last), "
                 "first = min(first, excluded.first)", seen)
+            self.db.executemany("INSERT OR REPLACE INTO hour_counts VALUES (?,?,?,?)", hrows)
             self.db.execute("COMMIT")
 
     def mark_alerted(self, pid: str) -> None:
@@ -275,6 +316,8 @@ class LongMemory:
             removed += self.db.execute("DELETE FROM pattern_days WHERE day < ?",
                                        (oldest,)).rowcount
             self.db.execute("DELETE FROM patterns_seen WHERE last < ?", (oldest * DAY,))
+            removed += self.db.execute("DELETE FROM hour_counts WHERE hour < ?",
+                                       (oldest * 24,)).rowcount
         limit = self.cfg.max_mb * 1024 * 1024
         while self.size_bytes() > limit:
             with self.lock:
@@ -315,7 +358,29 @@ class LongMemory:
         return {"days": days, "since": (self.started_day or 0) * DAY,
                 "first": days[0]["first"] if days else None,
                 "last": days[-1]["last"] if days else None,
-                "active_days": len(days), "records": sum(d["n"] for d in days)}
+                "active_days": len(days), "records": sum(d["n"] for d in days),
+                "daily": daily_habit([d["first"] for d in days if d["first"]])}
+
+    def rhythm(self, key: str = "*", days: int = 28,
+               now: float | None = None) -> dict[str, Any]:
+        """Records and sources by weekday and hour (UTC), over the last ``days``."""
+        now = time.time() if now is None else now
+        since = int(now // 3600) - days * 24
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT hour, records, sources FROM hour_counts WHERE key = ? AND hour >= ?",
+                (key, since)).fetchall()
+        records = [[0] * 24 for _ in range(7)]
+        sources = [[0] * 24 for _ in range(7)]
+        covered: set[int] = set()
+        for hour, n, srcs in rows:
+            t = hour * 3600
+            weekday = time.gmtime(t).tm_wday  # Monday = 0
+            records[weekday][hour % 24] += n
+            sources[weekday][hour % 24] += srcs
+            covered.add(hour // 24)
+        return {"key": key, "records": records, "sources": sources, "days": len(covered),
+                "total": sum(map(sum, records))}
 
     def pattern_history(self, pid: str) -> dict[str, Any]:
         with self.lock:

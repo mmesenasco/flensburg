@@ -16,6 +16,20 @@
   const HEADERS = { "X-Requested-With": "flensburg", "Content-Type": "application/json" };
 
   const $ = (id) => document.getElementById(id);
+  // Records per source in the window, for the squelch and for deciding what to play.
+  const ipCount = new Map();
+  const SQUELCH_STEPS = [0, 2, 3, 5, 10, 20, 50, 100, 500];
+  const VOICES = {
+    syn: { wave: "sine", len: 0.03, gain: 0.05 },
+    connect: { wave: "sine", len: 0.06, gain: 0.07 },
+    udp: { wave: "sine", len: 0.025, gain: 0.04 },
+    payload: { wave: "triangle", len: 0.09, gain: 0.11 },
+    decoy: { wave: "square", len: 0.12, gain: 0.05 },
+    tarpit_enter: { wave: "sawtooth", len: 0.22, gain: 0.05, octave: -1 },
+    tarpit_exit: { wave: "sawtooth", len: 0.1, gain: 0.03, octave: -1 },
+  };
+  const audio = { on: false, ctx: null, master: null, hiss: null, tokens: 25, last: 0, noise: 0 };
+
   const state = {
     events: [],           // every event received, oldest first
     paused: false,
@@ -257,6 +271,7 @@
         i.checked = on ? on.has(i.value) : id !== "f-iocfeeds";
       }
     }
+    syncSquelch();
   }
 
   function addCheck(container, value, checked, color) {
@@ -727,6 +742,82 @@
   }
 
   let detailEvent = null;
+  let detailHistory = null;
+  let currentProfile = null;
+
+  function extLinks(nav, links) {
+    nav.replaceChildren(Object.assign(document.createElement("span"), { className: "hint", textContent: "Elsewhere:" }),
+      ...links.map(([label, href]) => Object.assign(document.createElement("a"), { href, textContent: label, target: "_blank", rel: "noopener noreferrer" })));
+  }
+
+  async function loadRipe() {
+    const cp = currentProfile;
+    if (!cp) return null;
+    $("ripe-box").hidden = false;
+    $("ripe-note").textContent = "Asking RIPEstat…";
+    $("ripe-kv").replaceChildren();
+    const r = await fetch("/api/ripestat/" + encodeURIComponent(cp.ip));
+    if (currentProfile !== cp) return null;
+    if (!r.ok) { $("ripe-note").textContent = await r.text(); return null; }
+    const d = await r.json();
+    const days = d.first_seen ? Math.round((Date.now() - Date.parse(d.first_seen + (d.first_seen.endsWith("Z") ? "" : "Z"))) / 86400000) : null;
+    fillKv($("ripe-kv"), [
+      ["prefix", d.prefix || "not announced"],
+      ["origin", d.asn ? `AS${d.asn} ${d.holder || ""}`.trim() + (d.origins > 1 ? ` (+${d.origins - 1} more origins)` : "") : ""],
+      ["announced since", d.first_seen ? `${d.first_seen.slice(0, 10)} (${days} days)` : ""],
+      ["seen by", d.visibility !== undefined ? `${d.visibility}% of RIPE RIS peers` : ""],
+      ["RPKI", d.rpki || ""],
+      ["block", d.block || ""],
+      ["abuse contact", d.abuse.join(", ") || "none published"],
+    ]);
+    const notes = [];
+    if (!d.announced) notes.push("The address is not announced on the Internet right now: packets claiming to come from it are probably forged, or the space was withdrawn.");
+    if (days !== null && days < 30) notes.push(`The prefix appeared only ${days} days ago: fresh address space is often used for short campaigns, and sometimes hijacked.`);
+    if (d.rpki === "invalid" || d.rpki === "invalid_asn" || d.rpki === "invalid_length") notes.push("RPKI invalid: the announcing network is not authorised for this prefix. A misconfiguration, or a hijack.");
+    if (d.origins > 1) notes.push("More than one network announces it (MOAS): anycast, a migration, or a hijack.");
+    notes.push("Source: RIPEstat by RIPE NCC" + (d.cached ? " (cached)" : "") + ".");
+    $("ripe-note").textContent = notes.join(" ");
+    return d;
+  }
+
+  function abuseReport(cp, contacts) {
+    const { ip, p, records, last } = cp;
+    const fmt = (t) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 19);
+    const ports = (p.ports || []).slice(0, 12).map(([port, n]) => `${port} (${n})`).join(", ");
+    const lines = [
+      "Hello,",
+      "",
+      `The address ${ip}${cp.asn ? ` (AS${cp.asn} ${cp.org || ""})`.replace(" )", ")") : ""} has been sending unsolicited traffic to a monitoring sensor I operate.`,
+      "",
+      `Period (UTC): ${fmt(records[0] ? records[0].t : last.t)} to ${fmt(last.t)}`,
+      `Records: ${records.length}${ports ? `; destination ports: ${ports}` : ""}`,
+    ];
+    const ex = [...new Set(records.flatMap((r) => r.ex || []))];
+    if (ex.length) {
+      lines.push(`Known exploit attempts: ${ex.map((id) => {
+        const x = state.exploits[id];
+        return x ? `${x.name}${x.cves.length ? " (" + x.cves.map((c) => c.id).join(", ") + ")" : ""}` : id;
+      }).join("; ")}`);
+    }
+    const creds = p.credentials || [];
+    if (creds.length) lines.push(`Login attempts: ${creds.length} user name and password pairs, for example ${creds.slice(0, 3).map(([u, pw]) => credLabel(u, pw)).join(", ")}`);
+    const hosts = [...new Set(records.flatMap((r) => (r.ix && r.ix.hosts) || []))];
+    if (hosts.length) lines.push(`The payloads try to download and run programs from: ${hosts.slice(0, 5).join(", ")}`);
+    lines.push("", "Sample records (UTC time, destination port, kind, what was seen):");
+    for (const r of records.slice(-10)) lines.push(`- ${fmt(r.t)} · ${r.dp ?? "-"} · ${r.k} · ${(r.x || "").slice(0, 120)}`);
+    lines.push("", "This looks like a compromised or abused host. Could you look into it?", "", "Thank you.");
+    $("abuse-to").value = contacts.join(", ");
+    $("abuse-subject").value = `Unsolicited traffic and attack attempts from ${ip}`;
+    $("abuse-body").value = lines.join("\n");
+    $("abuse-note").textContent = (contacts.length ? "Contact from RIPEstat. " : "No abuse contact found: check the network's registry entry. ")
+      + "Read and edit before sending; add your sensor's address if their process needs it. Nothing is sent from here.";
+    updateMailLink();
+    if (!$("abuse").open) $("abuse").showModal();
+  }
+
+  function updateMailLink() {
+    $("abuse-mail").href = `mailto:${encodeURIComponent($("abuse-to").value)}?subject=${encodeURIComponent($("abuse-subject").value)}&body=${encodeURIComponent($("abuse-body").value)}`;
+  }
 
   function openDetail(e) {
     detailEvent = e;
@@ -841,6 +932,18 @@
   });
   $("compare-source").addEventListener("click", () => compareSources(state.pinnedSource, detailEvent.ip));
   $("open-asn").addEventListener("click", () => openNetwork({ asn: $("open-asn").dataset.asn }));
+  $("open-ripe").addEventListener("click", loadRipe);
+  $("open-abuse").addEventListener("click", async () => {
+    const cp = currentProfile;
+    if (!cp) return;
+    const d = state.status && state.status.ripestat ? await loadRipe() : null;
+    abuseReport(cp, (d && d.abuse) || []);
+  });
+  for (const id of ["abuse-to", "abuse-subject", "abuse-body"]) $(id).addEventListener("input", updateMailLink);
+  $("abuse-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("abuse-body").value); $("abuse-copy").textContent = "Copied"; } catch (err) { $("abuse-body").select(); }
+    setTimeout(() => { $("abuse-copy").textContent = "Copy"; }, 1500);
+  });
   $("open-net24").addEventListener("click", () => {
     const ip = detailEvent.ip;
     const net = ip.includes(":") ? ip.split(":").slice(0, 3).join(":") + "::/48" : ip.split(".").slice(0, 3).join(".") + ".0/24";
@@ -885,6 +988,7 @@
     const records = data.records || [];
     const last = records[records.length - 1] || clicked || {};
     const hist = data.history;
+    detailHistory = hist;
     if (hist && hist.days.length) {
       $("profile-days-box").hidden = false;
       drawDays($("profile-days"), hist.days, hist.since, null);
@@ -915,6 +1019,22 @@
     else badges.append(badge("not in IoC lists", "unlisted"));
     if (p.score || last.sc) badges.append(badge(`IoC score ${p.score || last.sc}`));
     if (p.research || last.rs) badges.append(badge(`research scanner: ${p.research || last.rs}`, "research"));
+    currentProfile = { ip, p, records, last, asn: g.asn || p.asn, org: g.org || p.org };
+    $("ripe-box").hidden = true;
+    $("open-ripe").hidden = !(state.status && state.status.ripestat);
+    const topPorts = (p.ports || []).slice(0, 3).map(([port]) => port);
+    extLinks($("profile-links"), [
+      ["AbuseIPDB", `https://www.abuseipdb.com/check/${ip}`],
+      ["GreyNoise", `https://viz.greynoise.io/ip/${ip}`],
+      ["Shodan", `https://www.shodan.io/host/${ip}`],
+      ["Censys", `https://search.censys.io/hosts/${ip}`],
+      ["VirusTotal", `https://www.virustotal.com/gui/ip-address/${ip}`],
+      ["OTX", `https://otx.alienvault.com/indicator/ip/${ip}`],
+      ["ThreatFox", `https://threatfox.abuse.ch/browse.php?search=ioc%3A${ip}`],
+      ["RIPEstat", `https://stat.ripe.net/${ip}`],
+      ...(g.asn || p.asn ? [["bgp.tools", `https://bgp.tools/as/${g.asn || p.asn}`]] : []),
+      ...topPorts.map((port) => [`ISC port ${port}`, `https://isc.sans.edu/port.html?port=${port}`]),
+    ]);
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
     if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
@@ -963,7 +1083,8 @@
     $("profile-exploits").replaceChildren(...[...ex.entries()].map(([id, n]) => {
       const x = state.exploits[id];
       const cves = x ? x.cves.map((c) => c.id + (c.kev ? " (KEV)" : "")).join(", ") : "";
-      return li(`${exploitName(id)}${cves ? " · " + cves : ""}`, n, () => { $("f-exploit").value = id; filtersChanged(); }, isKev(id) ? "listed" : "");
+      const epss = x ? Math.max(0, ...x.cves.map((c) => (c.epss ? c.epss.epss : 0))) : 0;
+      return li(`${exploitName(id)}${cves ? " · " + cves : ""}${epss ? ` · EPSS ${Math.round(epss * 100)}%` : ""}`, n, () => { $("f-exploit").value = id; filtersChanged(); }, isKev(id) ? "listed" : "");
     }));
     $("profile-hosts").replaceChildren(...[...hosts.entries()].map(([h, n]) => {
       const item = document.createElement("li");
@@ -972,6 +1093,34 @@
       const count = Object.assign(document.createElement("span"), { className: "n", textContent: n > 1 ? `×${n}` : "" });
       item.append(code, count);
       checkUrlhaus(h, item, ip);
+      return item;
+    }));
+    const dxs = new Map();
+    for (const r of records) {
+      if (!r.dx) continue;
+      const key = JSON.stringify([r.dx.protocol, r.dx.fields, r.dx.ja4 || ""]);
+      const seen = dxs.get(key);
+      if (seen) seen.n += 1; else dxs.set(key, { dx: r.dx, n: 1, port: r.dp });
+    }
+    $("profile-dx-box").hidden = !dxs.size;
+    $("profile-dx").replaceChildren(...[...dxs.values()].slice(0, 12).map(({ dx, n, port }) => {
+      const item = document.createElement("li");
+      const head = document.createElement("div");
+      head.className = "dx-head";
+      head.textContent = `${dx.protocol}${port ? " · port " + port : ""}${n > 1 ? ` · ×${n}` : ""}`;
+      const dl = document.createElement("dl");
+      dl.className = "kv";
+      const fields = [...dx.fields];
+      if (dx.ja4) fields.push(["JA4", dx.ja4]);
+      fillKv(dl, fields);
+      item.append(head, dl);
+      const tlsPattern = dx.ja4 && (p.patterns || []).find((pt) => pt.kind === "tls" && pt.label.startsWith("JA4 " + dx.ja4));
+      if (tlsPattern) {
+        const a = Object.assign(document.createElement("button"), { className: "btn small", textContent: `Sources with this JA4 (${tlsPattern.sources})` });
+        a.addEventListener("click", () => { $("detail").close(); showPattern("tls", tlsPattern.id); });
+        item.append(a);
+      }
+      if (dx.hint) item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: dx.hint }));
       return item;
     }));
     const sampleList = $("profile-payloads");
@@ -1135,6 +1284,12 @@
     if (!r.ok) { toast({ type: "info", title: "Network", detail: await r.text() }); return; }
     const d = await r.json();
     $("network-title").textContent = d.name;
+    const asn = q.asn ? String(q.asn).replace(/^as/i, "") : null;
+    const net = q.net || null;
+    extLinks($("network-links"), asn ? [
+      ["bgp.tools", `https://bgp.tools/as/${asn}`], ["Hurricane Electric", `https://bgp.he.net/AS${asn}`],
+      ["RIPEstat", `https://stat.ripe.net/AS${asn}`], ["PeeringDB", `https://www.peeringdb.com/asn/${asn}`],
+    ] : net ? [["bgp.tools", `https://bgp.tools/prefix/${net}`], ["RIPEstat", `https://stat.ripe.net/${net}`]] : []);
     networkMembers = d.members.map((m) => m.ip);
     const b = $("network-badges");
     b.replaceChildren(badge(`${d.sources} sources in the last hours`));
@@ -1279,6 +1434,37 @@
     } catch (err) { tag.textContent = "URLhaus did not answer"; }
   }
 
+  function km(lat1, lon1, lat2, lon2) {
+    const r = Math.PI / 180;
+    const a = Math.sin((lat2 - lat1) * r / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin((lon2 - lon1) * r / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(a));
+  }
+
+  // What the TTL says about the path: hops travelled, and whether that fits where the
+  // address is supposed to be.
+  function explainHops(p, last) {
+    const hops = p.hops || [];
+    if (!hops.length) return null;
+    const main = hops[0][0];
+    const parts = [`The TTL left in its packets says they crossed about ${main} routers to reach the antenna.`];
+    const spread = Math.max(...hops.map((h) => h[0])) - Math.min(...hops.map((h) => h[0]));
+    if (hops.length > 1 && spread > 6) {
+      parts.push("The count changes a lot between packets: several machines behind one address, or packets with forged addresses.");
+    }
+    const ant = ((state.status && state.status.antennas) || []).find((a) => a.name === last.a);
+    const g = last.g || {};
+    if (ant && ant.lat !== null && ant.lat !== undefined && g.lat !== undefined) {
+      const dist = Math.round(km(ant.lat, ant.lon, g.lat, g.lon));
+      parts.push(`It is placed ${dist.toLocaleString()} km from the antenna.`);
+      if (main <= 5 && dist > 2500) {
+        parts.push("Very few hops for that distance: the location is probably wrong (an address moved to another country, anycast, or a VPN exit), or the packets are forged.");
+      } else if (main >= 25 && dist < 1500) {
+        parts.push("Many hops for a nearby address: traffic going round through a tunnel or a distant network.");
+      }
+    }
+    return parts.join(" ");
+  }
+
   function explainSource(p, records, last, feeds, cloudLabel) {
     urlhausChecks = 0;
     const box = $("profile-explain-box");
@@ -1316,6 +1502,13 @@
     if (tcp) {
       const hint = Object.keys(k.tcp_hints).find((h) => tcp.label.startsWith(h));
       if (hint) add(`TCP: ${hint}`, k.tcp_hints[hint]);
+    }
+    const hopText = explainHops(p, last);
+    if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
+    if (p.source_ports) add("Source ports", p.source_ports.text);
+    const daily = detailHistory && detailHistory.daily;
+    if (daily && daily.regular) {
+      add("Comes back on schedule", `On ${daily.days} days it started at about ${daily.time_utc} UTC (within ${daily.spread_min} minutes): a scheduled job, like a cron entry, rather than a person.`);
     }
     if (records.some((r) => (r.ex || []).some(isKev))) add("KEV", k.badges.kev);
     if (records.some((r) => r.ix && r.ix.dropper)) add("Download and run", k.badges.dropper);
@@ -1401,6 +1594,260 @@
   }
   $("open-changes").addEventListener("click", openChanges);
   $("changes-day").addEventListener("change", openChanges);
+
+  /* ------------------------------------------------------------- analysis */
+
+  let anView = "campaigns";
+  let anGroups = [];
+
+  function anColor(n) {
+    if (n.listed && n.listed.length) return "#e5484d";
+    if (n.research) return "#8792a0";
+    return "#f2c14e";
+  }
+
+  async function anFetch(url) {
+    $("an-state").textContent = "working…";
+    try {
+      const r = await fetch(url);
+      if (!r.ok) { $("an-state").textContent = await r.text(); return null; }
+      $("an-state").textContent = "";
+      return await r.json();
+    } catch (err) { $("an-state").textContent = "the console did not answer"; return null; }
+  }
+
+  async function loadCampaigns() {
+    const d = await anFetch(`/api/analysis/campaigns?w=${windowSeconds()}&shared=${$("an-shared").value}`);
+    if (!d) return;
+    anGroups = d.groups;
+    $("an-groups").replaceChildren(...anGroups.map((g, i) => {
+      const cc = g.countries.map(([c, v]) => `${c} ${v}`).join(" ");
+      const top = g.patterns[0] ? `${KIND_LABELS[g.patterns[0].kind] || g.patterns[0].kind}: ${g.patterns[0].label}` : "";
+      return li(`${g.sources} sources · ${cc}${g.listed ? ` · ${g.listed} listed` : ""}\n${top}`, "", () => drawCampaign(i), g.listed ? "listed" : "");
+    }));
+    if (!anGroups.length) $("an-groups").append(li(`No group in this window (${d.patterns_used} patterns looked at). Try a longer window or 1 fewer pattern in common… or let the memory grow.`, ""));
+    else drawCampaign(0);
+  }
+
+  function drawCampaign(i) {
+    const g = anGroups[i];
+    if (!g) return;
+    for (const [j, el] of [...$("an-groups").children].entries()) el.classList.toggle("open", j === i);
+    const canvas = $("an-graph");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    const nodes = g.nodes.map((n, k) => ({ ...n, x: W / 2 + Math.cos(k) * 200 * Math.random(), y: H / 2 + Math.sin(k) * 150 * Math.random(), vx: 0, vy: 0 }));
+    const at = new Map(nodes.map((n) => [n.ip, n]));
+    const edges = g.edges.map((e) => ({ a: at.get(e.a), b: at.get(e.b), w: e.shared })).filter((e) => e.a && e.b);
+    // A small force layout: nodes push each other away, edges pull, gravity keeps the centre.
+    const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.6;
+    for (let it = 0; it < 220; it += 1) {
+      const temp = 20 * (1 - it / 220) + 0.5;
+      for (const a of nodes) { a.dx = (W / 2 - a.x) * 0.01; a.dy = (H / 2 - a.y) * 0.01; }
+      for (let p = 0; p < nodes.length; p += 1) {
+        for (let q = p + 1; q < nodes.length; q += 1) {
+          const a = nodes[p], b = nodes[q];
+          let dx = a.x - b.x, dy = a.y - b.y;
+          const d2 = dx * dx + dy * dy + 0.01, d = Math.sqrt(d2);
+          const f = (k * k) / d2;
+          dx = dx / d * f; dy = dy / d * f;
+          a.dx += dx; a.dy += dy; b.dx -= dx; b.dy -= dy;
+        }
+      }
+      for (const e of edges) {
+        const dx = e.a.x - e.b.x, dy = e.a.y - e.b.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.01;
+        const f = (d * d) / k * (0.5 + e.w * 0.25) / d;
+        e.a.dx -= dx * f; e.a.dy -= dy * f; e.b.dx += dx * f; e.b.dy += dy * f;
+      }
+      for (const a of nodes) {
+        const len = Math.sqrt(a.dx * a.dx + a.dy * a.dy) + 0.01;
+        a.x = Math.min(W - 20, Math.max(20, a.x + a.dx / len * Math.min(len, temp)));
+        a.y = Math.min(H - 20, Math.max(20, a.y + a.dy / len * Math.min(len, temp)));
+      }
+    }
+    // Fit the drawing to the canvas, keeping a margin for the labels.
+    const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const scale = Math.min((W - 160) / Math.max(1, x1 - x0), (H - 60) / Math.max(1, y1 - y0), 6);
+    for (const n of nodes) {
+      n.x = W / 2 + (n.x - (x0 + x1) / 2) * scale;
+      n.y = H / 2 + (n.y - (y0 + y1) / 2) * scale;
+    }
+    ctx.clearRect(0, 0, W, H);
+    for (const e of edges) {
+      ctx.strokeStyle = `rgba(154,165,177,${Math.min(0.9, 0.2 + e.w * 0.15)})`;
+      ctx.lineWidth = Math.min(4, e.w * 0.7);
+      ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y); ctx.stroke();
+    }
+    for (const n of nodes) {
+      const r = 3 + Math.min(9, Math.log2(1 + n.n));
+      ctx.fillStyle = anColor(n);
+      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+      n.r = r;
+      if (nodes.length <= 40) {
+        ctx.fillStyle = "#9aa5b1"; ctx.font = "10px ui-monospace, monospace";
+        ctx.fillText(n.ip, n.x + r + 3, n.y + 3);
+      }
+    }
+    canvas.onclick = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * W / box.width, y = (ev.clientY - box.top) * H / box.height;
+      const hit = nodes.find((n) => (n.x - x) ** 2 + (n.y - y) ** 2 <= (n.r + 4) ** 2);
+      if (hit) { $("analysis").close(); openProfile(hit.ip); }
+    };
+    canvas.onmousemove = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * W / box.width, y = (ev.clientY - box.top) * H / box.height;
+      const hit = nodes.find((n) => (n.x - x) ** 2 + (n.y - y) ** 2 <= (n.r + 4) ** 2);
+      canvas.style.cursor = hit ? "pointer" : "default";
+      $("an-graph-note").textContent = hit
+        ? `${hit.ip} · ${[hit.research, hit.org, hit.cc].filter(Boolean).join(" · ")} · ${hit.n} records${hit.listed.length ? " · listed: " + hit.listed.join(", ") : ""}`
+        : `${g.sources} sources, ${edges.length} links. Red: in IoC lists; grey: research scanners; yellow: the rest. Click a dot for its profile.`;
+    };
+    canvas.onmousemove({ clientX: -1e6, clientY: -1e6 });
+    $("an-group-patterns").replaceChildren(...g.patterns.map((p) =>
+      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, `${p.pairs} links`, () => { $("analysis").close(); showPattern(p.kind, p.id); })));
+  }
+
+  async function loadPortMatrix() {
+    const d = await anFetch(`/api/analysis/ports?w=${windowSeconds()}&top=30`);
+    if (!d) return;
+    const canvas = $("an-matrix");
+    const ctx = canvas.getContext("2d");
+    const n = d.ports.length, pad = 56, cell = Math.floor((canvas.width - pad) / Math.max(1, n));
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillStyle = "#9aa5b1";
+    d.ports.forEach((p, i) => {
+      ctx.save(); ctx.translate(pad + i * cell + cell / 2 + 3, pad - 4); ctx.rotate(-Math.PI / 2); ctx.fillText(String(p), 0, 0); ctx.restore();
+      ctx.fillText(String(p), 2, pad + i * cell + cell / 2 + 3);
+    });
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 0; j < n; j += 1) {
+        const share = d.matrix[i][i] ? d.matrix[i][j] / d.matrix[i][i] : 0;
+        ctx.fillStyle = i === j ? "#323a43" : `rgba(242,193,78,${Math.min(1, share)})`;
+        ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
+      }
+    }
+    canvas.onmousemove = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * canvas.width / box.width - pad, y = (ev.clientY - box.top) * canvas.height / box.height - pad;
+      const i = Math.floor(y / cell), j = Math.floor(x / cell);
+      if (i < 0 || j < 0 || i >= n || j >= n) { $("an-matrix-note").textContent = `${d.sources} sources in the window.`; return; }
+      const both = d.matrix[i][j];
+      $("an-matrix-note").textContent = `${both} sources touched both ${d.ports[i]} and ${d.ports[j]}: ${Math.round(100 * both / Math.max(1, d.matrix[i][i]))}% of those on ${d.ports[i]}, ${Math.round(100 * both / Math.max(1, d.matrix[j][j]))}% of those on ${d.ports[j]}.`;
+    };
+    canvas.onclick = (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = (ev.clientX - box.left) * canvas.width / box.width - pad, y = (ev.clientY - box.top) * canvas.height / box.height - pad;
+      const i = Math.floor(y / cell), j = Math.floor(x / cell);
+      if (i >= 0 && j >= 0 && i < n && j < n) { $("analysis").close(); setField("f-ports", `${d.ports[i]}, ${d.ports[j]}`, false); }
+    };
+    $("an-matrix-note").textContent = `${d.sources} sources in the window, ${d.narrow_sources} of them touched 2 to ${d.max_ports} ports.`;
+    $("an-together").replaceChildren(...d.together.map((t) =>
+      li(`${t.a} + ${t.b}`, `${t.sources} src · ×${t.lift}`, () => { $("analysis").close(); setField("f-ports", `${t.a}, ${t.b}`, false); })));
+    if (!d.together.length) $("an-together").append(li("no pair stands out yet", ""));
+  }
+
+  async function loadRhythm() {
+    const kind = $("an-rkey").value;
+    $("an-rval").hidden = kind === "*";
+    let key = "*";
+    if (kind !== "*") {
+      const v = $("an-rval").value.trim();
+      if (!v) { $("an-rhythm-note").textContent = kind === "cc" ? "Type a country code, such as CN." : "Type an AS number, such as 4134."; return; }
+      key = kind === "cc" ? `cc:${v.toUpperCase()}` : `as:${v.replace(/^as/i, "")}`;
+    }
+    const d = await anFetch(`/api/analysis/rhythm?key=${encodeURIComponent(key)}&days=${$("an-rdays").value}`);
+    if (!d) return;
+    const grid = d[$("an-rwhat").value];
+    const canvas = $("an-rhythm-grid");
+    const ctx = canvas.getContext("2d");
+    const padL = 40, padT = 18, cw = Math.floor((canvas.width - padL) / 24), ch = Math.floor((canvas.height - padT) / 7);
+    const max = Math.max(1, ...grid.flat());
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillStyle = "#9aa5b1";
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach((day, i) => ctx.fillText(day, 4, padT + i * ch + ch / 2 + 3));
+    for (let h = 0; h < 24; h += 3) ctx.fillText(String(h).padStart(2, "0"), padL + h * cw + 2, 12);
+    for (let i = 0; i < 7; i += 1) {
+      for (let h = 0; h < 24; h += 1) {
+        ctx.fillStyle = `rgba(242,193,78,${0.05 + 0.95 * grid[i][h] / max})`;
+        ctx.fillRect(padL + h * cw, padT + i * ch, cw - 2, ch - 2);
+      }
+    }
+    const weekday = grid.slice(0, 5).flat().reduce((a, b) => a + b, 0) / 5;
+    const weekend = grid.slice(5).flat().reduce((a, b) => a + b, 0) / 2;
+    const office = grid.slice(0, 5).map((r) => r.slice(7, 18).reduce((a, b) => a + b, 0)).reduce((a, b) => a + b, 0);
+    const all = grid.slice(0, 5).flat().reduce((a, b) => a + b, 0) || 1;
+    let reading = "";
+    if (d.days < 7) reading = `Only ${d.days} days in memory: the pattern will mean more after a week or two.`;
+    else if (weekday > 1.5 * weekend && office / all > 0.6) reading = "Mostly weekday office hours (UTC 07–18): looks like people at work rather than bots.";
+    else if (weekday > 1.5 * weekend) reading = "Busier on weekdays than at weekends.";
+    else reading = "Spread across the week and the day: the usual signature of automated scanning.";
+    $("an-rhythm-note").textContent = `${d.total.toLocaleString()} records over ${d.days} days. ${reading}`;
+  }
+
+  async function loadUndeclared() {
+    const d = await anFetch(`/api/analysis/scanners?w=${windowSeconds()}`);
+    if (!d) return;
+    $("an-undeclared").replaceChildren(...d.sources.map((s) => {
+      const item = li(`${s.ip}  ${[s.org, s.cc].filter(Boolean).join(" · ")}${s.attacks ? " · also attacks" : ""}${s.listed.length ? " · listed" : ""}`,
+        `${s.ports} ports · ${Math.round(s.syn_share * 100)}% syn`, () => { $("analysis").close(); openProfile(s.ip); }, s.attacks ? "listed" : "");
+      const rdns = Object.assign(document.createElement("button"), { className: "btn small", textContent: "rDNS" });
+      rdns.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        rdns.disabled = true;
+        const r = await fetch("/api/rdns/" + encodeURIComponent(s.ip));
+        const x = r.ok ? await r.json() : null;
+        rdns.textContent = x && x.name ? x.name + (x.confirmed ? " ✓" : "") : (r.ok ? "no name" : "lookup failed");
+      });
+      item.append(rdns);
+      return item;
+    }));
+    if (!d.sources.length) $("an-undeclared").append(li(`nothing with ${d.min_ports} ports or more in this window`, ""));
+    $("an-undeclared-nets").replaceChildren(...d.networks.map(([net, n, ips]) =>
+      li(`${net} · ${ips.join(", ")}${n > ips.length ? "…" : ""}`, n, () => { $("analysis").close(); openNetwork({ asn: net.split(" ")[0] }); })));
+    if (!d.networks.length) $("an-undeclared-nets").append(li("none", ""));
+  }
+
+  async function loadExploitTimeline() {
+    const d = await anFetch("/api/analysis/exploits");
+    if (!d) return;
+    const head = document.createElement("tr");
+    head.append(...["Exploit", "First here", "Sources", "CVE", "In KEV since", "Days after KEV", "EPSS"].map((t) => Object.assign(document.createElement("th"), { textContent: t })));
+    const rows = d.exploits.flatMap((x) => (x.cves.length ? x.cves : [{ id: "", kev_added: null, days_after_kev: null }]).map((c, i) => {
+      const tr = document.createElement("tr");
+      const first = new Date(x.first_here * 1000).toISOString().slice(0, 10);
+      const before = d.memory_since && x.first_here - d.memory_since < 86400 ? " (memory start)" : "";
+      const cells = [i ? "" : x.name, i ? "" : first + before, i ? "" : x.sources, c.id, c.kev_added || "", c.days_after_kev === null || c.days_after_kev === undefined ? "" : c.days_after_kev.toLocaleString(),
+        c.epss ? `${(c.epss.epss * 100).toFixed(1)}% (pct ${Math.round(c.epss.percentile * 100)})` : ""];
+      tr.append(...cells.map((v) => Object.assign(document.createElement("td"), { textContent: String(v) })));
+      if (c.id) {
+        const a = Object.assign(document.createElement("a"), { href: `https://nvd.nist.gov/vuln/detail/${c.id}`, target: "_blank", rel: "noopener noreferrer", textContent: c.id });
+        a.addEventListener("click", (ev) => ev.stopPropagation());
+        tr.children[3].replaceChildren(a);
+      }
+      tr.addEventListener("click", () => { $("analysis").close(); $("f-exploit").value = x.id; filtersChanged(); });
+      return tr;
+    }));
+    $("an-exploit-table").replaceChildren(head, ...rows);
+    if (!rows.length) $("an-exploit-table").append(Object.assign(document.createElement("tr"), { textContent: "No known exploit seen yet." }));
+  }
+
+  const AN_LOADERS = { campaigns: loadCampaigns, ports: loadPortMatrix, rhythm: loadRhythm, scanners: loadUndeclared, exploits: loadExploitTimeline };
+  function showAnalysis(view) {
+    anView = view;
+    for (const b of document.querySelectorAll("#analysis [data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+    for (const s of document.querySelectorAll("#analysis .an-view")) s.hidden = s.id !== "an-" + view;
+    AN_LOADERS[view]();
+  }
+  for (const b of document.querySelectorAll("#analysis [data-view]")) b.addEventListener("click", () => showAnalysis(b.dataset.view));
+  $("open-analysis").addEventListener("click", () => { if (!$("analysis").open) $("analysis").showModal(); showAnalysis(anView); });
+  $("an-shared").addEventListener("change", loadCampaigns);
+  for (const id of ["an-rkey", "an-rdays", "an-rwhat"]) $(id).addEventListener("change", loadRhythm);
+  $("an-rval").addEventListener("change", loadRhythm);
 
   /* ---------------------------------------------------------------- query */
 
@@ -1491,7 +1938,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -1503,15 +1950,25 @@
 
   async function loadPatterns() {
     const list = $("patterns");
+    const curious = patternSort === "curious";
     let rows;
     try {
-      const r = await fetch(`/api/patterns?kind=${patternKind}&w=${windowSeconds()}&sort=${patternSort}`);
+      const url = curious ? `/api/curiosities?w=${windowSeconds()}`
+        : `/api/patterns?kind=${patternKind}&w=${windowSeconds()}&sort=${patternSort}`;
+      const r = await fetch(url);
       if (!r.ok) { $("patterns-hint").textContent = await r.text(); list.replaceChildren(); return; }
       rows = await r.json();
     } catch (err) { return; }
-    $("patterns-hint").textContent = rows.length
-      ? `${rows.length} patterns shared by two sources or more, ${$("f-window").selectedOptions[0].text.toLowerCase()}.`
-      : "No pattern shared by two sources yet in this window.";
+    if (curious) {
+      $("patterns-hint").textContent = rows.length
+        ? "Never seen before this window, and no more than three sources: exploits, download servers, payloads, TLS and HTTP clients, wordlists, decoy actions. Rarest first."
+        : "Nothing new and rare in this window. The longer the memory, the more this list means.";
+      for (const row of rows) row.label_tag = KIND_LABELS[row.kind] || row.kind;
+    } else {
+      $("patterns-hint").textContent = rows.length
+        ? `${rows.length} patterns shared by two sources or more, ${$("f-window").selectedOptions[0].text.toLowerCase()}.`
+        : "No pattern shared by two sources yet in this window.";
+    }
     list.replaceChildren(...rows.map((row) => {
       const item = document.createElement("li");
       item.className = "pattern" + (row.listed ? " has-listed" : "");
@@ -1533,7 +1990,10 @@
                      row.antennas > 1 ? `${row.antennas} antennas` : ""].filter(Boolean).join(" · ");
       meta.textContent = `${row.records.toLocaleString()} records · ${cc}${extra ? " · " + extra : ""}`;
       item.append(head, meta);
-      item.addEventListener("click", () => showPattern(row.kind, row.id));
+      item.addEventListener("click", () => {
+        if (curious && row.ips.length === 1) openProfile(row.ips[0]);
+        else showPattern(row.kind, row.id);
+      });
       if (openPattern === row.id) item.classList.add("open");
       return item;
     }));
@@ -1727,6 +2187,10 @@
   function rebuild() {
     const f = state.filters;
     const now = Date.now();
+    ipCount.clear();
+    for (const e of state.events) {
+      if (e.ip && (!f.window || now - e._t <= f.window * 1000)) ipCount.set(e.ip, (ipCount.get(e.ip) || 0) + 1);
+    }
     matching = state.events.filter((e) => matches(e, f, now));
     if (perSource(f)) matching = perSourceFilter(matching, f);
     sources.clear();
@@ -1774,15 +2238,23 @@
       state.lastId = e.id;
       e._t = e.t ? e.t * 1000 : (Date.parse(e.ts) || now);
       state.events.push(e);
+      if (e.ip) ipCount.set(e.ip, (ipCount.get(e.ip) || 0) + 1);
       if (e.k !== "summary" && !rawAntennas.has(e.a)) { rawAntennas.add(e.a); needsRebuild = true; }
       if (now - e._t < 10000) state.rateCount++;
       knowAntenna(e.a);
       for (const n of e.i || []) addCheck($("f-iocfeeds"), n, false);
-      if (perSource(f)) { needsRebuild = true; continue; }
+      if (perSource(f)) {
+        needsRebuild = true;
+        if (audio.on && !state.paused && now - e._t < 5000 && matches(e, f, now) && passesSquelch(e, f)) sound(e);
+        continue;
+      }
       if (matches(e, f, now)) {
         matching.push(e);
         account(e, now);
-        if (!state.paused && now - e._t < 5000) flash(e);
+        if (!state.paused && now - e._t < 5000) {
+          flash(e);
+          if (audio.on) sound(e);
+        }
       }
     }
     if (state.events.length > MAX_EVENTS) {
@@ -2031,6 +2503,132 @@
     }
   });
 
+  /* ------------------------------------------------------ squelch and audio */
+
+
+  function passesSquelch(e, f) {
+    const n = ipCount.get(e.ip) || 0;
+    if (f.minn && n < f.minn) return false;
+    if (f.maxn && n > f.maxn) return false;
+    return true;
+  }
+
+  function showSquelch() {
+    const n = SQUELCH_STEPS[+$("squelch").value];
+    const inv = $("squelch-inv").getAttribute("aria-pressed") === "true";
+    $("squelch-v").textContent = n ? `${inv ? "≤" : "≥"}${n}` : "off";
+    $("squelch").classList.toggle("on", n > 0);
+  }
+
+  function setSquelch() {
+    const n = SQUELCH_STEPS[+$("squelch").value];
+    const inv = $("squelch-inv").getAttribute("aria-pressed") === "true";
+    $("f-minn").value = n && !inv ? String(n) : "";
+    $("f-maxn").value = n && inv ? String(n) : "";
+    showSquelch();
+    filtersChanged();
+  }
+
+  // Keep the slider in step when the filters change some other way (hash, views, reset).
+  function syncSquelch() {
+    const minn = +$("f-minn").value || 0, maxn = +$("f-maxn").value || 0;
+    const inv = !minn && maxn > 0;
+    const n = inv ? maxn : minn;
+    const step = SQUELCH_STEPS.indexOf(n);
+    $("squelch").value = String(step >= 0 ? step : 0);
+    $("squelch-inv").setAttribute("aria-pressed", String(inv));
+    showSquelch();
+  }
+
+  $("squelch").addEventListener("input", setSquelch);
+  $("squelch-inv").addEventListener("click", (ev) => {
+    const b = ev.currentTarget;
+    b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+    setSquelch();
+  });
+  for (const id of ["f-minn", "f-maxn"]) $(id).addEventListener("change", syncSquelch);
+
+  function startAudio() {
+    if (audio.ctx) { audio.ctx.resume(); return; }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) { toast({ type: "info", title: "Audio", detail: "This browser has no Web Audio." }); return; }
+    const ctx = new Ctx();
+    const master = ctx.createGain();
+    master.gain.value = +$("audio-vol").value / 100;
+    master.connect(ctx.destination);
+    // Background hiss, louder when more traffic arrives than can be played note by note,
+    // like the noise floor of a receiver.
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 1800;
+    filter.Q.value = 0.6;
+    const hiss = ctx.createGain();
+    hiss.gain.value = 0;
+    noise.connect(filter).connect(hiss).connect(master);
+    noise.start();
+    Object.assign(audio, { ctx, master, hiss });
+    setInterval(() => {
+      if (!audio.ctx) return;
+      audio.noise *= 0.85;
+      audio.hiss.gain.setTargetAtTime(Math.min(0.08, 0.004 + audio.noise), audio.ctx.currentTime, 0.2);
+    }, 100);
+  }
+
+  function portFreq(port) {
+    // Low ports low, high ports high, on a semitone scale from 110 Hz to about 3.5 kHz.
+    const x = Math.log2((port || 0) + 1) / 16;
+    const semis = Math.round(x * 60);
+    return 110 * Math.pow(2, semis / 12);
+  }
+
+  function sound(e) {
+    const ctx = audio.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const now = ctx.currentTime;
+    audio.tokens = Math.min(25, audio.tokens + (now - audio.last) * 25);
+    audio.last = now;
+    if (audio.tokens < 1) { audio.noise += 0.0015; return; }
+    audio.tokens -= 1;
+    const v = VOICES[e.k];
+    if (!v) return;
+    const listed = e.i && e.i.length;
+    let freq = portFreq(e.dp) * (v.octave ? Math.pow(2, v.octave) : 1);
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) pan.pan.value = e.g && typeof e.g.lon === "number" ? Math.max(-1, Math.min(1, e.g.lon / 180)) : 0;
+    const out = pan || audio.master;
+    if (pan) pan.connect(audio.master);
+    const notes = e.ex && e.ex.length ? [freq, freq * 1.5] : [freq];
+    notes.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const start = now + i * 0.07;
+      osc.type = v.wave;
+      osc.frequency.value = f;
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(v.gain * (listed ? 1.6 : 1), start + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + v.len);
+      osc.connect(g).connect(out);
+      osc.start(start);
+      osc.stop(start + v.len + 0.02);
+    });
+  }
+
+  $("audio").addEventListener("click", (ev) => {
+    audio.on = !audio.on;
+    ev.currentTarget.setAttribute("aria-pressed", String(audio.on));
+    if (audio.on) startAudio();
+    else if (audio.ctx) audio.ctx.suspend();
+  });
+  $("audio-vol").addEventListener("input", () => {
+    if (audio.master) audio.master.gain.setTargetAtTime(+$("audio-vol").value / 100, audio.ctx.currentTime, 0.05);
+  });
+
   /* -------------------------------------------------------------- stream */
 
   function connect() {
@@ -2121,6 +2719,7 @@
       const kev = st.kev || {};
       fillKv($("st-kev"), kev.enabled ? [
         ["CISA KEV", `${(kev.entries || 0).toLocaleString()} entries, ${age(kev.updated)}`, kev.error ? "bad" : ""],
+        ["EPSS", st.epss && st.epss.enabled ? `${st.epss.cves} CVEs scored, ${age(st.epss.updated)}` : "switched off", st.epss && st.epss.error ? "bad" : ""],
         ...(kev.error ? [["error", kev.error, "bad"]] : []),
         ["terms", kev.license],
       ] : [["CISA KEV", "switched off"]]);

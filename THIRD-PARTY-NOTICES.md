@@ -34,6 +34,12 @@ Data the console downloads at run time from its publishers, and never redistribu
 | [IPsum](https://github.com/stamparm/ipsum) | Unlicense |
 | [OpenFilters internet-scanners](https://github.com/OpenFilters/internet-scanners) | Unlicense |
 | [Shodan InternetDB](https://internetdb.shodan.io/), one address at a time, on request | free for non-commercial use under Shodan's terms |
+| [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | public domain (US government work) |
+| Address ranges published by AWS, Google Cloud, Oracle Cloud, DigitalOcean and Akamai Linode | published by each provider for anyone to use |
+| [Tor Project bulk exit list](https://check.torproject.org/torbulkexitlist) | published by the Tor Project for anyone to use |
+| [RIPEstat](https://stat.ripe.net/) data API, one address at a time, on request | RIPE NCC terms of service |
+| [EPSS](https://www.first.org/epss/) scores for the CVEs of the known exploits | published openly by FIRST |
+| [abuse.ch URLhaus](https://urlhaus.abuse.ch/), one host at a time, on request, with the user's own key | abuse.ch terms of use |
 
 ## Separate components (not part of the flensburg package)
 
@@ -46,3 +52,4 @@ Data the console downloads at run time from its publishers, and never redistribu
 | Project | License | What |
 |---|---|---|
 | [endlessh](https://github.com/skeeto/endlessh) | Unlicense | the slow endless SSH banner technique used by the `ssh` tarpit (reimplemented) |
+| [JA4](https://github.com/FoxIO-LLC/ja4) (TLS client fingerprinting only) | BSD-3-Clause, Copyright (c) FoxIO | the JA4 fingerprint of TLS ClientHello messages, implemented from the published specification in `console/dissect.py`. The rest of the JA4+ family is under the FoxIO License and is not used |

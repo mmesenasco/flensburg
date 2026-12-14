@@ -319,3 +319,36 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 .tp-table td { text-align: right; padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .tp-table tr:hover td { color: var(--accent); }
 .tops.bars li .bar-fill { height: 3px; background: var(--accent); opacity: .45; }
+.dissect { list-style: none; margin: 0; padding: 0; }
+.dissect li { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; }
+.dissect .dx-head { font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+.dissect .kv dd { overflow-wrap: anywhere; }
+.dissect .hint { padding: 4px 0 0; }
+.btn.small { font-size: 11px; padding: 2px 8px; margin-top: 4px; }
+.an-split { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 14px; align-items: start; }
+#an-ports .an-split { grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); }
+.an-list { max-height: 62vh; overflow: auto; }
+.an-list li > span:first-child { white-space: pre-line; }
+.an-list li.open { background: var(--bg-2); }
+.an-view canvas { width: 100%; height: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.an-controls { display: flex; gap: 8px; margin: 6px 0 10px; }
+#analysis .seg { margin-left: 12px; }
+#analysis .tops li .btn.small { margin: 0 0 0 6px; }
+.ext-links { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-top: 6px; font-size: 11px; }
+.ext-links .hint { padding: 0; }
+.ext-links a { color: var(--text-2); }
+.ext-links a:hover { color: var(--text); }
+#abuse label { display: block; margin: 6px 0; color: var(--text-2); font-size: 12px; }
+#abuse input { width: 100%; }
+#abuse-body { width: 100%; font-family: var(--mono); font-size: 12px; }
+#ripe-box { margin: 4px 0 8px; }
+.squelch, .audio { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.squelch input[type=range] { width: 70px; accent-color: var(--text-3); }
+.squelch input.on { accent-color: var(--unlisted); }
+.squelch output { min-width: 34px; color: var(--text-2); }
+.audio input[type=range] { width: 56px; accent-color: var(--text-3); }
+#audio[aria-pressed=true] { color: var(--unlisted); border-color: var(--unlisted); }
+#an-matrix { max-width: 640px; }
+@media (max-width: 1500px) { .squelch label, .audio input[type=range] { display: none; } .squelch input[type=range] { width: 54px; } }
+.tp-table a { color: var(--text-2); }
+#audio[aria-pressed=true] { background: transparent; }

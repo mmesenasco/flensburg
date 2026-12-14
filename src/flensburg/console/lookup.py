@@ -16,6 +16,7 @@ from .config import LookupConfig
 
 INTERNETDB = "https://internetdb.shodan.io/{ip}"
 URLHAUS_HOST = "https://urlhaus-api.abuse.ch/v1/host/"
+RIPESTAT = "https://stat.ripe.net/data/{call}/data.json"
 HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$|^[0-9.]{7,15}$")
 FIELDS = ("ports", "hostnames", "tags", "vulns", "cpes")
 MAX_ITEMS = 200
@@ -49,6 +50,8 @@ class Lookups:
             self.urlhaus_key = cfg.urlhaus_key_file.read_text(encoding="utf-8").strip() or None
         self.urlhaus_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
         self.urlhaus_calls: list[float] = []
+        self.ripe_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+        self.ripe_calls: list[float] = []
 
     async def rdns(self, ip: str) -> dict:
         """PTR name of a public address, and whether that name resolves back to it."""
@@ -148,6 +151,57 @@ class Lookups:
             self.urlhaus_cache.popitem(last=False)
         return {**result, "cached": False}
 
+    async def ripestat(self, session: aiohttp.ClientSession, ip: str) -> dict:
+        """Routing facts about an address from RIPEstat: the announced prefix and its origin,
+        how long it has been announced, RPKI validity and the abuse contact."""
+        if not self.cfg.ripestat:
+            raise LookupError_("RIPEstat lookups are switched off (lookup.ripestat)")
+        addr = _public(ip)
+        now = time.time()
+        hit = self.ripe_cache.get(addr)
+        if hit is not None and now - hit[0] < self.cfg.cache_h * 3600:
+            return {**hit[1], "cached": True}
+        self.ripe_calls = [t for t in self.ripe_calls if now - t < 60]
+        if len(self.ripe_calls) >= self.cfg.per_minute:
+            raise LookupError_("too many lookups this minute, try again shortly")
+        self.ripe_calls.append(now)
+
+        async def call(name: str, **params: str) -> dict:
+            url = RIPESTAT.format(call=name)
+            async with session.get(url, params={**params, "sourceapp": "flensburg-console"},
+                                   headers={"User-Agent": "flensburg-console"},
+                                   timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status != 200:
+                    raise LookupError_(f"RIPEstat {name} answered HTTP {resp.status}")
+                body = await resp.json(content_type=None)
+            data = body.get("data") if isinstance(body, dict) else None
+            return data if isinstance(data, dict) else {}
+
+        overview, abuse = await asyncio.gather(call("prefix-overview", resource=addr),
+                                               call("abuse-contact-finder", resource=addr))
+        result = parse_prefix_overview(overview)
+        result["abuse"] = [str(a)[:120] for a in abuse.get("abuse_contacts") or []][:5]
+        prefix, asn = result.get("prefix"), result.get("asn")
+        if prefix:
+            extra = [call("routing-status", resource=prefix)]
+            if asn:
+                extra.append(call("rpki-validation", resource=f"AS{asn}", prefix=prefix))
+            done = await asyncio.gather(*extra, return_exceptions=True)
+            status = done[0] if isinstance(done[0], dict) else {}
+            first = status.get("first_seen") or {}
+            result["first_seen"] = first.get("time") if isinstance(first, dict) else None
+            vis = (status.get("visibility") or {}).get("v4") or {}
+            if isinstance(vis, dict) and vis.get("total_ris_peers"):
+                result["visibility"] = round(100 * vis.get("ris_peers_seeing", 0)
+                                             / vis["total_ris_peers"])
+            if len(done) > 1 and isinstance(done[1], dict):
+                result["rpki"] = done[1].get("status")
+        result["source"] = "RIPEstat"
+        self.ripe_cache[addr] = (now, result)
+        if len(self.ripe_cache) > self.cfg.cache_size:
+            self.ripe_cache.popitem(last=False)
+        return {**result, "cached": False}
+
 
 def parse_urlhaus(data: dict) -> dict:
     status = str(data.get("query_status", ""))
@@ -168,3 +222,22 @@ def parse_urlhaus(data: dict) -> dict:
             "urls": [{"url": str(u.get("url", ""))[:300], "status": u.get("url_status"),
                       "added": str(u.get("date_added", ""))[:40],
                       "tags": [str(t) for t in (u.get("tags") or [])][:8]} for u in urls[:10]]}
+
+def parse_prefix_overview(data: dict) -> dict:
+    asns = [a for a in data.get("asns") or [] if isinstance(a, dict)]
+    first = asns[0] if asns else {}
+    return {"prefix": data.get("resource") if data.get("announced") else None,
+            "announced": bool(data.get("announced")),
+            "asn": first.get("asn"), "holder": str(first.get("holder") or "")[:160] or None,
+            "origins": len(asns),
+            "block": str((data.get("block") or {}).get("desc") or "")[:160] or None}
+
+
+def _public(ip: str) -> str:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        raise LookupError_("not an address") from None
+    if not addr.is_global:
+        raise LookupError_("only public addresses are looked up")
+    return str(addr)
