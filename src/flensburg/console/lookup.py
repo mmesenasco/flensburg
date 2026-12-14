@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import time
 from collections import OrderedDict
@@ -14,6 +15,8 @@ import aiohttp
 from .config import LookupConfig
 
 INTERNETDB = "https://internetdb.shodan.io/{ip}"
+URLHAUS_HOST = "https://urlhaus-api.abuse.ch/v1/host/"
+HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$|^[0-9.]{7,15}$")
 FIELDS = ("ports", "hostnames", "tags", "vulns", "cpes")
 MAX_ITEMS = 200
 
@@ -41,6 +44,11 @@ class Lookups:
         self.calls: list[float] = []
         self.dns_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
         self.dns_calls: list[float] = []
+        self.urlhaus_key: str | None = None
+        if cfg.urlhaus_key_file is not None:
+            self.urlhaus_key = cfg.urlhaus_key_file.read_text(encoding="utf-8").strip() or None
+        self.urlhaus_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+        self.urlhaus_calls: list[float] = []
 
     async def rdns(self, ip: str) -> dict:
         """PTR name of a public address, and whether that name resolves back to it."""
@@ -109,3 +117,54 @@ class Lookups:
         if len(self.cache) > self.cfg.cache_size:
             self.cache.popitem(last=False)
         return {**result, "cached": False, "fetched": now}
+
+    async def urlhaus(self, session: aiohttp.ClientSession, host: str) -> dict:
+        """What URLhaus knows about a server named in a payload."""
+        if not self.urlhaus_key:
+            raise LookupError_("URLhaus needs an abuse.ch Auth-Key (lookup.urlhaus_key_file)")
+        host = host.strip().lower().strip(".")
+        if not HOST_RE.match(host):
+            raise LookupError_("not a host name or IPv4 address")
+        now = time.time()
+        hit = self.urlhaus_cache.get(host)
+        if hit is not None and now - hit[0] < min(self.cfg.cache_h, 6) * 3600:
+            return {**hit[1], "cached": True}
+        self.urlhaus_calls = [t for t in self.urlhaus_calls if now - t < 60]
+        if len(self.urlhaus_calls) >= self.cfg.per_minute:
+            raise LookupError_("too many lookups this minute, try again shortly")
+        self.urlhaus_calls.append(now)
+        async with session.post(URLHAUS_HOST, data={"host": host},
+                                headers={"Auth-Key": self.urlhaus_key,
+                                         "User-Agent": "flensburg-console"},
+                                timeout=aiohttp.ClientTimeout(total=15)) as resp:
+            if resp.status in (401, 403):
+                raise LookupError_("URLhaus refused the Auth-Key")
+            if resp.status != 200:
+                raise LookupError_(f"URLhaus answered HTTP {resp.status}")
+            data = await resp.json(content_type=None)
+        result = parse_urlhaus(data if isinstance(data, dict) else {})
+        self.urlhaus_cache[host] = (now, result)
+        if len(self.urlhaus_cache) > self.cfg.cache_size:
+            self.urlhaus_cache.popitem(last=False)
+        return {**result, "cached": False}
+
+
+def parse_urlhaus(data: dict) -> dict:
+    status = str(data.get("query_status", ""))
+    if status == "no_results":
+        return {"found": False, "source": "abuse.ch URLhaus"}
+    if status != "ok":
+        raise LookupError_(f"URLhaus: {status or 'unexpected answer'}")
+    urls = [u for u in data.get("urls") or [] if isinstance(u, dict)]
+    threats = sorted({str(u.get("threat")) for u in urls if u.get("threat")})
+    tags = sorted({str(t) for u in urls for t in (u.get("tags") or []) if t})[:20]
+    online = sum(1 for u in urls if u.get("url_status") == "online")
+    return {"found": True, "source": "abuse.ch URLhaus",
+            "reference": str(data.get("urlhaus_reference", ""))[:200] or None,
+            "first_seen": str(data.get("firstseen", ""))[:40] or None,
+            "url_count": data.get("url_count") if isinstance(data.get("url_count"), int)
+            else len(urls),
+            "online": online, "threats": threats[:10], "tags": tags,
+            "urls": [{"url": str(u.get("url", ""))[:300], "status": u.get("url_status"),
+                      "added": str(u.get("date_added", ""))[:40],
+                      "tags": [str(t) for t in (u.get("tags") or [])][:8]} for u in urls[:10]]}

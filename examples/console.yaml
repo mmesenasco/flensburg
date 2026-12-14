@@ -46,6 +46,15 @@ research:
 lookup:
   internetdb: true
   rdns: true
+  # abuse.ch URLhaus for the servers named in payloads: a free Auth-Key from
+  # auth.abuse.ch, in a file.
+  # urlhaus_key_file: /run/secrets/urlhaus_key
+
+# Kinds of network: cloud providers' published ranges and Tor exit relays.
+intel:
+  kev: true
+  cloud: [aws, gcp, oracle, digitalocean, linode]
+  tor: true
 
 # Records kept on disk for restarts, exports and address lists.
 history:

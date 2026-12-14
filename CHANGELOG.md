@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Console, explanations and kinds of network:**
+  - "What this means" in the source profile: who a research scanner is, why a source is red,
+    and the TCP hint, exploits, wordlists and record kinds;
+  - cloud provider ranges and Tor exit relays, as badges and as a filter;
+  - URLhaus checks of the servers named in payloads, with an abuse.ch key;
+  - the profile no longer squeezes its left column when a pattern label is long.
+
 - **Console, Query:** read-only SQL over the history and the long memory, with an `ev` view of
   the records, examples, a 5-second and 1000-row limit (`web.sql`).
 

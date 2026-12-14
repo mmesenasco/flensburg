@@ -192,6 +192,9 @@ class LookupConfig(_Strict):
     internetdb: bool = True
     # Reverse DNS (PTR) of a source, checked forward, through the console's own resolver.
     rdns: bool = True
+    # abuse.ch URLhaus: whether a server named in a payload is known to spread malware. Needs a
+    # free abuse.ch Auth-Key, in a file; without it, these lookups are off.
+    urlhaus_key_file: Path | None = None
     cache_size: int = Field(4096, ge=16, le=100_000)
     cache_h: float = Field(12, ge=0.1, le=168)
     per_minute: int = Field(30, ge=1, le=600)
@@ -226,6 +229,20 @@ class IntelConfig(_Strict):
 
     # CISA Known Exploited Vulnerabilities, downloaded daily (public domain).
     kev: bool = True
+    # Address ranges that cloud providers publish, to tell rented servers apart.
+    cloud: list[str] = Field(default_factory=lambda: ["aws", "gcp", "oracle", "digitalocean",
+                                                      "linode"])
+    # Tor exit relays, from the Tor Project.
+    tor: bool = True
+
+    @field_validator("cloud")
+    @classmethod
+    def _known_providers(cls, value: list[str]) -> list[str]:
+        known = ("aws", "gcp", "oracle", "digitalocean", "linode")
+        unknown = [p for p in value if p not in known]
+        if unknown:
+            raise ValueError(f"unknown cloud providers {unknown}; known: {', '.join(known)}")
+        return value
 
 
 class MemoryConfig(_Strict):

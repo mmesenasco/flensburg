@@ -22,6 +22,7 @@ from .intel import Kev
 from .ioc import IocStore
 from .lookup import Lookups
 from .memory import LongMemory
+from .networks import CloudRanges, TorExits
 from .scanners import ResearchScanners
 from .sql import SqlConsole
 from .store import Store, run_store
@@ -42,6 +43,9 @@ class Console:
         self.research = ResearchScanners(cfg.research, cfg.data_dir)
         self.store = Store(cfg.history, cfg.data_dir)
         self.kev = Kev(cfg.data_dir, cfg.intel.kev)
+        self.cloud = CloudRanges(cfg.data_dir, cfg.intel.cloud)
+        self.cloud.load_cache()
+        self.tor = TorExits(cfg.data_dir, cfg.intel.tor)
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
                                      cfg.correlation.enabled)
@@ -49,7 +53,8 @@ class Console:
         self.hub = Hub(self.geo, self.ioc, cfg.buffer, research=self.research, store=self.store,
                        alerts=self.alerting, alerts_keep=cfg.alerts.keep,
                        correlator=self.correlator,
-                       memory=self.memory if cfg.memory.enabled else None)
+                       memory=self.memory if cfg.memory.enabled else None,
+                       cloud=self.cloud, tor=self.tor if cfg.intel.tor else None)
         cursors = self.store.cursors()
         self.clients = [AntennaClient(src, self.hub.publish, self.hub.gap,
                                       resume=cursors.get(src.name))
@@ -80,6 +85,8 @@ class Console:
             "research": self.research.status(),
             "correlation": self.correlator.status(),
             "kev": self.kev.status(),
+            "cloud": self.cloud.status(),
+            "tor": self.tor.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "reset": self.store.reset_reason or self.memory.reset_reason,
@@ -108,6 +115,10 @@ class Console:
                 await self.research.fetch(session)
             if self.kev.due():
                 await self.kev.fetch(session)
+            if self.cloud.due():
+                await self.cloud.fetch(session)
+            if self.tor.due():
+                await self.tor.fetch(session)
             first.set()
             await asyncio.sleep(IOC_CHECK_S)
 

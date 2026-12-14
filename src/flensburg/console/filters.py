@@ -86,6 +86,7 @@ class Filters:
     regex: re.Pattern | None = None
     data: bool = False
     research: str = "show"
+    network: str = ""  # "", "cloud", "nocloud" or "tor"
     min_score: int = 0
     multi: bool = False
     # Only sources that a single antenna has seen in the window, whatever the other filters.
@@ -152,6 +153,9 @@ class Filters:
         f.research = q.get("rs", "show")
         if f.research not in ("show", "hide", "only"):
             raise FilterError("rs is show, hide or only")
+        f.network = q.get("net", "")
+        if f.network not in ("", "cloud", "nocloud", "tor"):
+            raise FilterError("net is cloud, nocloud or tor")
         f.multi = q.get("multi") == "1"
         f.single = q.get("one") == "1"
         if f.multi and f.single:
@@ -193,6 +197,9 @@ class Filters:
         if self.min_score and (e.get("sc") or 0) < self.min_score:
             return False
         if self.research == "hide" and e.get("rs") or self.research == "only" and not e.get("rs"):
+            return False
+        if (self.network == "cloud" and not e.get("cl") or self.network == "nocloud" and e.get("cl")
+                or self.network == "tor" and not e.get("tor")):
             return False
         if self.ports or self.noports:
             ports = self.ports_of(e)
