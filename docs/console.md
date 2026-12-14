@@ -467,8 +467,8 @@ saved views.
 - sources in IoC lists play louder;
 - left and right follow the source's longitude.
 
-When more arrives than can be played note by note (about 25 per second), the excess becomes a
-hiss, like a receiver's noise floor rising. The browser starts sound only after a click, and the
+When more arrives than can be played note by note (about 25 per second), the excess stays
+silent, except records at interest level 2 or more, which always play. The browser starts sound only after a click, and the
 volume slider sits next to the button.
 
 ## Tarpit

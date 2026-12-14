@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Console, audio:** no more background hiss; past 25 notes a second only records at interest
+  level 2 or more still play.
+
 - **Console, tarpit and alerts:**
   - the interest level counts the tarpit: a minute or more held (two points from ten minutes),
     and a third visit within the hour;
