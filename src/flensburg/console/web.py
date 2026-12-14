@@ -27,6 +27,7 @@ from .correlate import KINDS, Correlator, Investigations
 from .filters import FilterError, Filters
 from .hub import Hub
 from .intel import SIGNATURES, Kev
+from .knowledge import glossary, scanner_cards
 from .lookup import LookupError_, Lookups
 from .memory import LongMemory
 from .sql import QueryError, SqlConsole
@@ -133,6 +134,8 @@ class ConsoleWeb:
         app.router.add_get("/api/rdns/{ip}", self.rdns)
         app.router.add_get("/api/notes", self.list_notes)
         app.router.add_get("/api/exploits", self.exploits)
+        app.router.add_get("/api/knowledge", self.knowledge)
+        app.router.add_get("/api/urlhaus/{host}", self.urlhaus)
         app.router.add_get("/api/credentials", self.credentials)
         app.router.add_get("/api/changes", self.changes)
         app.router.add_get("/api/sql/schema", self.sql_schema)
@@ -213,6 +216,7 @@ class ConsoleWeb:
                      "max_rate": self.max_rate, "export_token": self.export_token is not None,
                      "lookups": bool(self.lookups and self.lookups.cfg.internetdb),
                      "rdns": bool(self.lookups and self.lookups.cfg.rdns),
+                     "urlhaus": bool(self.lookups and self.lookups.urlhaus_key),
                      "memory": self.memory is not None})
         return web.json_response(body)
 
@@ -343,6 +347,26 @@ class ConsoleWeb:
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise web.HTTPBadGateway(text=f"InternetDB did not answer: {exc}") from None
         return web.json_response(result)
+
+    async def urlhaus(self, request: web.Request) -> web.Response:
+        if self.lookups is None:
+            raise web.HTTPNotFound(text="lookups are switched off")
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+        try:
+            result = await self.lookups.urlhaus(self._session, request.match_info["host"])
+        except LookupError_ as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            raise web.HTTPBadGateway(text=f"URLhaus did not answer: {exc}") from None
+        return web.json_response(result)
+
+    async def knowledge(self, request: web.Request) -> web.Response:
+        """Explanations for the page: research scanners, record kinds, lists, badges."""
+        research = self.hub.research
+        info = research.info if research is not None else {}
+        return web.json_response({"scanners": scanner_cards(info), **glossary()},
+                                 headers={"Cache-Control": "no-store"})
 
     # -- correlation ----------------------------------------------------------------------
 

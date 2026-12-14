@@ -17,6 +17,7 @@ from .geo import Geo
 from .intel import credentials, indicators, match_exploits
 from .ioc import IocStore
 from .memory import LongMemory
+from .networks import CloudRanges, TorExits
 from .scanners import ResearchScanners
 from .store import Store
 
@@ -63,7 +64,8 @@ class Hub:
                  research: ResearchScanners | None = None, store: Store | None = None,
                  alerts: Alerts | None = None, alerts_keep: int = 500,
                  correlator: Correlator | None = None,
-                 memory: LongMemory | None = None) -> None:
+                 memory: LongMemory | None = None, cloud: CloudRanges | None = None,
+                 tor: TorExits | None = None) -> None:
         self.geo = geo
         self.ioc = ioc
         self.research = research
@@ -71,6 +73,8 @@ class Hub:
         self.alerting = alerts
         self.correlator = correlator
         self.memory = memory
+        self.cloud = cloud
+        self.tor = tor
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -142,6 +146,12 @@ class Hub:
             org = self.research.match(ip)
             if org:
                 event["rs"] = org
+        if self.cloud is not None:
+            cloud = self.cloud.match(ip)
+            if cloud:
+                event["cl"] = cloud
+        if self.tor is not None and self.tor.match(ip):
+            event["tor"] = 1
         return event
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:

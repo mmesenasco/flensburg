@@ -129,6 +129,45 @@ The TCP fingerprint comes with a hint, read from the fields:
 These are hints, not verdicts: tools can be set to look like anything, and TTLs depend on the
 path.
 
+## What this means
+
+The source profile opens with a short explanation of what the console found, so that a
+colour or a badge does not have to be taken on faith:
+
+- **Research scanners.** Who the organisation is, from two sources:
+  - what the OpenFilters collection says about it (site, reverse DNS names, user agents,
+    notes), read from the same archive the console already downloads;
+  - for the best-known ones, a line of our own on what kind of organisation it is: device
+    search engine, attack-surface product, research, non-profit notification, threat
+    intelligence, security ratings.
+
+  Where nothing reliable is known, only the collection's own lines are shown.
+- **Why it is red.** What each IoC list means. IPsum also gives how many blocklists name the
+  address. An address can be both listed and a declared research scanner: busy scanners
+  often end up in blocklists for their volume alone. The explanation says so, unless the
+  source also sent known exploits or logins.
+- **Cloud and Tor.** A rented server of a cloud provider, or a Tor exit relay.
+- **The TCP hint, known exploits in KEV, "download and run", wordlists, and each record
+  kind**, in a sentence each.
+
+## Kinds of network
+
+| Source | What | Refreshed |
+|---|---|---|
+| AWS, Google Cloud, Oracle Cloud, DigitalOcean, Akamai Linode | the address ranges each provider publishes; records get the provider and region (`cl`) | daily |
+| Tor Project | the exit relays (`tor`) | every 3 hours |
+
+Choose the providers with `intel.cloud` (an empty list switches them off) and switch the Tor
+list off with `intel.tor: false`. Azure publishes its ranges only through a download page whose
+address changes every week, so it is not included. The *Kind of network* filter shows only cloud
+addresses, no cloud addresses, or only Tor exits.
+
+**URLhaus.** With a free abuse.ch Auth-Key in `lookup.urlhaus_key_file`, the profile checks the
+servers named in payloads (*Where its payloads point*) against abuse.ch URLhaus. It shows how
+many malware URLs URLhaus knows on that host, how many are still online, and the families or
+tags. Checks happen only when a profile is opened, at most six per profile, cached for six
+hours.
+
 ## Reading payloads
 
 **Where a payload points.** Many exploits ask the target to download and run a program:
@@ -336,6 +375,9 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `memory.new_hours`, `memory.new_pattern_alert` | 24, 10 | when a pattern is new, and when it raises an alert |
 | `lookup.rdns` | true | reverse DNS in the profile |
 | `intel.kev` | true | CISA Known Exploited Vulnerabilities, downloaded daily |
+| `intel.cloud` | all five | cloud providers whose ranges are downloaded: `aws`, `gcp`, `oracle`, `digitalocean`, `linode` |
+| `intel.tor` | true | Tor exit relays |
+| `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `alerts.enabled` | true | also `new_listed_source`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |

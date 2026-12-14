@@ -115,6 +115,7 @@
       iocFeeds: checkedValues($("f-iocfeeds")),
       score: +$("f-score").value || 0,
       research: $("f-research").value,
+      net: $("f-net").value,
       ports: parsePorts($("f-ports").value),
       noports: parsePorts($("f-noports").value),
       src: parseNets($("f-src").value),
@@ -164,6 +165,9 @@
     if (f.score && (e.sc || 0) < f.score) return false;
     if (f.research === "hide" && e.rs) return false;
     if (f.research === "only" && !e.rs) return false;
+    if (f.net === "cloud" && !e.cl) return false;
+    if (f.net === "nocloud" && e.cl) return false;
+    if (f.net === "tor" && !e.tor) return false;
     if (f.ports.length || f.noports.length) {
       const ports = eventPorts(e);
       if (f.ports.length && !ports.some((p) => inPorts(p, f.ports))) return false;
@@ -206,6 +210,7 @@
     if ($("f-window").value !== "900") q.set("w", $("f-window").value);
     if ($("f-ioc").value !== "any") q.set("ioc", $("f-ioc").value);
     if ($("f-research").value !== "show") q.set("rs", $("f-research").value);
+    if ($("f-net").value) q.set("net", $("f-net").value);
     if (+$("f-score").value) q.set("sc", String(+$("f-score").value));
     if ($("f-payload").checked) q.set("data", "1");
     if ($("f-seen").value === "multi") q.set("multi", "1");
@@ -235,6 +240,7 @@
     $("f-window").value = q.get("w") || "900";
     $("f-ioc").value = q.get("ioc") || "any";
     $("f-research").value = q.get("rs") || "show";
+    $("f-net").value = q.get("net") || "";
     $("f-score").value = q.get("sc") || "";
     $("f-payload").checked = q.get("data") === "1";
     $("f-seen").value = q.get("multi") === "1" ? "multi" : q.get("one") === "1" ? "one" : "";
@@ -909,6 +915,10 @@
     else badges.append(badge("not in IoC lists", "unlisted"));
     if (p.score || last.sc) badges.append(badge(`IoC score ${p.score || last.sc}`));
     if (p.research || last.rs) badges.append(badge(`research scanner: ${p.research || last.rs}`, "research"));
+    const cloud = [...records].reverse().find((r) => r.cl);
+    if (cloud) badges.append(badge(cloud.cl, "cloud"));
+    if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
+    explainSource(p, records, last, feeds, cloud ? cloud.cl : null);
     for (const a of p.antennas || []) {
       const b = badge(a);
       b.style.borderColor = antennaColor(a);
@@ -961,6 +971,7 @@
       code.textContent = h;
       const count = Object.assign(document.createElement("span"), { className: "n", textContent: n > 1 ? `×${n}` : "" });
       item.append(code, count);
+      checkUrlhaus(h, item, ip);
       return item;
     }));
     const sampleList = $("profile-payloads");
@@ -1175,6 +1186,96 @@
     ctx.font = "10px ui-monospace, monospace";
     ctx.fillText(new Date(t0 * 1000).toLocaleTimeString([], { hour12: false }), 2, h - 2);
     ctx.fillText("now", w - 24, h - 2);
+  }
+
+  /* ------------------------------------------------------- explanations */
+
+  let knowledge = null;
+  async function loadKnowledge() {
+    try { knowledge = await (await fetch("/api/knowledge")).json(); } catch (err) { /* keep the last */ }
+  }
+
+  let urlhausChecks = 0;
+  async function checkUrlhaus(target, item, ip) {
+    if (!(state.status && state.status.urlhaus)) return;
+    const host = target.replace(/^[a-z]+:\/\//i, "").split(/[/:?#]/)[0];
+    if (!host || urlhausChecks >= 6) return;
+    urlhausChecks += 1;
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = "URLhaus…";
+    item.append(" ", tag);
+    try {
+      const r = await fetch("/api/urlhaus/" + encodeURIComponent(host));
+      if (detailEvent.ip !== ip) return;
+      if (!r.ok) { tag.textContent = "URLhaus: " + (await r.text()).slice(0, 80); tag.classList.add("dim"); return; }
+      const d = await r.json();
+      if (!d.found) { tag.textContent = "not in URLhaus"; tag.classList.add("dim"); return; }
+      tag.classList.add("kev");
+      const what = [...d.threats, ...d.tags.slice(0, 4)].join(", ");
+      tag.textContent = `URLhaus: ${d.url_count} URLs${d.online ? `, ${d.online} online` : ""}${what ? " · " + what : ""}`;
+      if (d.reference) {
+        const a = Object.assign(document.createElement("a"), { href: d.reference, target: "_blank", rel: "noopener noreferrer", textContent: "open" });
+        item.append(" ", a);
+      }
+    } catch (err) { tag.textContent = "URLhaus did not answer"; }
+  }
+
+  function explainSource(p, records, last, feeds, cloudLabel) {
+    urlhausChecks = 0;
+    const box = $("profile-explain-box");
+    const k = knowledge;
+    if (!k) { box.hidden = true; return; }
+    const rows = [];
+    const add = (term, text, link) => { if (text) rows.push([term, text, link]); };
+    const org = p.research || last.rs;
+    const sentExploits = records.some((r) => r.ex && r.ex.length);
+    const sentLogins = records.some((r) => r.cr && r.cr.length);
+    if (org) {
+      const c = k.scanners[org] || { title: org, notes: [] };
+      const parts = [];
+      if (c.category) parts.push(`${c.category}: ${c.category_about}`);
+      if (c.about) parts.push(c.about);
+      for (const n of c.notes) parts.push("· " + n);
+      add(`Research scanner: ${c.title}`, parts.join("\n") || "Listed in the OpenFilters collection; nothing more is known here.", c.site);
+    }
+    const score = p.score || last.sc;
+    for (const f of feeds) {
+      let t = k.lists[f] || "A list added in the console's configuration.";
+      if (f === "ipsum" && score) t += ` This address is named by ${score} lists.`;
+      add(`Why it is red: ${f}`, t);
+    }
+    if (feeds.length && org) {
+      add("Listed and a declared scanner", sentExploits || sentLogins
+        ? `It is also a declared scanner, yet it sent ${sentExploits ? "known exploits" : "logins"}: worth a closer look.`
+        : "Both at once usually means the lists caught it for the volume of its scanning. A research scanner sends banners and simple requests, not exploits or logins: check what it sent.");
+    } else if (!feeds.length && !org) {
+      add("Not in any list", "That does not make it harmless: most scanning comes from addresses no list names yet. What it sent and the patterns it shares say more.");
+    }
+    if (cloudLabel) add(`Cloud: ${cloudLabel}`, k.badges.cloud);
+    if (records.some((r) => r.tor)) add("Tor exit", k.badges.tor);
+    const tcp = (p.patterns || []).find((x) => x.kind === "tcp");
+    if (tcp) {
+      const hint = Object.keys(k.tcp_hints).find((h) => tcp.label.startsWith(h));
+      if (hint) add(`TCP: ${hint}`, k.tcp_hints[hint]);
+    }
+    if (records.some((r) => (r.ex || []).some(isKev))) add("KEV", k.badges.kev);
+    if (records.some((r) => r.ix && r.ix.dropper)) add("Download and run", k.badges.dropper);
+    if ((p.patterns || []).some((x) => x.kind === "wordlist")) add("Wordlist", k.badges.wordlist);
+    for (const kind of Object.keys(p.kinds || {})) add(`Record kind: ${kind}`, k.kinds[kind]);
+    const dl = $("profile-explain");
+    dl.replaceChildren(...rows.flatMap(([term, text, link]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = term;
+      if (link) {
+        const a = Object.assign(document.createElement("a"), { href: link, target: "_blank", rel: "noopener noreferrer", textContent: link.replace(/^https:\/\//, "") });
+        dt.append(" ", a);
+      }
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      return [dt, dd];
+    }));
+    box.hidden = !rows.length;
   }
 
   /* ---------------------------------------------------- logins and changes */
@@ -1949,6 +2050,16 @@
         ...(rs.error ? [["error", rs.error, "bad"]] : []),
         ["terms", rs.license],
       ] : [["list", "switched off"]]);
+      const cl = st.cloud || {};
+      const tor = st.tor || {};
+      fillKv($("st-nets"), [
+        ...Object.entries(cl.providers || {}).map(([n, c]) => [n, c ? `${c.toLocaleString()} ranges` : "not loaded", c ? "" : "bad"]),
+        ...Object.entries(cl.errors || {}).map(([n, e]) => [`  ${n}`, e, "bad"]),
+        ["cloud ranges", cl.updated ? age(cl.updated) : "not yet"],
+        ["Tor exits", tor.enabled ? `${(tor.exits || 0).toLocaleString()}, ${age(tor.updated)}` : "switched off", tor.error ? "bad" : ""],
+        ...(tor.error ? [["  error", tor.error, "bad"]] : []),
+        ["URLhaus", st.urlhaus ? "on, from the source profile" : "off (needs lookup.urlhaus_key_file)"],
+      ]);
       const kev = st.kev || {};
       fillKv($("st-kev"), kev.enabled ? [
         ["CISA KEV", `${(kev.entries || 0).toLocaleString()} entries, ${age(kev.updated)}`, kev.error ? "bad" : ""],
@@ -1976,7 +2087,7 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", "f-seen", "f-score", "f-research", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-seen", "f-score", "f-research", "f-net", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }
@@ -2020,6 +2131,8 @@
   loadViews();
   loadNotes();
   loadExploits();
+  loadKnowledge();
+  setInterval(loadKnowledge, 6 * 3600000);
   setInterval(loadExploits, 3600000);
   pollStatus().then(() => {
     if (!state.filters) { loadFromHash(); state.filters = readFilters(); }

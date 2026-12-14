@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 
 MAX_ARCHIVE = 32 * 1024 * 1024
 MEMBER = re.compile(r"(?:^|/)cidr/([a-z0-9_-]+)_v[46]\.txt$")
+NFT = re.compile(r"(?:^|/)([a-z0-9_-]+)\.nft$")
+SITE = re.compile(r"\(([a-z0-9.-]+\.[a-z]{2,})")
 CACHE_FILE = "research-scanners.tar.gz"
 
 
@@ -40,6 +42,37 @@ def parse_archive(data: bytes) -> dict[str, list[str]]:
     return out
 
 
+def parse_info(data: bytes) -> dict[str, dict]:
+    """What the collection says about each organisation: the comment lines at the top of its
+    ``<org>.nft`` file (name and site, reverse DNS names, user agents, notes)."""
+    out: dict[str, dict] = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for member in tar:
+            if not member.isfile() or member.size > 4 * 1024 * 1024 or "/inactive/" in member.name:
+                continue
+            m = NFT.search(member.name)
+            if m is None:
+                continue
+            fh = tar.extractfile(member)
+            if fh is None:
+                continue
+            lines = []
+            for raw in fh.read(16384).decode("utf-8", "replace").splitlines():
+                if not raw.startswith("#"):
+                    if lines:
+                        break
+                    continue
+                text = raw.lstrip("#").strip().replace("&#39;", "'")
+                if text and not text.lower().startswith("source:"):
+                    lines.append(text[:300])
+            if not lines:
+                continue
+            site = SITE.search(lines[0])
+            out[m.group(1)] = {"title": lines[0], "notes": lines[1:12],
+                               "site": f"https://{site.group(1)}" if site else None}
+    return out
+
+
 class ResearchScanners:
     def __init__(self, cfg: ResearchConfig, data_dir: Path) -> None:
         self.cfg = cfg
@@ -47,6 +80,7 @@ class ResearchScanners:
         self.starts: list[int] = []
         self.ends: list[int] = []
         self.orgs: list[str] = []
+        self.info: dict[str, dict] = {}
         self.v6: list[tuple[ipaddress.IPv6Network, str]] = []
         self.organisations = 0
         self.entries = 0
@@ -123,6 +157,7 @@ class ResearchScanners:
                     chunks.append(chunk)
             data = b"".join(chunks)
             self.load(parse_archive(data))
+            self.info = parse_info(data)
             self.data_dir.mkdir(parents=True, exist_ok=True)
             cache.write_bytes(data)
             log.info("research scanners: %d networks from %d organisations",
@@ -133,7 +168,9 @@ class ResearchScanners:
             log.warning("research scanners: %s", self.error)
             if self.updated is None and cache.is_file():
                 try:
-                    self.load(parse_archive(cache.read_bytes()))
+                    cached = cache.read_bytes()
+                    self.load(parse_archive(cached))
+                    self.info = parse_info(cached)
                     self.updated = cache.stat().st_mtime
                     self.error = f"{exc} (using the copy from the last download)"
                 except (OSError, tarfile.TarError) as cached_exc:

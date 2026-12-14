@@ -101,6 +101,15 @@
       </select>
     </fieldset>
 
+    <fieldset><legend>Kind of network</legend>
+      <select id="f-net">
+        <option value="">Any network</option>
+        <option value="cloud">Only cloud providers</option>
+        <option value="nocloud">No cloud providers</option>
+        <option value="tor">Only Tor exits</option>
+      </select>
+    </fieldset>
+
     <fieldset><legend>Destination ports</legend>
       <label>Only <input id="f-ports" placeholder="22, 80, 8000-8100" spellcheck="false"></label>
       <label>Never <input id="f-noports" placeholder="443" spellcheck="false"></label>
@@ -202,6 +211,7 @@
       <h3>Research scanners</h3><dl id="st-research" class="kv"></dl>
       <h3>Geolocation</h3><dl id="st-geo" class="kv"></dl>
       <h3>Known exploited vulnerabilities</h3><dl id="st-kev" class="kv"></dl>
+      <h3>Kinds of network</h3><dl id="st-nets" class="kv"></dl>
       <h3>History</h3><dl id="st-history" class="kv"></dl>
       <p class="hint">Version <span>{{version}}</span></p>
     </div>
@@ -219,6 +229,10 @@
       <button id="open-asn" class="btn" hidden>This network (AS)</button>
     </div>
   </header>
+  <details id="profile-explain-box" class="explain" open hidden>
+    <summary>What this means</summary>
+    <dl id="profile-explain"></dl>
+  </details>
   <div class="profile-grid">
     <section>
       <h3>Activity</h3>
