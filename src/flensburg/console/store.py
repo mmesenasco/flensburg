@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .config import HistoryConfig
+from .tarpit import query as tarpit_query
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +152,11 @@ class Store:
                 return
             last = rows[-1][0]
             yield [r[1] for r in rows]
+
+    def tarpit(self, since: float) -> tuple[list[tuple], dict[int, int]]:
+        """Tarpit records from ``since`` on, and how many sources knocked on those ports."""
+        with self.lock:
+            return tarpit_query(self.db, since)
 
     def records_of(self, ip: str, limit: int = 2000) -> list[str]:
         """The last ``limit`` records of one source, oldest first."""

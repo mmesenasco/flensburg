@@ -76,6 +76,7 @@ class AntennaClient:
         self.last_error: str | None = None
         self.last_record_at: float | None = None
         self.sensor_status: dict[str, Any] | None = None
+        self.sensor_status_at: float | None = None
         self._ssl: ssl.SSLContext | None = None
 
     def status(self) -> dict[str, Any]:
@@ -104,6 +105,7 @@ class AntennaClient:
             resp.raise_for_status()
             status = await resp.json()
         self.sensor_status = status
+        self.sensor_status_at = time.time()
         last = (status.get("archive") or {}).get("last_seq")
         if not isinstance(last, int):
             return None
@@ -152,6 +154,26 @@ class AntennaClient:
         self.records += 1
         self.last_record_at = time.time()
         self.on_record(self.src.name, rec)
+
+    async def poll_status(self, session: aiohttp.ClientSession, every_s: float = 60) -> None:
+        """Ask the antenna for its counters now and then (the tarpit view uses them)."""
+        while True:
+            if self._ssl is None:
+                self._ssl = client_ssl_context(self.src)
+            try:
+                async with session.get(f"{self.src.url}/v1/status", ssl=self._ssl,
+                                       headers=self._headers(),
+                                       timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                    resp.raise_for_status()
+                    status = await resp.json()
+                if isinstance(status, dict):
+                    self.sensor_status = status
+                    self.sensor_status_at = time.time()
+            except asyncio.CancelledError:
+                raise
+            except (aiohttp.ClientError, TimeoutError, OSError, ssl.SSLError, ValueError):
+                pass  # the stream reports connection problems; this is best effort
+            await asyncio.sleep(every_s)
 
     async def run(self, session: aiohttp.ClientSession) -> None:
         delay = 1.0

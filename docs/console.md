@@ -217,6 +217,25 @@ in order, which tends to identify one dictionary, and so one family of bots.
 Days are UTC. The current day is still being counted, and the memory is written once a minute,
 so "today" is a partial picture. `/api/changes?ago=1` returns the same for yesterday.
 
+## Tarpit
+
+The *Tarpit* tab answers one question: does the tarpit catch anything? Counting records
+misleads here. A scanner leaves one record for every port it touches, while a client held for
+an hour leaves only two. So the tab counts sources and seconds over the selected window:
+
+- **By port.** How many sources *knocked* (sent a SYN to the port), how many *came in*
+  (completed the connection and met the tarpit), and the median, 90th percentile and longest
+  stay. Most Internet scanning is discovery: a SYN, then a reset when the port answers. Only a
+  small share comes back to connect.
+- **How long connections stayed.** Short stays mean clients gave up, usually on a timeout while
+  waiting for a real banner. Stays of an hour mean the client never gave up.
+- **Why they left.** The client closed the connection, the time limit was reached, the client
+  stopped reading, or the antenna restarted.
+- **Not in the records.** Counters each antenna reports in `/v1/status`: connections refused
+  over the per-source or total limit, writes held back by the bandwidth cap, and seconds held
+  since it started. The console asks for them once a minute.
+- **Held the longest.** The sources that lost the most time; a click opens the profile.
+
 ## Query
 
 *Query* in the top bar runs SQL over the history (`console.db`) and the long memory
