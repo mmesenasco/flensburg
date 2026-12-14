@@ -22,7 +22,7 @@ import aiohttp
 from aiohttp import web
 
 from .. import __version__
-from .correlate import KINDS, Correlator
+from .correlate import KINDS, Correlator, Investigations
 from .filters import FilterError, Filters
 from .hub import Hub
 from .lookup import LookupError_, Lookups
@@ -119,6 +119,10 @@ class ConsoleWeb:
         app.router.add_get("/api/source/{ip}", self.source)
         app.router.add_get("/api/patterns", self.list_patterns)
         app.router.add_get("/api/patterns/{id}", self.pattern)
+        app.router.add_get("/api/patterns/{id}/timing", self.timing)
+        app.router.add_get("/api/compare/sources", self.compare_sources)
+        app.router.add_get("/api/compare/patterns", self.compare_patterns)
+        app.router.add_get("/api/network", self.network)
         app.router.add_get("/api/rdns/{ip}", self.rdns)
         app.router.add_get("/api/notes", self.list_notes)
         app.router.add_put("/api/notes/{target}", self.put_note)
@@ -407,6 +411,66 @@ class ConsoleWeb:
             for m in found["members"]:
                 m["days"] = days.get(m["ip"], 0)
         return web.json_response(found)
+
+    # -- comparing, networks, timing -------------------------------------------------------
+
+    def _investigations(self) -> Investigations:
+        return Investigations(self._need_correlator())
+
+    async def compare_sources(self, request: web.Request) -> web.Response:
+        a, b = request.query.get("a", ""), request.query.get("b", "")
+        result = self._investigations().compare_sources(a, b)
+        if result is None:
+            raise web.HTTPNotFound(text="both sources must be in the last hours")
+        if self.memory is not None:
+            ha = await asyncio.to_thread(self.memory.source_history, a)
+            hb = await asyncio.to_thread(self.memory.source_history, b)
+            days_a = {d["day"] for d in ha["days"]}
+            days_b = {d["day"] for d in hb["days"]}
+            result["same"]["days"] = sorted(days_a & days_b)
+            result["days"] = {"a": sorted(days_a), "b": sorted(days_b), "since": ha["since"]}
+        return web.json_response(result)
+
+    async def compare_patterns(self, request: web.Request) -> web.Response:
+        result = self._investigations().compare_patterns(
+            request.query.get("a", ""), request.query.get("b", ""), self._window(request))
+        if result is None:
+            raise web.HTTPNotFound(text="both patterns must be in the window")
+        return web.json_response(result)
+
+    async def network(self, request: web.Request) -> web.Response:
+        asn_text, net = request.query.get("asn"), request.query.get("net")
+        asn = None
+        if asn_text is not None:
+            asn_text = asn_text.lower().removeprefix("as")
+            if not asn_text.isdigit():
+                raise web.HTTPBadRequest(text="asn is a number")
+            asn = int(asn_text)
+        elif net is None:
+            raise web.HTTPBadRequest(text="give asn= or net=")
+        result = self._investigations().network(asn=asn, net=net)
+        if result is None:
+            raise web.HTTPBadRequest(text="not a network")
+        if self.memory is not None:
+            prefix = None
+            if net is not None:
+                try:
+                    n = ipaddress.ip_network(net, strict=False)
+                    if n.version == 4 and n.prefixlen == 24:
+                        prefix = str(n.network_address).rsplit(".", 1)[0]
+                except ValueError:
+                    pass
+            if asn is not None or prefix is not None:
+                result["days"] = await asyncio.to_thread(self.memory.network_history, asn,
+                                                         prefix)
+                result["since"] = self.memory.status()["since"]
+        return web.json_response(result)
+
+    async def timing(self, request: web.Request) -> web.Response:
+        result = self._investigations().timing(request.match_info["id"], self._window(request))
+        if result is None:
+            raise web.HTTPNotFound(text="no such pattern in this window")
+        return web.json_response(result)
 
     async def rdns(self, request: web.Request) -> web.Response:
         if self.lookups is None:

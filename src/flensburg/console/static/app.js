@@ -29,6 +29,8 @@
     unseenAlerts: 0,
     status: null,
     notes: {},           // "ip:<addr>" or "pattern:<id>" -> {label, note}
+    pinnedSource: null,
+    pinnedPattern: null,
   };
 
   /* ---------------------------------------------------------------- filters */
@@ -657,7 +659,7 @@
     }
     renderTop("top-ports", ports, (k) => setField("f-ports", k, true));
     renderTop("top-cc", cc, (k) => setField("f-cc", k.split(" ")[0], true));
-    renderTop("top-asn", asn, (k) => setField("f-asn", asnKey.get(k), true));
+    renderTop("top-asn", asn, (k) => openNetwork({ asn: asnKey.get(k) }));
     renderTop("top-src", src, (k) => setField("f-src", k, true), (k) => listed.has(k));
     renderTop("top-rs", rs, () => { $("f-research").value = "only"; filtersChanged(); });
     renderTop("top-proto", proto, (k) => setField("f-text", k.replace(/^decoy /, ""), false));
@@ -791,6 +793,19 @@
     $("profile-note").dataset.target = target;
   }
 
+  $("pin-source").addEventListener("click", () => {
+    state.pinnedSource = detailEvent.ip;
+    $("pin-source").textContent = "Pinned";
+    $("compare-source").hidden = true;
+  });
+  $("compare-source").addEventListener("click", () => compareSources(state.pinnedSource, detailEvent.ip));
+  $("open-asn").addEventListener("click", () => openNetwork({ asn: $("open-asn").dataset.asn }));
+  $("open-net24").addEventListener("click", () => {
+    const ip = detailEvent.ip;
+    const net = ip.includes(":") ? ip.split(":").slice(0, 3).join(":") + "::/48" : ip.split(".").slice(0, 3).join(".") + ".0/24";
+    openNetwork({ net });
+  });
+
   $("profile-note").addEventListener("submit", (ev) => {
     ev.preventDefault();
     saveNote(ev.target.dataset.target, $("profile-label").value.trim(), $("profile-text").value, $("profile-note-state"));
@@ -803,6 +818,11 @@
     }
     noteForm("ip:" + ip);
     $("profile-days-box").hidden = true;
+    const pinned = state.pinnedSource;
+    $("pin-source").textContent = pinned === ip ? "Pinned" : "Pin to compare";
+    $("compare-source").hidden = !pinned || pinned === ip;
+    $("compare-source").textContent = pinned ? `Compare with ${pinned}` : "";
+    $("open-asn").hidden = true;
     $("detail-title").textContent = ip;
     const badges = $("profile-badges");
     badges.replaceChildren(badge("loading…", "dim"));
@@ -844,7 +864,11 @@
     const g = last.g || {};
     const place = [g.city, g.country || p.country].filter(Boolean).join(", ");
     if (place) badges.append(badge(place));
-    if (g.asn || p.asn) badges.append(badge(`AS${g.asn || p.asn} ${g.org || p.org || ""}`.trim()));
+    if (g.asn || p.asn) {
+      badges.append(badge(`AS${g.asn || p.asn} ${g.org || p.org || ""}`.trim()));
+      $("open-asn").hidden = false;
+      $("open-asn").dataset.asn = g.asn || p.asn;
+    }
     const feeds = (p.listed && p.listed.length) ? p.listed : (last.i || []);
     if (feeds.length) badges.append(badge("listed: " + feeds.join(", "), "listed"));
     else badges.append(badge("not in IoC lists", "unlisted"));
@@ -941,6 +965,157 @@
     } catch (err) {
       note.textContent = "Lookup failed.";
     }
+  }
+
+  /* ---------------------------------------------------- compare / network */
+
+  function percent(v) { return v === null || v === undefined ? "–" : Math.round(v * 100) + "%"; }
+
+  function column(title, rows) {
+    const sec = document.createElement("section");
+    const h = document.createElement("h3");
+    h.textContent = title;
+    const dl = document.createElement("dl");
+    dl.className = "kv";
+    fillKv(dl, rows);
+    sec.append(h, dl);
+    return sec;
+  }
+
+  function profileRows(p, shared) {
+    const sharedPorts = new Set(shared.shared_ports || []);
+    const sharedPatterns = new Set((shared.shared_patterns || []).map((x) => x.id));
+    const rh = p.rhythm;
+    return [
+      ["Place", [p.country, p.cc].filter(Boolean).join(" ")],
+      ["Network", p.asn ? `AS${p.asn} ${p.org || ""}` : ""],
+      ["IoC lists", (p.listed || []).join(", ") || "none"],
+      ["Research", p.research],
+      ["Your label", labelOf(p.ip)],
+      ["First seen", new Date(p.first * 1000).toLocaleString([], { hour12: false })],
+      ["Last seen", new Date(p.last * 1000).toLocaleString([], { hour12: false })],
+      ["Records", `${p.n} (${Object.entries(p.kinds || {}).map(([k, v]) => `${k} ${v}`).join(" · ")})`],
+      ["Rhythm", rh ? `${rh.kind}, every ${duration(rh.median_s)}` : ""],
+      ["Port order", p.sweep],
+      ["Ports", (p.ports || []).slice(0, 20).map(([port]) => (sharedPorts.has(port) ? `[${port}]` : port)).join(" ")],
+      ["Patterns", (p.patterns || []).map((x) => `${sharedPatterns.has(x.id) ? "● " : "○ "}${KIND_LABELS[x.kind] || x.kind}: ${x.label}`).join("\n")],
+      ["Antennas", (p.antennas || []).join(", ")],
+    ];
+  }
+
+  async function compareSources(a, b) {
+    const r = await fetch(`/api/compare/sources?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+    if (!r.ok) { toast({ type: "info", title: "Cannot compare", detail: await r.text() }); return; }
+    const d = await r.json();
+    const same = d.same;
+    const sum = $("compare-summary");
+    sum.replaceChildren(
+      badge(`ports in common ${percent(same.ports)}`),
+      badge(`patterns in common ${percent(same.patterns)}`),
+      badge(same.tcp_fingerprint ? "same TCP fingerprint" : "different TCP fingerprint", same.tcp_fingerprint ? "match" : "dim"),
+      badge(same.network ? "same network" : "different network", same.network ? "match" : "dim"),
+      badge(same.country ? "same country" : "different country", same.country ? "" : "dim"),
+      badge(same.overlap_s ? `active together for ${duration(same.overlap_s)}` : "never active at the same time", same.overlap_s ? "" : "dim"));
+    if (same.days) sum.append(badge(`${same.days.length} day${same.days.length === 1 ? "" : "s"} seen both`));
+    const body = $("compare-body");
+    body.replaceChildren(column(d.a.ip, profileRows(d.a, same)), column(d.b.ip, profileRows(d.b, same)));
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "[port] and ● mark what the two share. Sharing a fingerprint, a payload and a port set at the same time is a strong hint of one tool, often one operator; sharing only a country or a network is not.";
+    body.append(note);
+    if ($("detail").open) $("detail").close();
+    $("compare").showModal();
+  }
+
+  async function comparePatterns(a, b) {
+    const r = await fetch(`/api/compare/patterns?a=${a}&b=${b}&w=${windowSeconds()}`);
+    if (!r.ok) { toast({ type: "info", title: "Cannot compare", detail: await r.text() }); return; }
+    const d = await r.json();
+    const same = d.same;
+    $("compare-summary").replaceChildren(
+      badge(`${same.members} sources in both (${percent(same.members_jaccard)})`, same.members ? "match" : "dim"),
+      badge(same.activity_correlation === null ? "activity: not enough data" : `activity moves together ${percent(same.activity_correlation)}`),
+      badge(same.countries.length ? `countries in common: ${same.countries.join(", ")}` : "no country in common", same.countries.length ? "" : "dim"));
+    const rows = (p) => [
+      ["Kind", KIND_LABELS[p.kind] || p.kind], ["Sources", p.sources], ["Records", p.records],
+      ["Countries", p.countries.map(([c, n]) => `${c} ${n}`).join(" · ")],
+      ["Networks", p.networks.map(([c, n]) => `${c} ${n}`).join(" · ")],
+      ["First", p.first ? new Date(p.first * 1000).toLocaleString([], { hour12: false }) : ""],
+      ["Last", p.last ? new Date(p.last * 1000).toLocaleString([], { hour12: false }) : ""],
+    ];
+    const body = $("compare-body");
+    body.replaceChildren(column(d.a.label, rows(d.a)), column(d.b.label, rows(d.b)));
+    if (same.shared_members.length) {
+      const h = document.createElement("h3");
+      h.textContent = "Sources in both";
+      const ol = document.createElement("ol");
+      ol.className = "tops";
+      ol.replaceChildren(...same.shared_members.slice(0, 60).map((ip) => li(ip, "", () => { $("compare").close(); openProfile(ip); })));
+      const sec = document.createElement("section");
+      sec.append(h, ol);
+      body.append(sec);
+    }
+    $("compare").showModal();
+  }
+
+  let networkMembers = [];
+  async function openNetwork(q) {
+    const params = new URLSearchParams(q);
+    const r = await fetch("/api/network?" + params);
+    if (!r.ok) { toast({ type: "info", title: "Network", detail: await r.text() }); return; }
+    const d = await r.json();
+    $("network-title").textContent = d.name;
+    networkMembers = d.members.map((m) => m.ip);
+    const b = $("network-badges");
+    b.replaceChildren(badge(`${d.sources} sources in the last hours`));
+    if (d.sources) {
+      b.append(badge(`${d.records.toLocaleString()} records`));
+      if (d.listed) b.append(badge(`${d.listed} listed`, "listed"));
+      if (d.research) b.append(badge(`${d.research} research scanners`, "research"));
+      if (d.countries.length) b.append(badge(d.countries.map(([c, n]) => `${c} ${n}`).join(" · ")));
+    }
+    const hours = $("network-hours");
+    drawActivity(hours, d.hours && d.hours.length ? d.hours : [[Math.floor(Date.now() / 1000), 0]], 3600);
+    $("network-days-box").hidden = !(d.days && d.days.length);
+    if (d.days && d.days.length) drawDays($("network-days"), d.days, d.since, null);
+    $("network-ports").replaceChildren(...(d.ports || []).map(([p, n]) => li(String(p), n)));
+    $("network-subnets").replaceChildren(...(d.subnets || []).map(([net, n]) => li(net, n, () => openNetwork({ net }))));
+    $("network-patterns").replaceChildren(...(d.patterns || []).map((p) =>
+      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, p.sources, () => { $("network").close(); showPattern(p.kind, p.id); })));
+    $("network-members").replaceChildren(...(d.members || []).slice(0, 60).map((m) =>
+      li(`${m.ip} ${m.cc || ""}${m.listed.length ? " · listed" : ""}${labelOf(m.ip) ? " · " + labelOf(m.ip) : ""}`, m.n,
+         () => { $("network").close(); openProfile(m.ip); }, m.listed.length ? "listed" : "")));
+    if ($("detail").open) $("detail").close();
+    if (!$("network").open) $("network").showModal();
+  }
+  $("network-show").addEventListener("click", () => {
+    $("f-src").value = networkMembers.slice(0, 500).join(", ");
+    filtersChanged();
+    $("network").close();
+  });
+
+  function drawTiming(canvas, d) {
+    canvas.width = Math.max(200, canvas.clientWidth);
+    const rowH = 8;
+    canvas.height = Math.max(20, d.members.length * rowH + 14);
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#14181c";
+    ctx.fillRect(0, 0, w, h);
+    const t0 = d.from, t1 = d.to;
+    d.members.forEach((m, i) => {
+      ctx.fillStyle = i % 2 ? "#181d22" : "#14181c";
+      ctx.fillRect(0, i * rowH, w, rowH);
+      ctx.fillStyle = m.listed ? COLORS.listed : COLORS.unlisted;
+      for (const t of m.times) {
+        const x = (t - t0) / (t1 - t0 + 1) * w;
+        ctx.fillRect(x, i * rowH + 1, 2, rowH - 2);
+      }
+    });
+    ctx.fillStyle = COLORS.text;
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillText(new Date(t0 * 1000).toLocaleTimeString([], { hour12: false }), 2, h - 2);
+    ctx.fillText("now", w - 24, h - 2);
   }
 
   /* ------------------------------------------------------------- patterns */
@@ -1044,6 +1219,36 @@
       catch (err) { toast({ type: "info", title: "Address list URL", detail: url }); }
     });
     actions.append(copy);
+    const pin = document.createElement("button");
+    pin.className = "btn";
+    pin.textContent = state.pinnedPattern === id ? "Pinned" : "Pin to compare";
+    pin.addEventListener("click", (ev) => { ev.stopPropagation(); state.pinnedPattern = id; pin.textContent = "Pinned"; });
+    actions.append(pin);
+    if (state.pinnedPattern && state.pinnedPattern !== id) {
+      const cmp = document.createElement("button");
+      cmp.className = "btn";
+      cmp.textContent = "Compare with pinned";
+      cmp.addEventListener("click", (ev) => { ev.stopPropagation(); comparePatterns(state.pinnedPattern, id); });
+      actions.append(cmp);
+    }
+    const timing = document.createElement("button");
+    timing.className = "btn";
+    timing.textContent = "Timing of members";
+    timing.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const r = await fetch(`/api/patterns/${id}/timing?w=${windowSeconds()}`);
+      if (!r.ok) return;
+      const t = await r.json();
+      const holder = document.createElement("div");
+      const note = Object.assign(document.createElement("p"), { className: "meta" });
+      note.textContent = `${t.members.length} busiest members, one row each, a tick per record. ${t.shape ? "They " + t.shape + "." : ""}`;
+      const canvas = Object.assign(document.createElement("canvas"), { className: "timing" });
+      holder.append(note, canvas);
+      timing.remove();
+      actions.after(holder);
+      requestAnimationFrame(() => drawTiming(canvas, t));
+    });
+    actions.append(timing);
     const hist = p.history;
     if (hist && hist.days.length) {
       box.append(Object.assign(document.createElement("p"), { className: "meta", textContent: "Sources per day" }));

@@ -446,3 +446,176 @@ class Correlator:
     def status(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "sources": len(self.sources),
                 "patterns": len(self.patterns), "max_sources": self.max_sources}
+
+
+# -- comparing, networks and timing -------------------------------------------------------------
+
+def jaccard(a: set, b: set) -> float | None:
+    if not a and not b:
+        return None
+    return round(len(a & b) / len(a | b), 2)
+
+
+def pearson(xs: list[float], ys: list[float]) -> float | None:
+    if len(xs) < 3 or len(set(xs)) < 2 or len(set(ys)) < 2:
+        return None
+    return round(statistics.correlation(xs, ys), 2)
+
+
+class Investigations:
+    """Questions that look at several sources or patterns at once."""
+
+    def __init__(self, corr: Correlator) -> None:
+        self.corr = corr
+
+    def _fingerprints(self, s: Source) -> set[str]:
+        return {pid for pid in s.patterns
+                if (p := self.corr.patterns.get(pid)) is not None and p.kind == "tcp"}
+
+    def compare_sources(self, a: str, b: str) -> dict[str, Any] | None:
+        sa, sb = self.corr.sources.get(a), self.corr.sources.get(b)
+        if sa is None or sb is None:
+            return None
+        pa, pb = set(sa.patterns), set(sb.patterns)
+        label = {pid: (p.kind, p.label) for pid in pa | pb
+                 if (p := self.corr.patterns.get(pid)) is not None}
+        shared = [{"id": pid, "kind": label[pid][0], "label": label[pid][1]}
+                  for pid in pa & pb if pid in label]
+        fa, fb = self._fingerprints(sa), self._fingerprints(sb)
+        overlap = max(0.0, min(sa.last, sb.last) - max(sa.first, sb.first))
+        return {
+            "a": self.corr.profile(a), "b": self.corr.profile(b),
+            "same": {
+                "ports": jaccard(set(sa.ports), set(sb.ports)),
+                "shared_ports": sorted(set(sa.ports) & set(sb.ports))[:64],
+                "patterns": jaccard(pa, pb),
+                "shared_patterns": shared,
+                "tcp_fingerprint": bool(fa & fb),
+                "network": bool(sa.asn and sa.asn == sb.asn),
+                "country": bool(sa.cc and sa.cc == sb.cc),
+                "antennas": sorted(sa.antennas & sb.antennas),
+                "overlap_s": round(overlap, 1),
+            },
+        }
+
+    def compare_patterns(self, a: str, b: str, window_s: float,
+                         now: float | None = None) -> dict[str, Any] | None:
+        now = time.time() if now is None else now
+        pa = self.corr.pattern(a, window_s, now, limit=100_000)
+        pb = self.corr.pattern(b, window_s, now, limit=100_000)
+        if pa is None or pb is None:
+            return None
+        ma = {m["ip"] for m in pa["members"]}
+        mb = {m["ip"] for m in pb["members"]}
+        both = sorted(ma & mb)
+        activity = None
+        oa, ob = self.corr.patterns.get(a), self.corr.patterns.get(b)
+        if oa is not None and ob is not None:
+            buckets = sorted(set(oa.buckets) | set(ob.buckets))
+            activity = pearson([oa.buckets.get(k, 0) for k in buckets],
+                               [ob.buckets.get(k, 0) for k in buckets])
+        ca = {c for c, _ in pa["countries"]}
+        cb = {c for c, _ in pb["countries"]}
+        for p in (pa, pb):
+            p["members"] = p["members"][:50]
+        return {"a": pa, "b": pb,
+                "same": {"members": len(both), "members_jaccard": jaccard(ma, mb),
+                         "shared_members": both[:200], "activity_correlation": activity,
+                         "countries": sorted(ca & cb)}}
+
+    def network(self, asn: int | None = None, net: str | None = None) -> dict[str, Any] | None:
+        if net is not None:
+            try:
+                network = ipaddress.ip_network(net, strict=False)
+            except ValueError:
+                return None
+
+            def inside(s: Source) -> bool:
+                try:
+                    return ipaddress.ip_address(s.ip) in network
+                except ValueError:
+                    return False
+            members = [s for s in self.corr.sources.values() if inside(s)]
+            name = str(network)
+        elif asn is not None:
+            members = [s for s in self.corr.sources.values() if s.asn == asn]
+            org = next((s.org for s in members if s.org), "")
+            name = f"AS{asn} {org or ''}".strip()
+        else:
+            return None
+        if not members:
+            return {"name": name, "sources": 0, "members": []}
+        ports: Counter = Counter()
+        kinds: Counter = Counter()
+        patterns: Counter = Counter()
+        hours: Counter = Counter()
+        subnets: Counter = Counter()
+        for s in members:
+            ports.update(dict(s.ports))
+            kinds.update(dict(s.kinds))
+            patterns.update(s.patterns)
+            for t in s.times:
+                hours[int(t // 3600)] += 1
+            try:
+                prefix = 24 if ipaddress.ip_address(s.ip).version == 4 else 48
+                subnets[str(ipaddress.ip_network(f"{s.ip}/{prefix}", strict=False))] += 1
+            except ValueError:
+                pass
+        top_patterns = []
+        for pid, n in patterns.most_common(12):
+            p = self.corr.patterns.get(pid)
+            if p is not None:
+                top_patterns.append({"id": pid, "kind": p.kind, "label": p.label, "sources": n})
+        members.sort(key=lambda s: -s.n)
+        return {
+            **Correlator._summary(members), "name": name, "asn": asn, "net": net,
+            "records": sum(s.n for s in members),
+            "kinds": dict(kinds), "ports": [[p, c] for p, c in ports.most_common(20)],
+            "patterns": top_patterns,
+            "subnets": [[k, v] for k, v in subnets.most_common(20)],
+            "hours": [[h * 3600, n] for h, n in sorted(hours.items())],
+            "members": [Correlator._brief(s) for s in members[:200]],
+        }
+
+    def timing(self, pid: str, window_s: float, now: float | None = None,
+               rows: int = 40) -> dict[str, Any] | None:
+        """When each of the busiest members of a pattern was active, for a grid."""
+        now = time.time() if now is None else now
+        found = self.corr.pattern(pid, window_s, now, limit=100_000)
+        if found is None:
+            return None
+        cutoff = now - window_s if window_s else 0.0
+        members = []
+        starts = []
+        for m in found["members"][:rows]:
+            s = self.corr.sources.get(m["ip"])
+            if s is None:
+                continue
+            times = [round(t, 1) for t in s.times if t >= cutoff]
+            if not times:
+                continue
+            members.append({"ip": s.ip, "cc": s.cc, "n": s.n, "times": times,
+                            "listed": bool(s.feeds)})
+            starts.append(min(times))
+        spread = None
+        if len(starts) >= 2:
+            starts.sort()
+            spread = round(statistics.median(b - a for a, b in
+                                             zip(starts, starts[1:], strict=False)), 1)
+        span = (max(starts) - min(starts)) if starts else None
+        if span is None:
+            shape = None
+        elif len(starts) >= 3 and span <= 600:
+            shape = "started together (within ten minutes)"
+        elif spread is not None and spread > 0 and len(starts) >= 4 and \
+                statistics.pstdev([b - a for a, b in zip(starts, starts[1:], strict=False)]) \
+                < 0.3 * spread:
+            shape = "started one after another at a steady pace"
+        else:
+            shape = "started independently"
+        first = min((min(m["times"]) for m in members), default=now)
+        # Draw from the first record shown, not from the start of the window.
+        start = max(cutoff, first - max(30.0, (now - first) * 0.02))
+        return {"id": pid, "label": found["label"], "kind": found["kind"],
+                "from": start, "to": now, "members": members, "start_span_s": span,
+                "shape": shape}
