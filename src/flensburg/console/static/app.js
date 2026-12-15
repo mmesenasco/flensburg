@@ -1102,7 +1102,7 @@
       case "group": return `shares a distinctive pattern with ${v} sources`;
       case "tool": return `tool: ${v}`;
       case "held": return `stayed ${fmtHeld(+v)} in the tarpit`;
-      case "again": return `back in the tarpit for the ${v}th time this hour`;
+      case "again": return `back in the tarpit ${v} times this hour`;
       case "family": return `bot family: ${(FAMILY_NAMES[v] || v)}`;
       case "watched": return "a watched address";
       case "noise": return "declared research scanner";
@@ -2011,7 +2011,7 @@
       ["Last seen", p.last ? new Date(p.last * 1000).toLocaleString([], { hour12: false }) : ""],
       ["Active for", p.first && p.last ? duration(p.last - p.first) : ""],
       ["Records", p.n !== undefined ? `${p.n.toLocaleString()} (${kinds})` : String(records.length)],
-      ["Connections", p.connections ? `${p.connections.toLocaleString()} (records of the same connection counted once; SYNs not included)` : ""],
+      ["Connections", p.connections ? `${p.connections.toLocaleString()} (completed connections: a tarpit's enter and exit count as one; SYNs and repeats are not connections)` : ""],
       ["Client says", (p.clients || []).map(([k, n]) => `${k}${n > 1 ? " ×" + n : ""}`).join("\n")],
       ["Rhythm", rh ? `${rh.kind}, about every ${duration(rh.median_s)}` : ""],
       ["Port order", p.sweep || ""],
@@ -4147,8 +4147,9 @@
       item.append(Object.assign(document.createElement("code"), { textContent: h }), Object.assign(document.createElement("span"), { className: "n" }));
       return item;
     }));
-    $("actor-creds-box").hidden = !d.credentials.length;
-    $("actor-creds-n").textContent = d.credentials_total > d.credentials.length ? `the 30 most tried of ${d.credentials_total}` : "";
+    $("actor-creds-box").hidden = !d.credentials.length && !d.credentials_unknown;
+    const unknown = d.credentials_unknown ? `${d.credentials_unknown.toLocaleString()} with a password the decoy could not read` : "";
+    $("actor-creds-n").textContent = [d.credentials_total > d.credentials.length ? `the 30 most tried of ${d.credentials_total}` : "", unknown].filter(Boolean).join(" · ");
     $("actor-creds").replaceChildren(...d.credentials.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
     $("actor-ports").replaceChildren(...d.ports.slice(0, 20).map(([p, n]) => li(String(p), n)));
     $("actor-members").replaceChildren(...d.members.map((m) => {
@@ -4419,6 +4420,7 @@
       behaviour: { kinds: d.kinds, tags: d.tags.map((t) => ({ tag: t.tag, about: t.about, addresses: t.members })),
         exploits: d.exploits, shell_commands: d.commands, servers_named: d.hosts,
         logins: d.credentials.slice(0, 20).map(([u, , n]) => ({ user: u, tries: n })),
+        logins_with_unreadable_password: d.credentials_unknown || undefined,
         ports: d.ports.slice(0, 20), shared_patterns: d.patterns.filter((p) => !p.common).slice(0, 15).map((p) => `${p.kind}: ${p.label} (${p.members} of these addresses, ${p.sources} sources in all)`) },
       infrastructure: { countries: d.countries, networks: d.networks.map(([a, o, n]) => `AS${a} ${o} (${n})`),
         addresses: d.members.slice(0, 60).map((m) => ({ ip: m.ip, cc: m.cc, asn: m.asn, org: m.org, verdict: m.verdict, records: m.n, days_seen: m.days, ioc_lists: m.listed, research: m.research })) },

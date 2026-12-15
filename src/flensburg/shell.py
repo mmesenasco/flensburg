@@ -59,7 +59,20 @@ HOST_TOKEN = re.compile(r"(?<![\w.-])((?:\d{1,3}\.){3}\d{1,3})(?::\d{1,5})?\b")
 SEPARATED = re.compile(r"\s*(;|&&|\|\||\||\n)\s*")
 SEPARATORS = frozenset({";", "&&", "||", "|", "\n"})
 STDERR_NULL = re.compile(r"2>\s*/dev/null|&>\s*/dev/null|>\s*/dev/null\s+2>&1")
+REQUEST_LINE = re.compile(r"(?:GET|POST|HEAD|OPTIONS|PUT|DELETE|CONNECT|PATCH) \S+ HTTP/\d")
 STDERR_APPLETS = frozenset({"wget", "tftp", "ftpget", "curl"})  # their progress is on stderr
+USAGE = {
+    "wget": ("BusyBox v{v} multi-call binary.\r\n\r\n"
+             "Usage: wget [-c|--continue] [-s|--spider] [-q|--quiet] [-O|--output-document FILE]"
+             "\r\n\t[--header 'header: value'] [-Y|--proxy on/off] [-P DIR]\r\n"
+             "\t[-U|--user-agent AGENT] [-T SEC] URL...\r\n\r\n"
+             "Retrieve files via HTTP or FTP\r\n"),
+    "tftp": ("BusyBox v{v} multi-call binary.\r\n\r\n"
+             "Usage: tftp [OPTIONS] HOST [PORT]\r\n\r\n"
+             "Transfer a file from/to tftp server\r\n\r\n"
+             "\t-l FILE\tLocal FILE\r\n\t-r FILE\tRemote FILE\r\n"
+             "\t-g\tGet file\r\n\t-p\tPut file\r\n\t-b SIZE\tTransfer blocks of SIZE octets\r\n"),
+}
 # What a failed command says (the shell has no real exit codes).
 FAILED = re.compile(rb"not found|can't open|No such file|Permission denied|can't create|"
                     rb"Connection refused|bad address|Usage:")
@@ -300,6 +313,11 @@ class Session:
             return b""
         if name == "pwd":
             return f"{self.cwd}\r\n".encode()
+        if name in ("wget", "tftp") and len(argv) == 1:
+            # Called bare, as loaders do to see whether the applet exists: a real BusyBox
+            # prints its usage (on stderr). An empty answer looks like a broken device, and
+            # some bots stop there.
+            return USAGE[name].format(v=self.cfg.busybox_version).encode()
         if name in ("wget", "curl", "tftp", "ftpget", "tftpd"):
             self.note_download(command)
             url = URL.search(command)
@@ -521,6 +539,12 @@ class Shells:
             for attempt in range(3):
                 user = await self._readline(reader, state, deadline)
                 if user is None:
+                    break
+                if REQUEST_LINE.match(user.strip()):
+                    # An HTTP request (often a proxy test, CONNECT host:443) sent to Telnet:
+                    # not a login. Keep it as data and hang up, as a Telnet daemon would
+                    # after a garbled login.
+                    ended = "http"
                     break
                 writer.write(b"Password: ")
                 await writer.drain()

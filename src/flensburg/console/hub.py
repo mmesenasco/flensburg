@@ -27,6 +27,7 @@ from .intel import (
     match_exploits,
     payload_text,
     port_mismatch,
+    session_probe,
 )
 from .interest import assess
 from .ioc import IocStore
@@ -278,6 +279,10 @@ class Hub:
                     proto = mm.split("@")[0]
                     sig = BY_ID.get(f"wrong-port-{proto}") or BY_ID["wrong-port-other"]
                     sigs = [*sigs, sig]
+            if event["k"] == "session":
+                probe = session_probe(event["d"])
+                if probe and probe in BY_ID:
+                    sigs = [*sigs, BY_ID[probe]]
             if event["k"] == "decoy":
                 probe = decoy_probe(event["d"])
                 if probe and probe in BY_ID:
