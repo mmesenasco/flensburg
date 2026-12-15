@@ -145,7 +145,7 @@ table inet flensburg_quiet {
   chain input {
     type filter hook input priority 0; policy accept;
     ct state established,related accept
-    udp dport != 8843 drop        # nothing listens on UDP
+    meta l4proto udp drop         # nothing listens on UDP; replies to this host pass above
     icmp type echo-request drop
     icmpv6 type echo-request drop
   }
