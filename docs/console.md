@@ -27,9 +27,21 @@ antenna (VPS or DMZ) ── /v1/stream ──► console ── browser
   in the system, arcs are drawn still and fade.
 - **Day and night.** The night side of the Earth is shaded, updated every five minutes: scans
   that follow office hours or a botnet that wakes at night show up against it.
-- **Spectrum and waterfall.** Destination ports across, time downwards (one row every 2 seconds).
-  Low ports get more room: 0–1023 take 45% of the width, 1024–9999 30%, the rest 25%. Click to
-  filter on the ports around the pointer.
+- **Spectrum and waterfall.** Destination ports across, time downwards. Low ports get more
+  room: 0–1023 take 45% of the width, 1024–9999 30%, the rest 25%. Like on a radio receiver:
+  - **zoom** on ports with the mouse wheel (around the pointer), the + and − buttons, or the
+    *well-known*, *registered* and *high* presets; **drag** across the spectrum (or Shift+drag
+    anywhere) to zoom on a range; **drag** a zoomed waterfall to move along; **double click**
+    or *all* for every port. Zoomed in, each port gets its own width and the scale shows round
+    numbers and the well-known ports in view;
+  - **row length**: 1 s, 2 s (default), 10 s, 30 s or 1 min per waterfall row (*row*, or
+    Ctrl + wheel), so the waterfall covers from under three minutes to over an hour; the choice
+    is remembered in the browser;
+  - **hover** shows the ports under the pointer (with the service name of well-known ones), and
+    on the waterfall the time of the row and its records;
+  - **click** opens what is there: records, sources and kinds of that column (and that row, on
+    the waterfall), the busiest ports and sources (click one to open it), and buttons to filter
+    on those ports or zoom around them. Escape closes it.
 - **Live list**, newest first, with the antenna's colour on each line and a detail view of every
   record: full `detail`, place, network, IoC lists and score, research scanner, and what Shodan
   InternetDB knows about the source (open ports, tags, known vulnerabilities), looked up only
