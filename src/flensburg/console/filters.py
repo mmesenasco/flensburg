@@ -11,7 +11,7 @@ import json
 import re
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -304,6 +304,28 @@ class Filters:
         if not self.per_source:
             return list(kept)
         return [e for e in kept if self._keep(e["ip"], seen, counts)]
+
+    def stream(self, batches: Callable[[], Iterable[list[str]]],
+               now: float | None = None) -> Iterator[dict]:
+        """Every matching record, oldest first, without holding them in memory.
+
+        Filters on whole sources (seen by several antennas, record counts, verdict, tag) need
+        to know a source's other records first: then the history is read twice, the first
+        time only to count.
+        """
+        if not self.per_source:
+            yield from self.iter_matching(batches(), now)
+            return
+        seen: dict[str, set] = {}
+        counts: dict[str, int] = {}
+        for e in self.iter_matching(batches(), now):
+            if self.multi:
+                seen.setdefault(e["ip"], set()).add(e["a"])
+            if self.min_n or self.max_n:
+                counts[e["ip"]] = counts.get(e["ip"], 0) + 1
+        for e in self.iter_matching(batches(), now):
+            if self._keep(e["ip"], seen, counts):
+                yield e
 
     def _keep(self, ip: str, seen: dict[str, set], counts: dict[str, int]) -> bool:
         if self.multi and len(seen.get(ip, ())) < 2:

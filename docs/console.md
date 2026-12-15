@@ -612,8 +612,12 @@ up to 60 000.
 
 ## Exports and address lists
 
-*Export* gives the records that match the current filters as CSV or JSON (at most 100 000),
-or the list of their source addresses, one per line, most active first:
+*Export* gives every record that matches the current filters as CSV, JSON or JSON Lines (one
+record per line, the easiest for `jq`, pandas or DuckDB), or the list of their source addresses,
+one per line, most active first. Records are streamed, compressed on the way when the browser
+accepts it: there is no limit on how many, and the console never holds them all in memory.
+Filters on whole sources (seen by several antennas, record counts, verdict, tag) read the history
+twice, so those exports take longer.
 
 ```
 /api/export/ips.txt?ioc=yes&w=86400          # the filters, as in the page address
@@ -626,8 +630,9 @@ firewall cannot log in: set `web.export_token_file` to a file with a long random
 least 32 characters) and add `&token=<token>` to the URL. The token opens the address list and
 nothing else. *Copy address list URL* copies the URL of the current view or filters.
 
-Exports read the history, so they cover up to `history.hours` (24 by default), not only what
-the page holds.
+Exports read the history, so they cover up to `history.hours` (24 by default, up to 720), not
+only what the page holds. A longer history needs more disk: at a few records a second, count
+roughly 150–200 MB a day, and raise `history.max_mb` to match.
 
 ## Alerts
 

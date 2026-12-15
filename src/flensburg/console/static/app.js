@@ -3402,6 +3402,7 @@
     const q = exportQuery().toString();
     $("export-csv").href = "/api/export/events.csv?" + q;
     $("export-json").href = "/api/export/events.json?" + q;
+    $("export-jsonl").href = "/api/export/events.jsonl?" + q;
     $("export-ips").href = "/api/export/ips.txt?" + q;
   }
 
