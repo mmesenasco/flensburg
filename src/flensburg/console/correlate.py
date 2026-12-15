@@ -29,9 +29,12 @@ from .dissect import source_port_habit
 from .intel import BY_ID
 from .tags import describe, verdict
 
-KINDS = ("tcp", "http", "tls", "exploit", "host", "cred", "wordlist", "commands", "payload",
-         "decoy", "ports")
+KINDS = ("tcp", "http", "tls", "client", "exploit", "host", "cred", "wordlist", "commands",
+         "payload", "decoy", "ports")
+CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
+                              "tarpit_exit"})
 KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS client (JA4)",
+              "client": "Client says",
               "commands": "Shell commands",
               "exploit": "Known exploit",
               "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
@@ -181,7 +184,7 @@ class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
-                 "hops", "sports", "tags")
+                 "hops", "sports", "tags", "conns", "clients")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -206,6 +209,8 @@ class Source:
         self.hops: Counter = Counter()
         self.sports: deque[int] = deque(maxlen=TIMES)
         self.tags: Counter = Counter()
+        self.conns = 0
+        self.clients: dict[str, int] = {}
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -311,6 +316,8 @@ class Correlator:
             return joined
         s.n += 1
         s.kinds[kind] += 1
+        if kind in CONNECTION_KINDS and not e.get("rep"):
+            s.conns += 1
         for tag in e.get("tg") or ():
             if tag in s.tags or len(s.tags) < 64:
                 s.tags[tag] += 1
@@ -358,6 +365,11 @@ class Correlator:
                 joined.append(self._join(s, "host", host, label, t))
             for service, user, password in e.get("cr") or ():
                 joined.extend(self._credential(s, service, user, password, t))
+            for proto, label in e.get("ci") or ():
+                key = f"{proto}: {label}"[:160]
+                if key in s.clients or len(s.clients) < 16:
+                    s.clients[key] = s.clients.get(key, 0) + 1
+                joined.append(self._join(s, "client", key, key, t))
         elif kind == "tarpit_exit":
             held = detail.get("duration_s")
             if isinstance(held, int | float):
@@ -630,6 +642,8 @@ class Correlator:
             **self._brief(s),
             "country": s.country,
             "kinds": dict(s.kinds),
+            "connections": s.conns,
+            "clients": [[k, n] for k, n in s.clients.items()],
             "ports": [[p, c] for p, c in s.ports.most_common()],
             "ports_other": s.ports_other,
             "antennas": sorted(s.antennas),

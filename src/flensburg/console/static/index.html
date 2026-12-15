@@ -85,7 +85,9 @@
       </select>
     </fieldset>
 
-    <fieldset><legend>Record kinds</legend><div id="f-kinds" class="checks"></div></fieldset>
+    <fieldset><legend>Record kinds</legend><div id="f-kinds" class="checks"></div>
+      <label class="inline" title="Decoys write a line for each step of a login, tarpits one when a client comes and one when it goes: show only the first line of each connection"><input id="f-conn" type="checkbox"> One line per connection</label>
+    </fieldset>
 
     <fieldset><legend>Transport</legend><div id="f-proto" class="checks"></div></fieldset>
 
@@ -239,6 +241,7 @@
       <div class="seg" role="group" aria-label="Kind of pattern">
         <button data-kind="payload" aria-pressed="false">Payload</button>
         <button data-kind="decoy" aria-pressed="false">Decoy</button>
+        <button data-kind="client" aria-pressed="false" title="What clients say about themselves: RDP cookie, MSSQL application">Client</button>
         <button data-kind="ports" aria-pressed="false">Port set</button>
       </div>
       <div class="seg" role="group" aria-label="Kind of pattern">

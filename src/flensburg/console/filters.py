@@ -102,6 +102,8 @@ class Filters:
     # Antennas that saw each source in the window, filled while records are read.
     seen_by: dict[str, set] = field(default_factory=dict)
     # Verdict ("malicious", "suspicious", "benign", "unknown") and tag of whole sources.
+    # Only the first record of each connection (records of the same one carry "rep").
+    one_line: bool = False
     verdict: str | None = None
     tag: str | None = None
     # Tags of each source over the whole window, filled while records are read.
@@ -158,6 +160,7 @@ class Filters:
         elif text:
             f.text = text.lower()
         f.data = q.get("data") == "1"
+        f.one_line = q.get("conn") == "1"
         f.research = q.get("rs", "show")
         if f.research not in ("show", "hide", "only"):
             raise FilterError("rs is show, hide or only")
@@ -202,6 +205,8 @@ class Filters:
         if self.antennas is not None and e.get("a") not in self.antennas:
             return False
         if e.get("k") not in self.kinds or (e.get("p") or "tcp") not in self.protos:
+            return False
+        if self.one_line and e.get("rep"):
             return False
         listed = bool(e.get("i"))
         if self.ioc == "yes" and not listed or self.ioc == "no" and listed:

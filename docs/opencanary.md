@@ -31,6 +31,22 @@ Redis, an HTTP login page), flensburg relies on [OpenCanary](https://github.com/
   than `opencanary.stale_after_s` (1 hour). On a public address a silent decoy usually means
   OpenCanary is down.
 
+## Changes to OpenCanary in the image
+
+The image applies a few small edits to OpenCanary 0.9.10 when it is built
+(`opencanary/patch.py`; the build fails if OpenCanary changes and an edit no longer applies):
+
+- **MSSQL:** the password of a SQL login is decoded again (on Python 3 the original code lost
+  it silently). The login packet's client library, application and host names were already
+  logged; the console shows them as what the client says about itself.
+- **RDP:** besides the `mstshash` cookie (`USERNAME`), the protocols the client requests
+  (`RDP_PROTOCOLS`: standard RDP, TLS, CredSSP…) and a load-balancer routing token
+  (`RDP_ROUTING_TOKEN`) when there is one.
+- **MySQL:** the challenge the decoy sent (`SALT`), so that a response can be checked offline.
+- **VNC:** the protocol version the client asked for (`VNC Client Version`).
+
+The edits stay under OpenCanary's BSD-3-Clause licence.
+
 ## Container privileges
 
 Like flensburg, the OpenCanary container runs as root with every capability dropped except

@@ -69,6 +69,29 @@ four level 2, five or more level 3. The levels are a reading aid, not a verdict.
 - The **Highlights** tab lists only the records at or above a chosen level, newest first, each
   with a sentence of reasons. Click one to open the source.
 
+## Reading decoy records right
+
+Decoys log what a client sends where they expect a user name and a password. The console reads
+those fields before counting them as logins:
+
+- **Telnet negotiation** a client sends before typing (`IAC DO ECHO`…) is removed, so
+  `\xfe\x01root` and `root` are one user name.
+- **Probes for another service** are not logins: an HTTP request, a TLS or SSH greeting, an RPC
+  portmapper call, an RDP or SMB request, a SOCKS proxy test, `DmdT…`, `Hello, world` or other
+  binary data sent to a decoy become a probe (`probe:wrong-port-http`, `probe:open-proxy`…).
+- **RDP** sends no user name before the encrypted part: what OpenCanary logs is the `mstshash`
+  cookie of the connection request, which Microsoft's client cuts at 9 characters
+  (`Administr`). It shows as what the client says about itself, with the protocols it requests,
+  and makes *Client* patterns, not logins. The same goes for the client library, application
+  and host names of an MSSQL login.
+- **Missing values** stay missing: an MSSQL Windows login, which sends no user name, is not
+  counted as an empty one.
+- **Connections, not lines.** A decoy writes a line for each step of a login and a tarpit one
+  when a client comes and one when it goes. Records after the first one of a connection (same
+  antenna, source address and port, destination port, within ten minutes) carry `rep`; a
+  profile counts *connections* beside records, and *One line per connection* in Record kinds
+  hides the repeats (also in exports).
+
 ## Investigating
 
 The console keeps, for the last `history.hours`, what every source did and which sources behave
@@ -659,6 +682,10 @@ and the alert notices, full screen. Escape leaves it. Filters still apply: open
 `/?wall#rs=hide&w=3600` to show the last hour without research scanners.
 
 ## Enrichment
+
+**Network owners DB-IP does not know.** For IPv4 addresses missing from DB-IP's ASN data, the
+console asks a second table, from [iptoasn.com](https://iptoasn.com) (public domain, PDDL 1.0),
+downloaded once a week (about 7 MB; `geo.asn_fallback: false` turns it off).
 
 **Geolocation.** By default the console downloads the free DB-IP Lite city and ASN databases
 (CC BY 4.0) at start and refreshes them monthly; the map shows the required attribution. To use

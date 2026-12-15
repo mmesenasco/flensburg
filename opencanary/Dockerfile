@@ -14,7 +14,9 @@ LABEL org.opencontainers.image.title="flensburg-opencanary" \
       org.opencontainers.image.source="https://github.com/mmesenasco/flensburg" \
       org.opencontainers.image.licenses="BSD-3-Clause"
 COPY --from=build /wheels /wheels
+COPY patch.py /tmp/patch.py
 RUN pip install --no-cache-dir --no-index --find-links /wheels opencanary && rm -rf /wheels \
+    && python /tmp/patch.py && rm /tmp/patch.py \
     && mkdir -p /var/log/opencanary /etc/opencanaryd && chmod 700 /var/log/opencanary
 # Twisted writes nothing to the working directory with --pidfile=, but keep it on a tmpfs.
 WORKDIR /tmp

@@ -6,7 +6,7 @@ import asyncio
 import itertools
 import json
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -16,7 +16,15 @@ from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
 from .families import match as families
 from .geo import Geo
-from .intel import credentials, indicators, match_exploits, payload_text
+from .intel import (
+    BY_ID,
+    client_identity,
+    credentials,
+    decoy_probe,
+    indicators,
+    match_exploits,
+    payload_text,
+)
 from .interest import assess
 from .ioc import IocStore
 from .memory import LongMemory
@@ -25,6 +33,12 @@ from .passwords import targeted
 from .scanners import ResearchScanners
 from .store import Store
 from .tags import event_tags
+
+# Records that belong to a connection (a SYN only knocks).
+CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
+                              "tarpit_exit"})
+CONNECTION_S = 600
+MAX_CONNECTIONS = 50_000
 
 QUEUE_MAX = 20_000
 
@@ -90,6 +104,7 @@ class Hub:
         self.kev: Any = None  # the CISA catalogue, set by the app
         self.targeted_seen: set[tuple[str, str]] = set()
         self.tarpit_visits: dict[str, list[float]] = {}
+        self.connections: OrderedDict[tuple, float] = OrderedDict()
         self.practice: Any = None  # set by the app
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
@@ -138,6 +153,8 @@ class Hub:
             event["sp"] = rec["src_port"]
         if "dst_port" in rec:
             event["dp"] = rec["dst_port"]
+        if event["k"] in CONNECTION_KINDS and "sp" in event and self._repeat(event):
+            event["rep"] = 1
         if event["k"] in ("payload", "decoy", "session"):
             ind = indicators(event["d"])
             if ind:
@@ -150,6 +167,13 @@ class Hub:
             if fm:
                 event["fm"] = [[tag, ev] for tag, ev in fm]
             sigs = match_exploits(event["d"], event.get("dp"))
+            if event["k"] == "decoy":
+                probe = decoy_probe(event["d"])
+                if probe and probe in BY_ID:
+                    sigs = [*sigs, BY_ID[probe]]
+                ci = client_identity("decoy", event["d"])
+                if ci:
+                    event["ci"] = ci
             if sigs:
                 event["ex"] = [sig.id for sig in sigs]
             creds = credentials(event["k"], event["d"])
@@ -238,6 +262,19 @@ class Hub:
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
+
+    def _repeat(self, event: dict[str, Any]) -> bool:
+        """Whether an earlier record already stood for this connection (same antenna, source
+        address and port, destination port, within a few minutes): decoys write a line for each
+        step of a login, and a tarpit a line when the client comes and when it goes."""
+        key = (event["a"], event["ip"], event["sp"], event.get("dp"))
+        t = float(event["t"])
+        seen = self.connections.get(key)
+        self.connections[key] = t
+        self.connections.move_to_end(key)
+        while len(self.connections) > MAX_CONNECTIONS:
+            self.connections.popitem(last=False)
+        return seen is not None and t - seen < CONNECTION_S
 
     def _tarpit_visit(self, event: dict[str, Any]) -> int:
         """How many times this source came into a tarpit in the last hour, this time included."""
