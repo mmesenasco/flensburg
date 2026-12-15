@@ -646,6 +646,39 @@ The console stays quiet for `alerts.warmup_min` (60) minutes after it starts, an
 source or port. The buttons above the list show how many alerts of each kind there are and
 show only one kind.
 
+
+### Watched addresses
+
+*Investigate → Watchlist* (or *Watch* in a source's profile) lists addresses and networks
+(CIDR, at most /8 or /16 for IPv6) that matter to you: a source that attacked you before, a
+customer's network, a scanner you want to follow. As soon as one shows up as a source:
+
+- a **critical alert**: it stays on screen until clicked, sounds (even with the audio off; the
+  browser needs one click on the page first), flashes the tab title and, if you allow it in the
+  Watchlist window, shows a desktop notification;
+- every record from it is marked (🚨) and gets the top interest level;
+- then at most one alert every `alerts.watch_repeat_min` minutes (10) while it keeps coming,
+  saying how many records it sent in between.
+
+Adding an address also tells how many records of it the history already holds. Entries added
+on the page are kept in the console's database; entries in the configuration (`watch`) are
+always there and cannot be removed from the page:
+
+```yaml
+watch:
+  - { address: 203.0.113.7, note: "brute-forced the NAS in March" }
+  - { address: 198.51.100.0/24, note: "customer network" }
+alerts:
+  webhooks:
+    - { url: "http://homeassistant.local:8123/api/webhook/flensburg" }   # JSON
+    - { url: "https://ntfy.sh/my-secret-topic", format: ntfy }           # phone push
+```
+
+**Webhooks** receive critical alerts only: `json` posts the alert as it appears on the page
+(`type`, `level`, `ip`, `title`, `detail`, `t`), for a Home Assistant webhook trigger or any
+automation tool; `ntfy` posts the detail as text with the title, urgent priority and a tag, for
+an [ntfy](https://ntfy.sh) topic. A webhook that fails is logged and not retried.
+
 ## Wall display
 
 *Wall* (or `http://<console>/?wall`, handy for a screen that shows it all the time) hides the
@@ -726,6 +759,9 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
 | `practice.enabled` | true | also `case_level` (3), `cases_per_day` (20), `open_days` (7) |
+| `watch` | | addresses and networks always watched (`address`, `note`) |
+| `alerts.watch_repeat_min` | 10 | minutes between two alerts for one watched source |
+| `alerts.webhooks` | | where critical alerts go besides the page (`url`, `format`: `json` or `ntfy`) |
 | `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |

@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, ts REAL NOT NULL, lin
 CREATE TABLE IF NOT EXISTS views (name TEXT PRIMARY KEY, query TEXT NOT NULL, updated REAL);
 CREATE TABLE IF NOT EXISTS notes (target TEXT PRIMARY KEY, label TEXT NOT NULL, note TEXT NOT NULL,
                                   updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS watch (address TEXT PRIMARY KEY, note TEXT NOT NULL,
+                                  added REAL NOT NULL);
 """
 
 
@@ -260,6 +262,26 @@ class Store:
                 raise ValueError(f"at most {MAX_NOTES} notes")
             self.db.execute("INSERT OR REPLACE INTO notes VALUES (?, ?, ?, ?)",
                             (target, label.strip(), note, time.time()))
+
+    def watched(self) -> list[tuple[str, str, float]]:
+        with self.lock:
+            return self.db.execute("SELECT address, note, added FROM watch").fetchall()
+
+    def save_watch(self, address: str, note: str, added: float) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO watch VALUES (?, ?, ?)",
+                            (address, note, added))
+
+    def delete_watch(self, address: str) -> None:
+        with self.lock:
+            self.db.execute("DELETE FROM watch WHERE address = ?", (address,))
+
+    def counts_by_ip(self, since: float) -> dict[str, int]:
+        """Records per source address in the history from ``since`` on."""
+        with self.lock:
+            rows = self.db.execute("SELECT ip, count(*) FROM events WHERE ts >= ? GROUP BY ip",
+                                   (since,)).fetchall()
+        return {ip: n for ip, n in rows if ip}
 
     def delete_view(self, name: str) -> bool:
         with self.lock:

@@ -33,6 +33,7 @@ from .sql import SqlConsole
 from .store import Store, run_store
 from .tags import describe
 from .tarpit import antenna_counters
+from .watch import Entry, Watchlist, normalise
 from .web import ConsoleWeb, load_users
 
 log = logging.getLogger(__name__)
@@ -65,6 +66,17 @@ class Console:
                        memory=self.memory if cfg.memory.enabled else None,
                        cloud=self.cloud, tor=self.tor if cfg.intel.tor else None)
         self.hub.kev = self.kev
+        self.watchlist = Watchlist(cfg.alerts.watch_repeat_min * 60)
+        entries = [Entry(normalise(w.address), w.note, 0.0, fixed=True) for w in cfg.watch]
+        fixed = {e.address for e in entries}
+        if cfg.history.enabled:
+            entries += [Entry(a, n, added) for a, n, added in self.store.watched()
+                        if a not in fixed]
+        self.watchlist.load(entries)
+        self.hub.watchlist = self.watchlist
+        self.critical: asyncio.Queue[dict] = asyncio.Queue(maxsize=100)
+        if cfg.alerts.webhooks:
+            self.hub.on_critical = self._queue_critical
         self.practice = Practice(cfg.practice, cfg.data_dir) if cfg.practice.enabled else None
         if self.practice is not None:
             self.practice.kev = self.kev
@@ -92,7 +104,7 @@ class Console:
                               sources=self.antenna_sources,
                               cyberchef_url=cfg.web.cyberchef_url or None,
                               pwned=PwnedPasswords(cfg.lookup.pwned_passwords),
-                              practice=self.practice)
+                              practice=self.practice, watchlist=self.watchlist)
 
     async def _tokens_loop(self) -> None:
         """Learn our antennas' names, addresses and host names, to spot passwords made for
@@ -239,6 +251,30 @@ class Console:
             with contextlib.suppress(Exception):
                 self.memory.flush()
 
+    def _queue_critical(self, alert: dict) -> None:
+        with contextlib.suppress(asyncio.QueueFull):
+            self.critical.put_nowait(alert)
+
+    async def _webhook_loop(self, session: aiohttp.ClientSession) -> None:
+        """Post critical alerts to the configured webhooks, one at a time."""
+        while True:
+            alert = await self.critical.get()
+            for hook in self.cfg.alerts.webhooks:
+                try:
+                    if hook.format == "ntfy":
+                        kwargs: dict = {"data": (alert.get("detail") or "").encode(),
+                                        "headers": {"Title": alert.get("title", "")[:200],
+                                                    "Priority": "urgent",
+                                                    "Tags": "rotating_light"}}
+                    else:
+                        kwargs = {"json": alert}
+                    async with session.post(hook.url, timeout=aiohttp.ClientTimeout(total=10),
+                                            **kwargs) as resp:
+                        if resp.status >= 400:
+                            log.warning("webhook %s: HTTP %d", hook.url, resp.status)
+                except (aiohttp.ClientError, TimeoutError) as exc:
+                    log.warning("webhook %s: %s", hook.url, exc)
+
     async def _practice_loop(self) -> None:
         assert self.practice is not None
         try:
@@ -288,6 +324,8 @@ class Console:
             tasks.append(asyncio.create_task(self._tokens_loop()))
             if self.practice is not None:
                 tasks.append(asyncio.create_task(self._practice_loop()))
+            if self.cfg.alerts.webhooks:
+                tasks.append(asyncio.create_task(self._webhook_loop(outside)))
             try:
                 await stop.wait()
             finally:

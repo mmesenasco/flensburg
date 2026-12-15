@@ -41,6 +41,7 @@
         <button id="open-creds" title="Usernames and passwords tried against the antennas">Logins</button>
         <button id="open-changes" title="What changed from one day to the next">Changes</button>
         <button id="open-sql" title="Read-only SQL over the history and the long memory">Query</button>
+        <button id="open-watch" title="Addresses that raise a critical alert when they show up">Watchlist</button>
       </div>
     </div>
     <button id="open-practice" class="btn" title="Triage cases, daily missions and the logbook">Practice <span id="practice-count" class="badge" hidden>0</span></button>
@@ -299,6 +300,7 @@
       <button id="compare-source" class="btn" hidden></button>
       <button id="open-net24" class="btn">This /24</button>
       <button id="open-asn" class="btn" hidden>This network (AS)</button>
+      <button id="watch-source" class="btn" title="Raise a critical alert whenever this address shows up">Watch</button>
       <button id="open-abuse" class="btn" title="A report to the network's abuse contact, ready to edit">Report…</button>
       <button id="detail-only" class="btn">Only this source</button>
       <button id="detail-never" class="btn">Hide this source</button>
@@ -511,6 +513,19 @@
       <h3>Networks</h3><ol id="changes-networks" class="tops"></ol>
     </section>
   </div>
+</dialog>
+
+<dialog id="watch" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head"><h2>Watchlist</h2></header>
+  <p class="hint">A watched address or network raises a critical alert as soon as it shows up as a source, then at most one every few minutes while it keeps coming. Its records get the top interest level.</p>
+  <form id="watch-form" class="watch-form">
+    <input id="watch-address" placeholder="address or network, e.g. 203.0.113.7 or 198.51.100.0/24" spellcheck="false" required>
+    <input id="watch-note" placeholder="why (optional)" maxlength="120">
+    <button class="btn" type="submit">Watch</button>
+    <span id="watch-msg" class="hint"></span>
+  </form>
+  <table class="events watch-table"><thead><tr><th>Address</th><th>Why</th><th>Records</th><th>Last seen</th><th></th></tr></thead><tbody id="watch-list"></tbody></table>
+  <p class="hint">Counts start when the console starts. <button id="watch-notify" class="link" type="button">Show critical alerts as desktop notifications</button> <span id="watch-notify-state"></span></p>
 </dialog>
 
 <dialog id="practice" class="profile wide"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>

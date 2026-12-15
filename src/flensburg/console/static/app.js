@@ -642,7 +642,7 @@
     return s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
   }
   const FAMILY_NAMES = { mirai: "Mirai", gafgyt: "Gafgyt / Bashlite", mozi: "Mozi", hajime: "Hajime", kaiten: "Kaiten / Tsunami", miner: "cryptominer" };
-  const WHY_ICON = { family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
+  const WHY_ICON = { watched: "🚨", family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
     dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠" };
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
@@ -665,6 +665,7 @@
       case "held": return `stayed ${fmtHeld(+v)} in the tarpit`;
       case "again": return `back in the tarpit for the ${v}th time this hour`;
       case "family": return `bot family: ${(FAMILY_NAMES[v] || v)}`;
+      case "watched": return "a watched address";
       case "noise": return "declared research scanner";
       default: return code;
     }
@@ -725,6 +726,7 @@
   let dimNoise = true;
 
   function rowClass(e) {
+    if (e.wl) return "hot hot3 watched";
     if ((e.iv || 0) >= 2) return "hot" + (e.iv >= 3 ? " hot3" : "");
     if (dimNoise && !e.iv && (e.rs || e.k === "syn" || e.k === "summary")) return "quiet";
     return "";
@@ -3224,7 +3226,7 @@
   }
 
   const ALERT_NAMES = { new_listed_source: "new listed source", listed_digest: "listed, hourly",
-    port_spike: "port spike", new_data_port: "first data on a port", new_pattern: "new pattern",
+    watched: "watched address", port_spike: "port spike", new_data_port: "first data on a port", new_pattern: "new pattern",
     trend: "tag trend", targeted_password: "targeted password" };
   let alertType = "";
 
@@ -3267,10 +3269,45 @@
     badge.textContent = state.unseenAlerts;
   }
 
+  // Critical alerts stay until clicked, sound even with the audio off, flash the tab title
+  // and, when allowed, show a desktop notification.
+  let titleTimer = null;
+  let alarmCtx = null;
+  function critical(a) {
+    try {
+      // Its own context: the traffic audio's one is suspended when the audio is off.
+      alarmCtx = alarmCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = alarmCtx;
+      if (ctx.state === "suspended") ctx.resume();
+      [0, 0.25, 0.5].forEach((d) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 1320; o.type = "square";
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + d);
+        g.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + d + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + d + 0.18);
+        o.connect(g).connect(ctx.destination);
+        o.start(ctx.currentTime + d); o.stop(ctx.currentTime + d + 0.2);
+      });
+    } catch (err) { /* no sound */ }
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        const n = new Notification(a.title, { body: a.detail || "", tag: "flensburg-" + (a.ip || a.id), requireInteraction: true });
+        n.onclick = () => { window.focus(); alertAction(a); n.close(); };
+      }
+    } catch (err) { /* none */ }
+    if (!titleTimer) {
+      const base = document.title;
+      let on = false;
+      titleTimer = setInterval(() => { on = !on; document.title = on ? "🚨 " + a.title : base; }, 1000);
+      const stop = () => { clearInterval(titleTimer); titleTimer = null; document.title = base; window.removeEventListener("focus", stop); };
+      if (!document.hidden) setTimeout(stop, 6000); else window.addEventListener("focus", stop);
+    }
+  }
+
   function toast(a) {
     const box = $("toasts");
     const div = document.createElement("div");
-    div.className = "toast " + a.type;
+    div.className = "toast " + a.type + (a.level === "critical" ? " critical" : "");
     const b = document.createElement("b");
     b.textContent = a.title;
     const s = document.createElement("span");
@@ -3278,9 +3315,94 @@
     div.append(b, s);
     div.addEventListener("click", () => { alertAction(a); div.remove(); });
     box.prepend(div);
-    while (box.children.length > 3) box.lastChild.remove();
+    if (a.level === "critical") {
+      critical(a);
+      return;
+    }
+    while (box.querySelectorAll(".toast:not(.critical)").length > 3) box.querySelector(".toast:not(.critical):last-child")?.remove();
     setTimeout(() => div.remove(), 7000);
   }
+
+  /* ------------------------------------------------------------- watchlist */
+
+  async function loadWatch() {
+    const r = await fetch("/api/watch");
+    if (!r.ok) { $("open-watch").hidden = true; return; }
+    renderWatch((await r.json()).entries);
+  }
+
+  function renderWatch(entries) {
+    $("watch-list").replaceChildren(...entries.map((w) => {
+      const tr = document.createElement("tr");
+      const addr = document.createElement("td");
+      const b = Object.assign(document.createElement("button"), { className: "link", textContent: w.address, type: "button" });
+      b.addEventListener("click", () => { $("watch").close(); setField("f-src", w.address, false); });
+      addr.append(b);
+      const seen = document.createElement("td");
+      if (w.last_seen) {
+        const s = Object.assign(document.createElement("button"), { className: "link", type: "button", textContent: `${new Date(w.last_seen * 1000).toLocaleString([], { hour12: false })}${w.last_source !== w.address ? " · " + w.last_source : ""}` });
+        s.addEventListener("click", () => { $("watch").close(); openProfile(w.last_source); });
+        seen.append(s);
+      } else seen.textContent = "not yet";
+      const rm = document.createElement("td");
+      if (w.fixed) rm.textContent = "config";
+      else {
+        const x = Object.assign(document.createElement("button"), { className: "link", textContent: "remove", type: "button" });
+        x.addEventListener("click", async () => {
+          const r = await fetch("/api/watch?address=" + encodeURIComponent(w.address), { method: "DELETE", headers: HEADERS });
+          if (r.ok) renderWatch((await r.json()).entries);
+        });
+        rm.append(x);
+      }
+      tr.append(addr, td(w.note || "", ""), td(String(w.records), ""), seen, rm);
+      return tr;
+    }));
+    if (!entries.length) {
+      const tr = document.createElement("tr");
+      const c = td("Nothing watched yet.", "dim");
+      c.colSpan = 5;
+      tr.append(c);
+      $("watch-list").append(tr);
+    }
+  }
+
+  async function addWatch(address, note) {
+    const r = await fetch("/api/watch", { method: "PUT", headers: HEADERS, body: JSON.stringify({ address, note }) });
+    if (!r.ok) return { error: await r.text() };
+    const res = await r.json();
+    renderWatch(res.entries);
+    return res;
+  }
+
+  $("open-watch").addEventListener("click", () => {
+    if (!$("watch").open) $("watch").showModal();
+    loadWatch();
+    notifyState();
+  });
+  $("watch-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const res = await addWatch($("watch-address").value.trim(), $("watch-note").value.trim());
+    if (res.error) { $("watch-msg").textContent = res.error; return; }
+    $("watch-msg").textContent = res.history ? `Watched. The history already has ${res.history} records from it.` : "Watched.";
+    $("watch-address").value = "";
+    $("watch-note").value = "";
+  });
+  $("watch-source").addEventListener("click", async () => {
+    if (!detailEvent) return;
+    const note = prompt(`Watch ${detailEvent.ip}: why? (optional)`, "");
+    if (note === null) return;
+    const res = await addWatch(detailEvent.ip, note);
+    toast({ type: "info", title: res.error ? "Cannot watch" : `Watching ${detailEvent.ip}`, detail: res.error || "A critical alert as soon as it shows up again." });
+  });
+  function notifyState() {
+    const s = !("Notification" in window) ? "not available in this browser" : Notification.permission === "granted" ? "on" : Notification.permission === "denied" ? "blocked in the browser settings" : "";
+    $("watch-notify-state").textContent = s;
+    $("watch-notify").hidden = s === "on" || s.startsWith("not");
+  }
+  $("watch-notify").addEventListener("click", async () => {
+    try { await Notification.requestPermission(); } catch (err) { /* none */ }
+    notifyState();
+  });
 
   /* ---------------------------------------------------------------- wall */
 
