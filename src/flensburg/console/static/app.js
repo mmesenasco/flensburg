@@ -7,7 +7,7 @@
   const MAX_EVENTS = 60000;       // kept in the browser
   const BACKLOG = 50000;          // asked for when the page opens
   const LIST_ROWS = 250;          // rows in the live list
-  const ROW_S = 2;                // seconds per waterfall row
+  const ROW_CHOICES = [1, 2, 10, 30, 60];  // seconds per waterfall row
   const ROW_PX = 2;
   const COLORS = { listed: "#e5484d", unlisted: "#f2c14e", research: "#8b98a6", land: "#1a2026",
                    border: "#2c343c", grid: "#262d34", text: "#6b7682", antenna: "#c7d2dc" };
@@ -630,19 +630,57 @@
   const wctx = waterfall.getContext("2d");
   const SEGMENTS = [[0, 1024, 0, 0.45], [1024, 10000, 0.45, 0.75], [10000, 65536, 0.75, 1]];
 
-  function portToX(port, width) {
+  // The port axis: three linear segments (well-known, registered, high) on the full view; a
+  // zoomed view shows a slice of that same axis, so the picture does not jump when zooming.
+  const view = { lo: 0, hi: 65535 };
+  function seg(port) {
     for (const [lo, hi, a, b] of SEGMENTS) {
-      if (port < hi) return Math.floor((a + (port - lo) / (hi - lo) * (b - a)) * width);
+      if (port < hi) return a + (port - lo) / (hi - lo) * (b - a);
     }
-    return width - 1;
+    return 1;
+  }
+  function unseg(f) {
+    for (const [lo, hi, a, b] of SEGMENTS) {
+      if (f < b) return lo + (f - a) / (b - a) * (hi - lo);
+    }
+    return 65535;
+  }
+  function zoomed() { return view.lo > 0 || view.hi < 65535; }
+
+  // -1 when the port is outside the view.
+  function portToX(port, width) {
+    if (port < view.lo || port > view.hi) return -1;
+    const f0 = seg(view.lo), f1 = seg(view.hi + 1);
+    return Math.min(width - 1, Math.floor((seg(port) - f0) / (f1 - f0) * width));
+  }
+
+  // The pixel columns a port covers: one on the full view, more when zoomed in.
+  function portSpan(port, width) {
+    const x0 = portToX(port, width);
+    if (x0 < 0) return null;
+    const next = port + 1 > view.hi ? width : portToX(port + 1, width);
+    return [x0, Math.max(x0 + 1, Math.min(width, next < 0 ? width : next))];
   }
 
   function xToPort(x, width) {
-    const f = x / width;
-    for (const [lo, hi, a, b] of SEGMENTS) {
-      if (f < b) return Math.max(0, Math.round(lo + (f - a) / (b - a) * (hi - lo)));
-    }
-    return 65535;
+    const f0 = seg(view.lo), f1 = seg(view.hi + 1);
+    return Math.max(0, Math.min(65535, Math.floor(unseg(f0 + Math.max(0, x) / width * (f1 - f0)))));
+  }
+
+  // A few well-known services, for the hover label.
+  const PORT_NAMES = { 21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http", 81: "http-alt",
+    110: "pop3", 111: "rpcbind", 123: "ntp", 135: "msrpc", 137: "netbios", 139: "netbios", 143: "imap", 161: "snmp",
+    389: "ldap", 443: "https", 445: "smb", 465: "smtps", 502: "modbus", 554: "rtsp", 587: "submission", 631: "ipp",
+    993: "imaps", 995: "pop3s", 1080: "socks", 1433: "mssql", 1521: "oracle", 1723: "pptp", 1883: "mqtt",
+    1900: "ssdp", 2222: "ssh-alt", 2323: "telnet-alt", 2375: "docker", 2376: "docker-tls", 3306: "mysql",
+    3389: "rdp", 4444: "metasploit", 5060: "sip", 5432: "postgres", 5555: "adb", 5900: "vnc", 5985: "winrm",
+    6379: "redis", 7547: "tr-069", 8000: "http-alt", 8080: "http-proxy", 8443: "https-alt", 8728: "mikrotik",
+    8888: "http-alt", 9000: "http-alt", 9200: "elasticsearch", 11211: "memcached", 20000: "dnp3",
+    27017: "mongodb", 37215: "huawei-upnp", 44818: "ethernet/ip", 47808: "bacnet", 52869: "upnp" };
+  function portLabel(lo, hi) {
+    if (lo === hi) return `port ${lo}${PORT_NAMES[lo] ? " " + PORT_NAMES[lo] : ""}`;
+    const named = Object.keys(PORT_NAMES).map(Number).filter((p) => p >= lo && p <= hi);
+    return `ports ${lo}–${hi}${named.length === 1 ? ` (${named[0]} ${PORT_NAMES[named[0]]})` : ""}`;
   }
 
   const WL_NAMES = { resolver: "public DNS resolver", sinkhole: "sinkhole", service: "well-known service", vpn: "VPN/relay", hosting: "data centre", other: "warninglist" };
@@ -662,12 +700,29 @@
     }
     const scale = $("scale");
     scale.replaceChildren();
-    const marks = [0, 80, 443, 1024, 3389, 5900, 8080, 10000, 20000, 40000, 65535];
+    $("tune").style.top = (spectrum.offsetTop + 2) + "px";
+    $("brush").style.top = spectrum.offsetTop + "px";
+    const width = Math.max(1, scale.clientWidth || spectrum.clientWidth || 1000);
+    let marks;
+    if (!zoomed()) {
+      marks = [0, 80, 443, 1024, 3389, 5900, 8080, 10000, 20000, 40000, 65535];
+    } else {
+      // Round numbers spread over the view, plus well-known ports that fall in it.
+      const set = new Set([view.lo, view.hi]);
+      const n = Math.max(2, Math.floor(width / 70));
+      for (let i = 1; i < n; i++) {
+        const a = xToPort((i - 0.5) / n * 1000, 1000), b = xToPort((i + 0.5) / n * 1000, 1000);
+        const span = Math.max(1, b - a);
+        const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find((x) => x >= span / 2) || 10000;
+        set.add(Math.round(xToPort(i / n * 1000, 1000) / step) * step);
+      }
+      for (const p of Object.keys(PORT_NAMES).map(Number)) if (p > view.lo && p < view.hi && view.hi - view.lo < 3000) set.add(p);
+      marks = [...set].filter((p) => p >= view.lo && p <= view.hi).sort((x, y) => x - y);
+    }
     // Labels closer than their own width would run into each other ("1000020000"): keep the
     // ends and drop the inner ones that do not fit.
-    const width = Math.max(1, scale.clientWidth || spectrum.clientWidth || 1000);
     const room = (p) => 8 * String(p).length + 10;  // about a monospace digit at 11 px, plus a gap
-    const at = (p) => portToX(p, 1000) / 1000 * width;
+    const at = (p) => Math.max(0, portToX(p, 1000)) / 1000 * width;
     const last = marks[marks.length - 1];
     let prev = null;
     for (const p of marks) {
@@ -677,7 +732,7 @@
       s.textContent = p;
       if (p === marks[0]) s.className = "first";
       if (p === last) s.className = "last";
-      s.style.left = (portToX(p, 1000) / 10) + "%";
+      s.style.left = (Math.max(0, portToX(p, 1000)) / 10) + "%";
       scale.append(s);
       prev = p;
     }
@@ -691,7 +746,7 @@
   }
 
   function addToRows(e, weight) {
-    const t = Math.floor(e._t / (ROW_S * 1000)) * ROW_S * 1000;
+    const t = Math.floor(e._t / (rowS * 1000)) * rowS * 1000;
     if (!rows.length || t > rows[0].t) {
       rows.unshift(emptyRow(t));
       const max = Math.ceil(waterfall.height / ROW_PX) + 1;
@@ -700,9 +755,12 @@
     const row = rows.find((r) => r.t === t);
     if (!row) return;
     for (const p of eventPorts(e)) {
-      const x = portToX(p, row.bins.length);
-      row.bins[x] += weight;
-      if (e.i) row.listed[x] += weight;
+      const span = portSpan(p, row.bins.length);
+      if (!span) continue;
+      for (let x = span[0]; x < span[1]; x++) {
+        row.bins[x] += weight;
+        if (e.i) row.listed[x] += weight;
+      }
     }
   }
 
@@ -713,9 +771,9 @@
     const img = wctx.createImageData(w, h);
     const data = img.data;
     for (let i = 0; i < data.length; i += 4) { data[i] = 20; data[i + 1] = 24; data[i + 2] = 28; data[i + 3] = 255; }
-    const now = Math.floor(Date.now() / (ROW_S * 1000)) * ROW_S * 1000;
+    const now = Math.floor(Date.now() / (rowS * 1000)) * rowS * 1000;
     for (const row of rows) {
-      const y0 = Math.round((now - row.t) / (ROW_S * 1000)) * ROW_PX;
+      const y0 = Math.round((now - row.t) / (rowS * 1000)) * ROW_PX;
       if (y0 >= h) continue;
       for (let x = 0; x < Math.min(w, row.bins.length); x++) {
         const v = row.bins[x];
@@ -742,8 +800,10 @@
     sctx.fillRect(0, 0, w, h);
     sctx.strokeStyle = COLORS.grid;
     sctx.lineWidth = 1;
-    for (const [, , a] of SEGMENTS.slice(1)) {
-      sctx.beginPath(); sctx.moveTo(Math.floor(a * w) + 0.5, 0); sctx.lineTo(Math.floor(a * w) + 0.5, h); sctx.stroke();
+    for (const [lo] of SEGMENTS.slice(1)) {
+      const x = portToX(lo, w);
+      if (x <= 0) continue;
+      sctx.beginPath(); sctx.moveTo(x + 0.5, 0); sctx.lineTo(x + 0.5, h); sctx.stroke();
     }
     if (!spectrumBins) return;
     let max = 1;
@@ -764,25 +824,217 @@
     }
   }
 
-  function canvasPort(ev, canvas) {
+  function canvasX(ev, canvas) {
     const rect = canvas.getBoundingClientRect();
-    return { port: xToPort((ev.clientX - rect.left) / rect.width * 1000, 1000), x: ev.clientX - rect.left };
+    return { f: Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)), x: ev.clientX - rect.left, y: ev.clientY - rect.top, rect };
+  }
+  // The ports one pixel column covers.
+  function columnPorts(f, canvas) {
+    const w = canvas.width;
+    const x = Math.floor(f * w);
+    const lo = xToPort(x, w);
+    const hi = Math.max(lo, xToPort(x + 1, w) - 1);
+    return [lo, hi];
+  }
+
+  let rowS = 2;
+  try { rowS = ROW_CHOICES.includes(+localStorage.getItem("wfRow")) ? +localStorage.getItem("wfRow") : 2; } catch (err) { /* storage unavailable */ }
+
+  function setView(lo, hi) {
+    lo = Math.max(0, Math.floor(lo));
+    hi = Math.min(65535, Math.ceil(hi));
+    if (hi - lo < 8) {  // no closer than eight ports
+      const mid = (lo + hi) / 2;
+      lo = Math.max(0, Math.floor(mid - 4)); hi = Math.min(65535, lo + 8);
+    }
+    view.lo = lo; view.hi = hi;
+    $("zoom-range").textContent = zoomed() ? portLabel(lo, hi) : "all ports";
+    $("zoom-reset").disabled = !zoomed();
+    sizeCanvases();
+    rebuild();
+  }
+
+  // Zoom by ``factor`` (< 1 in) keeping the port under fraction ``f`` of the width in place.
+  function zoomAt(f, factor) {
+    const f0 = seg(view.lo), f1 = seg(view.hi + 1);
+    const at = f0 + f * (f1 - f0);
+    let span = (f1 - f0) * factor;
+    span = Math.min(1, span);
+    let a = at - f * span, b = a + span;
+    if (a < 0) { b -= a; a = 0; }
+    if (b > 1) { a -= b - 1; b = 1; }
+    setView(unseg(Math.max(0, a)), b >= 1 ? 65535 : unseg(b) - 1);
+  }
+
+  const tuneEl = $("tune");
+  const brush = $("brush");
+  let drag = null;  // {canvas, startF, startView, moved, mode}
+  let inspectTimer = 0;
+
+  function showTune(ev, c) {
+    const { f, x, y } = canvasX(ev, c);
+    const [lo, hi] = columnPorts(f, c);
+    let text = portLabel(lo, hi);
+    if (c === waterfall) {
+      const rowsBack = Math.floor(y / ROW_PX * (waterfall.height / waterfall.clientHeight));
+      const now = Math.floor(Date.now() / (rowS * 1000)) * rowS * 1000;
+      const t = now - rowsBack * rowS * 1000;
+      const row = rows.find((r) => r.t === t);
+      const xi = Math.floor(f * waterfall.width);
+      const n = row && row.bins[xi] ? Math.round(row.bins[xi]) : 0;
+      text += ` · ${new Date(t).toLocaleTimeString([], { hour12: false })}${n ? ` · ${n} record${n > 1 ? "s" : ""}` : ""}`;
+    } else if (spectrumBins) {
+      const n = Math.round(spectrumBins[Math.floor(f * spectrum.width)] || 0);
+      if (n) text += ` · ${n.toLocaleString()} in the window`;
+    }
+    tuneEl.hidden = false;
+    tuneEl.style.left = x + "px";
+    tuneEl.textContent = text;
+  }
+
+  // What is under a click: the records of that column (and that row, on the waterfall).
+  function inspect(ev, c) {
+    const { f, x, y } = canvasX(ev, c);
+    const [lo, hi] = columnPorts(f, c);
+    let from = 0, to = Infinity, when = "in the window";
+    if (c === waterfall) {
+      const rowsBack = Math.floor(y / ROW_PX * (waterfall.height / waterfall.clientHeight));
+      const now = Math.floor(Date.now() / (rowS * 1000)) * rowS * 1000;
+      from = now - rowsBack * rowS * 1000;
+      to = from + rowS * 1000;
+      when = `${new Date(from).toLocaleTimeString([], { hour12: false })}, ${rowS} s`;
+    }
+    const hits = matching.filter((e) => e._t >= from && e._t < to && eventPorts(e).some((p) => p >= lo && p <= hi));
+    const bySrc = new Map(), byPort = new Map(), byKind = new Map();
+    for (const e of hits) {
+      bySrc.set(e.ip, (bySrc.get(e.ip) || 0) + 1);
+      for (const p of eventPorts(e)) if (p >= lo && p <= hi) byPort.set(p, (byPort.get(p) || 0) + 1);
+      byKind.set(e.k, (byKind.get(e.k) || 0) + 1);
+    }
+    const box = $("cell");
+    const head = document.createElement("div");
+    head.className = "cell-head";
+    head.append(Object.assign(document.createElement("b"), { textContent: portLabel(lo, hi) }), ` · ${when} · ${hits.length} records, ${bySrc.size} sources`);
+    const close = Object.assign(document.createElement("button"), { className: "link", type: "button", textContent: "×", title: "Close" });
+    close.addEventListener("click", () => { box.hidden = true; });
+    head.append(" ", close);
+    const actions = document.createElement("div");
+    actions.className = "cell-actions";
+    const btn = (label, fn) => { const b = Object.assign(document.createElement("button"), { className: "btn small", type: "button", textContent: label }); b.addEventListener("click", () => { box.hidden = true; fn(); }); return b; };
+    actions.append(
+      btn(lo === hi ? `Filter on ${lo}` : `Filter on ${lo}-${hi}`, () => setField("f-ports", lo === hi ? lo : `${lo}-${hi}`, false)),
+      btn("Zoom here", () => setView(Math.max(0, lo - (hi - lo + 1) * 20), Math.min(65535, hi + (hi - lo + 1) * 20))));
+    const lists = document.createElement("div");
+    lists.className = "cell-lists";
+    const ports = document.createElement("ol");
+    ports.className = "tops";
+    ports.append(...[...byPort.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([p, n]) => li(`${p}${PORT_NAMES[p] ? " " + PORT_NAMES[p] : ""}`, n, () => { box.hidden = true; setField("f-ports", p, false); })));
+    const srcs = document.createElement("ol");
+    srcs.className = "tops";
+    srcs.append(...[...bySrc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([ip, n]) => {
+      const last = hits.filter((e) => e.ip === ip).pop();
+      return li(`${ip}${last && last.ac ? " ⚑" : ""}${last && last.rs ? " · " + last.rs : ""}`, n, () => { box.hidden = true; openDetail(last); }, last && last.i ? "listed" : "");
+    }));
+    lists.append(ports, srcs);
+    const kinds = Object.assign(document.createElement("div"), { className: "hint", textContent: [...byKind.entries()].map(([k, n]) => `${k} ${n}`).join(" · ") });
+    box.replaceChildren(head, kinds, actions, ...(hits.length ? [lists] : []));
+    box.hidden = false;
+    const parent = box.parentElement.getBoundingClientRect();
+    const cx = c.getBoundingClientRect().left - parent.left + x;
+    box.style.left = Math.max(4, Math.min(parent.width - 330, cx - 160)) + "px";
+    box.style.top = (c.getBoundingClientRect().top - parent.top + Math.min(y + 12, c.clientHeight - 20)) + "px";
   }
 
   for (const c of [spectrum, waterfall]) {
     c.addEventListener("mousemove", (ev) => {
-      const { port, x } = canvasPort(ev, c);
-      const tune = $("tune");
-      tune.hidden = false;
-      tune.style.left = x + "px";
-      tune.textContent = "port " + port;
+      if (drag && drag.canvas === c) {
+        const { f, x } = canvasX(ev, c);
+        if (Math.abs(x - drag.startX) > 4) drag.moved = true;
+        if (!drag.moved) return;
+        if (drag.mode === "select") {
+          const a = Math.min(drag.startX, x), b = Math.max(drag.startX, x);
+          brush.hidden = false;
+          brush.style.left = a + "px";
+          brush.style.width = (b - a) + "px";
+          tuneEl.hidden = false;
+          tuneEl.style.left = x + "px";
+          tuneEl.textContent = portLabel(...[xToPort(Math.min(drag.startF, f) * 1000, 1000), xToPort(Math.max(drag.startF, f) * 1000, 1000)]);
+        } else {
+          // Pan: move the view by the distance dragged.
+          const f0 = seg(drag.view.lo), f1 = seg(drag.view.hi + 1);
+          let shift = (drag.startF - f) * (f1 - f0);
+          shift = Math.max(-f0, Math.min(1 - f1, shift));
+          view.lo = Math.floor(unseg(f0 + shift));
+          view.hi = Math.min(65535, Math.ceil(unseg(f1 + shift)) - 1);
+          if (!drag.pending) {
+            drag.pending = true;
+            requestAnimationFrame(() => { if (drag) drag.pending = false; setView(view.lo, view.hi); });
+          }
+        }
+        return;
+      }
+      showTune(ev, c);
     });
-    c.addEventListener("mouseleave", () => { $("tune").hidden = true; });
-    c.addEventListener("click", (ev) => {
-      const { port } = canvasPort(ev, c);
-      const span = Math.max(0, Math.round(port < 1024 ? 2 : port < 10000 ? 20 : 100));
-      setField("f-ports", span ? `${Math.max(0, port - span)}-${Math.min(65535, port + span)}` : port, false);
+    c.addEventListener("mouseleave", () => { if (!drag) tuneEl.hidden = true; });
+    c.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      const { f, x } = canvasX(ev, c);
+      // On the spectrum, or with Shift, dragging selects ports to zoom on; on a zoomed
+      // waterfall it moves the view.
+      const mode = c === spectrum || ev.shiftKey || !zoomed() ? "select" : "pan";
+      drag = { canvas: c, startF: f, startX: x, moved: false, mode, view: { ...view } };
+      ev.preventDefault();
     });
+    c.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      const { f } = canvasX(ev, c);
+      if (ev.ctrlKey || ev.altKey) {
+        // Time: a longer or shorter waterfall row.
+        const i = ROW_CHOICES.indexOf(rowS) + (ev.deltaY > 0 ? 1 : -1);
+        if (i >= 0 && i < ROW_CHOICES.length) setRow(ROW_CHOICES[i]);
+        return;
+      }
+      zoomAt(f, ev.deltaY > 0 ? 1.3 : 1 / 1.3);
+    }, { passive: false });
+    c.addEventListener("dblclick", () => { clearTimeout(inspectTimer); $("cell").hidden = true; setView(0, 65535); });
+  }
+  window.addEventListener("mouseup", (ev) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    brush.hidden = true;
+    if (!d.moved) {
+      // Wait a moment: a double click resets the zoom and opens nothing.
+      const at = { clientX: ev.clientX, clientY: ev.clientY };
+      clearTimeout(inspectTimer);
+      inspectTimer = setTimeout(() => inspect(at, d.canvas), 260);
+      return;
+    }
+    if (d.mode === "select") {
+      const { f } = canvasX(ev, d.canvas);
+      const a = Math.min(d.startF, f), b = Math.max(d.startF, f);
+      if (b - a > 0.003) setView(xToPort(a * 1000, 1000), xToPort(b * 1000, 1000));
+    }
+  });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") $("cell").hidden = true;
+  });
+
+  function setRow(s) {
+    rowS = s;
+    $("zoom-row").value = String(s);
+    try { localStorage.setItem("wfRow", String(s)); } catch (err) { /* storage unavailable */ }
+    rebuild();
+  }
+  $("zoom-in").addEventListener("click", () => zoomAt(0.5, 1 / 2));
+  $("zoom-out").addEventListener("click", () => zoomAt(0.5, 2));
+  $("zoom-reset").addEventListener("click", () => setView(0, 65535));
+  $("zoom-row").value = String(rowS);
+  $("zoom-row").addEventListener("change", () => setRow(+$("zoom-row").value));
+  for (const [label, lo, hi] of [["well-known", 0, 1023], ["registered", 1024, 9999], ["high", 10000, 65535]]) {
+    const b = Object.assign(document.createElement("button"), { className: "btn small", type: "button", textContent: label, title: `ports ${lo}–${hi}` });
+    b.addEventListener("click", () => setView(lo, hi));
+    $("zoom-presets").append(b);
   }
 
   /* ------------------------------------------------------- lists and tops */
@@ -3489,9 +3741,12 @@
     upsertSource(e, w, now, state.filters.window * 1000);
     addToRows(e, w);
     for (const p of eventPorts(e)) {
-      const x = portToX(p, spectrumBins.length);
-      spectrumBins[x] += w;
-      if (e.i) spectrumListed[x] += w;
+      const span = portSpan(p, spectrumBins.length);
+      if (!span) continue;
+      for (let x = span[0]; x < span[1]; x++) {
+        spectrumBins[x] += w;
+        if (e.i) spectrumListed[x] += w;
+      }
     }
   }
 

@@ -189,10 +189,23 @@
     <div id="toasts" class="toasts" aria-live="polite"></div>
     <div id="ticker" class="ticker" aria-hidden="true"></div>
     <div class="spectrum">
+      <div class="zoom-bar">
+        <span id="zoom-range" class="zoom-range">all ports</span>
+        <span id="zoom-presets" class="zoom-presets"></span>
+        <button id="zoom-out" class="btn small" type="button" title="Zoom out (mouse wheel down)">−</button>
+        <button id="zoom-in" class="btn small" type="button" title="Zoom in (mouse wheel up)">+</button>
+        <button id="zoom-reset" class="btn small" type="button" title="All ports (double click)" disabled>all</button>
+        <label class="hint" title="How long each waterfall row lasts (Ctrl + mouse wheel)">row <select id="zoom-row">
+          <option value="1">1 s</option><option value="2">2 s</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">1 min</option>
+        </select></label>
+        <span class="hint zoom-help" title="Wheel: zoom on ports · drag on the spectrum (or Shift+drag): zoom on a range · drag on a zoomed waterfall: move · double click: all ports · click: what is there · Ctrl+wheel: row length">?</span>
+      </div>
       <div class="scale" id="scale"></div>
       <canvas id="spectrum" height="70"></canvas>
       <canvas id="waterfall" height="170"></canvas>
       <div id="tune" class="tune" hidden></div>
+      <div id="brush" class="brush" hidden></div>
+      <div id="cell" class="cell" hidden></div>
     </div>
   </section>
 
