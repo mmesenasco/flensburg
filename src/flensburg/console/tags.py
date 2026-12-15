@@ -103,6 +103,13 @@ ACTIVITY = {
     "payload": ("Sent data", "unknown", "Connected and sent something after the handshake."),
     "shell": ("Shell session", "malicious", "Logged into the make-believe BusyBox shell and "
               "typed commands."),
+    "reflection": ("Reflector (backscatter)", "unknown", "Answered requests that someone sent "
+                   "with your address as the source: a reflector used against you, not the "
+                   "attacker."),
+    "spoofed-source": ("Your address forged", "unknown", "Reported a packet 'from' you that you "
+                       "never sent: someone uses your address as a forged source."),
+    "udp-scan": ("UDP probe", "unknown", "Probed a UDP service."),
+    "ping": ("Ping", "unknown", "Sent an ICMP echo request."),
 }
 
 INTENTS = ("malicious", "unknown", "benign")
@@ -155,6 +162,15 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append("activity:tarpit")
     elif kind == "payload":
         tags.append("activity:payload")
+    bs = e.get("bs") or {}
+    if bs.get("type") == "reflection":
+        tags.append("activity:reflection")
+    elif bs.get("type") == "spoofed":
+        tags.append("activity:spoofed-source")
+    elif bs.get("type") == "scan":
+        tags.append("activity:udp-scan")
+    elif bs.get("type") == "ping":
+        tags.append("activity:ping")
     if e.get("rs"):
         tags.append(f"actor:{e['rs']}")
     if e.get("tor"):

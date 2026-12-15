@@ -2,8 +2,8 @@
 (function () {
   "use strict";
 
-  const KINDS = ["syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp", "summary"];
-  const PROTOS = ["tcp", "udp", "mixed"];
+  const KINDS = ["syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp", "icmp", "summary"];
+  const PROTOS = ["tcp", "udp", "icmp", "mixed"];
   const MAX_EVENTS = 60000;       // kept in the browser
   const BACKLOG = 50000;          // asked for when the page opens
   const LIST_ROWS = 250;          // rows in the live list
@@ -451,9 +451,9 @@
   // bright head and a fading tail, coloured by what the record is. The antenna rings when it
   // arrives. Drawn on one canvas over the map, redrawn every frame from the map's projection.
   const CATEGORY_COLORS = { exploit: "#e5484d", shell: "#c084fc", login: "#f08c3a",
-    probe: "#5aa9e6", tarpit: "#3cc6b0", research: "#8b98a6", scan: "#f2c14e" };
+    probe: "#5aa9e6", tarpit: "#3cc6b0", backscatter: "#ff7eb6", research: "#8b98a6", scan: "#f2c14e" };
   const CATEGORY_NAMES = { exploit: "exploit or malware", shell: "shell commands", login: "logins",
-    probe: "probes and data", tarpit: "tarpit", research: "research scanners", scan: "scans" };
+    probe: "probes and data", tarpit: "tarpit", backscatter: "backscatter", research: "research scanners", scan: "scans" };
   const ARC_MS = 1400, RING_MS = 700, MAX_ARCS = 150;
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const arcCanvas = document.createElement("canvas");
@@ -822,7 +822,7 @@
   }
   const FAMILY_NAMES = { mirai: "Mirai", gafgyt: "Gafgyt / Bashlite", mozi: "Mozi", hajime: "Hajime", kaiten: "Kaiten / Tsunami", miner: "cryptominer" };
   const WHY_ICON = { watched: "🚨", family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
-    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠" };
+    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠", backscatter: "↩" };
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
   function whyText(code) {
@@ -846,6 +846,9 @@
       case "family": return `bot family: ${(FAMILY_NAMES[v] || v)}`;
       case "watched": return "a watched address";
       case "noise": return "declared research scanner";
+      case "backscatter": return v === "reflection"
+        ? "a response nobody here asked for: your address is the target of a reflection attack (the source is a reflector)"
+        : "an error about a packet 'from' you that you never sent: your address is used as a forged source";
       default: return code;
     }
   }

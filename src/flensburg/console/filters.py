@@ -19,8 +19,8 @@ from .intel import BY_ID
 from .tags import VERDICTS, verdict
 
 KINDS = ("syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp",
-         "summary")
-PROTOS = ("tcp", "udp", "mixed")
+         "icmp", "summary")
+PROTOS = ("tcp", "udp", "icmp", "mixed")
 DEFAULT_WINDOW = 900
 SPLIT = re.compile(r"[\s,;]+")
 

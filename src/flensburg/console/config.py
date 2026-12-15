@@ -257,6 +257,11 @@ class AlertConfig(_Strict):
     # A spike made by one source (or only by research scanners) for at least this share of
     # its records is one actor's sweep, not a trend: no alert. 1.0 alerts on all of them.
     spike_one_source_share: float = Field(0.8, ge=0.5, le=1.0)
+    # Backscatter: responses from this many reflectors of one service in five minutes (a
+    # reflection attack on this address), or errors about forged packets towards this many
+    # victims. Once an hour per service.
+    backscatter: bool = True
+    backscatter_min_sources: int = Field(3, ge=1, le=10_000)
     # Data (a listener payload or a decoy) on a port that never had any before.
     new_data_port: bool = True
     # No alerts during the first minutes, while the console learns what is normal.

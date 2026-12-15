@@ -24,6 +24,10 @@ class Alerts:
         # Who made the current bucket of each port: sources, and records from research scanners.
         self.port_who: dict[int, tuple[int, Counter[str], int]] = {}
         self.spikes_one_source = 0
+        # Backscatter in the current five minutes: (type, service) -> sources, victims.
+        self.bs_bucket = 0
+        self.bs_seen: dict[tuple[str, str], tuple[set[str], Counter[str]]] = {}
+        self.bs_alerted: set[tuple[str, str, int]] = set()
         self.data_ports: set[int] = set()
         self.last_prune = 0.0
         self.minute = 0
@@ -83,6 +87,10 @@ class Alerts:
                                 "title": f"First data ever on port {port}",
                                 "detail": f"{e.get('k')} from {ip}: {e.get('x') or ''}".strip()})
 
+        bs = e.get("bs") or {}
+        if self.cfg.backscatter and warm and bs.get("type") in ("reflection", "spoofed"):
+            out += self._backscatter(e, bs, t)
+
         if self.cfg.port_spike:
             bucket = int(t // BUCKET_S)
             for port in self._ports(e):
@@ -118,6 +126,35 @@ class Alerts:
             self._prune(now)
         return self._limit(out, now)
 
+    def _backscatter(self, e: dict[str, Any], bs: dict[str, Any], t: float) -> list[dict]:
+        bucket = int(t // BUCKET_S)
+        if bucket != self.bs_bucket:
+            self.bs_bucket, self.bs_seen = bucket, {}
+        key = (str(bs["type"]), str(bs.get("service") or ""))
+        sources, victims = self.bs_seen.setdefault(key, (set(), Counter()))
+        if len(sources) < 10_000:
+            sources.add(e.get("ip", ""))
+        if bs.get("victim"):
+            victims[str(bs["victim"])] += 1
+        hour = int(t // 3600)
+        if (*key, hour) in self.bs_alerted:
+            return []
+        if key[0] == "reflection" and len(sources) >= self.cfg.backscatter_min_sources:
+            self.bs_alerted.add((*key, hour))
+            return [{"type": "backscatter", "a": e.get("a"),
+                     "title": f"Reflection attack on this address: {bs.get('name')} responses",
+                     "detail": f"{len(sources)} {bs.get('name')} servers in 5 minutes answered "
+                               f"requests nobody here sent. They are reflectors, not the "
+                               f"attackers; someone forges this address."}]
+        if key[0] == "spoofed" and len(victims) >= self.cfg.backscatter_min_sources:
+            self.bs_alerted.add((*key, hour))
+            top = ", ".join(v for v, _ in victims.most_common(3))
+            return [{"type": "backscatter", "a": e.get("a"),
+                     "title": "This address is used as a forged source",
+                     "detail": f"errors about {key[1] or 'packets'} 'from' here to "
+                               f"{len(victims)} hosts in 5 minutes ({top}…)"}]
+        return []
+
     def _limit(self, out: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
         minute = int(now // 60)
         if minute != self.minute:
@@ -151,5 +188,7 @@ class Alerts:
         self.spiked = {(p, b) for p, b in self.spiked if b >= oldest}
         current = int(now // BUCKET_S)
         self.port_who = {p: w for p, w in self.port_who.items() if w[0] >= current - 1}
+        hour = int(now // 3600)
+        self.bs_alerted = {k for k in self.bs_alerted if k[2] >= hour - 1}
         limit = now - self.listed_memory_s
         self.listed_seen = {ip: t for ip, t in self.listed_seen.items() if t >= limit}

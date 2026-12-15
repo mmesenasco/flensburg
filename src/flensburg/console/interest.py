@@ -17,7 +17,9 @@ turns into icons and a sentence:
 - ``tool:<id>``: a tool less common than the usual mass scanners;
 - ``held:S``: a client that stayed S seconds in a tarpit (a minute or more);
 - ``again:N``: a source back in a tarpit for the Nth time in an hour;
-- ``noise``: a declared research scanner sending SYNs.
+- ``noise``: a declared research scanner sending SYNs;
+- ``backscatter:reflection|spoofed``: an answer to a packet the antenna never sent
+  (backscatter.py).
 """
 
 from __future__ import annotations
@@ -82,6 +84,11 @@ def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int 
     if e.get("cr"):
         points += 2
         why.append("login")
+    bs = (e.get("bs") or {}).get("type")
+    if bs in ("reflection", "spoofed"):
+        # Not the source's doing, but news about this antenna: someone uses its address.
+        points += 3
+        why.append(f"backscatter:{bs}")
     if kind == "session" and (e.get("d") or {}).get("commands"):
         points += 2
         why.append("shell")

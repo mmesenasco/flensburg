@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from . import backscatter
 from .alerts import Alerts
 from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
@@ -88,6 +89,18 @@ def short_detail(rec: dict[str, Any]) -> str:
     if kind in ("tarpit_enter", "tarpit_exit"):
         held = f" {d.get('duration_s')}s" if "duration_s" in d else ""
         return f"{d.get('style', '')}{held}"
+    if kind == "udp":
+        bs = backscatter.classify("udp", rec.get("src_port"), rec.get("dst_port"), d)
+        if bs and bs["type"] == "reflection":
+            return f"{bs['service']} response (backscatter) · {d.get('length', '?')} bytes"
+        return f"{bs['name'] if bs else 'udp'} · {d.get('length', '?')} bytes"[:120]
+    if kind == "icmp":
+        q = d.get("quoted")
+        name = d.get("name") or f"type {d.get('type')}"
+        if isinstance(q, dict):
+            port = f":{q['dst_port']}" if q.get("dst_port") else ""
+            return f"{name} about {q.get('proto', '')} to {q.get('dst')}{port} (backscatter)"[:120]
+        return str(name)
     if kind == "summary":
         counts = d.get("counts") or {}
         return " ".join(f"{k}:{v}" for k, v in sorted(counts.items()))[:120]
@@ -95,7 +108,7 @@ def short_detail(rec: dict[str, Any]) -> str:
 
 
 # What a record is, in one word, for the map's arcs and the day's totals (most telling first).
-CATEGORIES = ("exploit", "shell", "login", "probe", "tarpit", "research", "scan")
+CATEGORIES = ("exploit", "shell", "login", "probe", "tarpit", "backscatter", "research", "scan")
 
 
 def category(e: dict[str, Any]) -> str:
@@ -111,6 +124,8 @@ def category(e: dict[str, Any]) -> str:
         return "probe"
     if kind in ("tarpit_enter", "tarpit_exit"):
         return "tarpit"
+    if (e.get("bs") or {}).get("type") in ("reflection", "spoofed"):
+        return "backscatter"
     if e.get("rs"):
         return "research"
     return "scan"
@@ -289,6 +304,10 @@ class Hub:
             hop = hops(event["d"].get("ttl"))
             if hop:
                 event["hop"] = hop[1]
+        elif event["k"] in ("udp", "icmp"):
+            bs = backscatter.classify(event["k"], event.get("sp"), event.get("dp"), event["d"])
+            if bs:
+                event["bs"] = bs
         dx = event.get("dx") or {}
         if dx.get("ident"):
             ci = event.setdefault("ci", [])
