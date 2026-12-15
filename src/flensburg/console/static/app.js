@@ -1260,7 +1260,7 @@
     if (r.i) out.ioc_lists = r.i;
     if (r.rs) out.research_scanner = r.rs;
     if (r.ci) out.client = r.ci;
-    if (r.wl) out.misp_warninglists = r.wl;
+    if (r.mw) out.misp_warninglists = r.mw;
     if (r.bs) out.backscatter = r.bs;
     if (r.att) out.attack_techniques = r.att;
     if (r.iv) out.interest_level = r.iv;
@@ -1718,8 +1718,8 @@
     })));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
-    const wlRec = [...records].reverse().find((r) => r.wl);
-    for (const [group, label] of Object.entries((wlRec && wlRec.wl) || {})) {
+    const wlRec = [...records].reverse().find((r) => r.mw);
+    for (const [group, label] of Object.entries((wlRec && wlRec.mw) || {})) {
       if (group === "scanner") continue;  // shown as research scanner
       const b = badge(`${WL_NAMES[group] || group}: ${label}`, "cloud");
       b.title = WL_ABOUT[group] || "";

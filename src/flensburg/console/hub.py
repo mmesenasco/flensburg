@@ -340,11 +340,11 @@ class Hub:
         if self.tor is not None and self.tor.match(ip):
             event["tor"] = 1
         if self.warninglists is not None:
-            wl = self.warninglists.match(ip)
-            if wl:
-                event["wl"] = wl
-                if "scanner" in wl and not event.get("rs"):
-                    event["rs"] = wl["scanner"]
+            mw = self.warninglists.match(ip)
+            if mw:
+                event["mw"] = mw  # not "wl", which marks a watched address
+                if "scanner" in mw and not event.get("rs"):
+                    event["rs"] = mw["scanner"]
         tcp = tcp_fingerprint(event["d"]) if event["k"] == "syn" else None
         tags = event_tags(event, tcp[1] if tcp else None)
         if tags:

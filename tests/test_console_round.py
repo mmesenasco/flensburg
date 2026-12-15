@@ -100,7 +100,8 @@ def test_hub_uses_warninglists(tmp_path):
     hub.warninglists = wl
     hub.publish("vps", rec(1, ip="192.0.2.8"))
     e = json.loads(hub.buffer[-1])
-    assert e["wl"] == {"resolver": "public-dns-v4"} and "network:resolver" in e["tg"]
+    assert e["mw"] == {"resolver": "public-dns-v4"} and "network:resolver" in e["tg"]
+    assert "wl" not in e and e.get("iv", 0) < 3  # a warninglist is not the watchlist
     hub.publish("vps", rec(2, ip="198.51.100.20"))
     assert json.loads(hub.buffer[-1])["rs"] == "censys"
 

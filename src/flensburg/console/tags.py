@@ -179,7 +179,7 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
     if e.get("cl"):
         tags.append(f"network:cloud:{str(e['cl']).split(' ')[0].lower()}")
     for group in ("resolver", "sinkhole", "service", "vpn", "hosting"):
-        if group in (e.get("wl") or {}):
+        if group in (e.get("mw") or {}):
             tags.append(f"network:{group}")
     return tags
 
