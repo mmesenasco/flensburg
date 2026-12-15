@@ -415,7 +415,7 @@ answers to packets the antenna never sent (the antenna leaves out answers to its
   SYN flood against that third party, whose network complains back here. Tag
   `activity:spoofed-source`; the record names the third party and its port.
 
-Both give the record the top interest level (↩) and colour its arc pink on the map, and an alert
+Both raise the record to interest level 2 (↩) and colour its arc pink on the map, and an alert
 says so when reflectors of one service (or forged packets towards several hosts) reach
 `alerts.backscatter_min_sources` (3) in five minutes, once an hour per service. Their
 sources are never counted as attackers: they get no malicious verdict and no MISP sighting.
