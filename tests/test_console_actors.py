@@ -129,3 +129,21 @@ def test_actors_respect_filters():
     # The helper directly.
     assert source_matches(Filters.from_query({"minn": "100"}), corr.sources["192.0.2.10"])
     assert not source_matches(Filters.from_query({"minn": "100"}), corr.sources["203.0.113.5"])
+
+
+def test_shared_vnc_password_ties_a_campaign():
+    # Two VNC sources that share nothing but a recovered, uncommon password: that one
+    # shared secret is enough to group them, and it shows in the dossier as the proof.
+    corr = Correlator(10 ** 9)
+    for i in range(2):
+        ip = f"203.0.113.{i}"
+        feed(corr, ip, T + i, k="decoy", dp=5900, d={"module": "vnc"}, cr=[["vnc", None, None]])
+        assert corr.record_vnc_password(ip, "Str0ng!Pass", T + i + 1)
+    actors = Actors(corr)
+    groups = Analysis.group_campaigns(actors.campaign_input(0, T + 1000), 1)
+    camps = actors.by_campaign(groups, {})
+    assert camps and camps[0]["ips"] == 2
+    d = actors.dossier(["203.0.113.0", "203.0.113.1"], {})
+    assert d["shared_credentials"]
+    pw, members = d["shared_credentials"][0][1], d["shared_credentials"][0][2]
+    assert pw == "Str0ng!Pass" and members == 2

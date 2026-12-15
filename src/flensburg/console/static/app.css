@@ -378,6 +378,8 @@ h2.sub { font-size: 14px; margin: 18px 0 4px; }
 .events td.iv { width: 22px; max-width: 22px; padding: 3px 2px; font-size: 8px; letter-spacing: -1px; color: var(--unlisted); }
 .events td.iv3 { color: var(--listed); }
 .events tr.quiet td { opacity: .45; }
+.events tr.sysmark td { background: rgba(120, 140, 170, .14); font-style: italic; color: var(--text-3); }
+.events tr.sysmark td:first-child { box-shadow: inset 3px 0 0 rgba(120, 140, 170, .7); }
 .events tr.hot td { background: rgba(242, 193, 78, .06); }
 .events tr.hot3 td { background: rgba(229, 72, 77, .09); }
 .events td .why { font-size: 11px; }

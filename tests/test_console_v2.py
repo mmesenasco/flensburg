@@ -352,7 +352,11 @@ def test_restore_after_restart(tmp_path):
     hub.store.close()
     again, _ = make_web(tmp_path)
     again.restore()
-    assert len(again.buffer) == 3 and len(again.alerts) == 1
+    records = [line for line in again.buffer if json.loads(line).get("k") != "sensor"]
+    markers = [line for line in again.buffer if json.loads(line).get("k") == "sensor"]
+    assert len(records) == 3 and len(again.alerts) == 1
+    # A restart leaves a marker in the record stream so the discontinuity explains itself.
+    assert len(markers) == 1 and json.loads(markers[0])["d"]["event"] == "restart"
     again.publish("vps", rec(4))
     last = json.loads(again.buffer[-1])
     assert last["id"] > json.loads(again.buffer[-2])["id"]

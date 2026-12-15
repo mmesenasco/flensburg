@@ -172,6 +172,7 @@
   // Everything except "seen by more than one antenna", which needs all matching records.
   function matches(e, f, now) {
     if (f.window && now - e._t > f.window * 1000) return false;
+    if (e.k === "sensor") return !perSource(f);  // a restart or other marker, not a record
     if (!f.antennas.has(e.a)) return false;
     if (!f.kinds.has(e.k)) return false;
     if (f.oneLine && e.rep) return false;
@@ -1201,6 +1202,7 @@
   let dimNoise = true;
 
   function rowClass(e) {
+    if (e.k === "sensor") return "sysmark";
     if (e.wl) return "hot hot3 watched";
     if ((e.iv || 0) >= 2) return "hot" + (e.iv >= 3 ? " hot3" : "");
     if (dimNoise && !e.iv && (e.rs || e.k === "syn" || e.k === "summary")) return "quiet";
@@ -3764,6 +3766,7 @@
   }
 
   function account(e, now) {
+    if (e.k === "sensor") return;
     const w = weightOf(e);
     upsertSource(e, w, now, state.filters.window * 1000);
     addToRows(e, w);
@@ -3815,7 +3818,7 @@
       if (matches(e, f, now)) {
         matching.push(e);
         account(e, now);
-        if (!state.paused && now - e._t < 5000) {
+        if (!state.paused && now - e._t < 5000 && e.k !== "sensor") {
           flash(e);
           if (audio.on) sound(e);
         }
@@ -4184,6 +4187,10 @@
     const unknown = d.credentials_unknown ? `${d.credentials_unknown.toLocaleString()} with a password the decoy could not read` : "";
     $("actor-creds-n").textContent = [d.credentials_total > d.credentials.length ? `the 30 most tried of ${d.credentials_total}` : "", unknown].filter(Boolean).join(" · ");
     $("actor-creds").replaceChildren(...d.credentials.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
+    const sharedCreds = d.shared_credentials || [];
+    $("actor-shared-creds-box").hidden = !sharedCreds.length;
+    $("actor-shared-creds").replaceChildren(...sharedCreds.map(([u, pw, m]) =>
+      li(credLabel(u, pw), `${m}/${d.ips} addresses`, () => { $("actor").close(); setField("f-text", pw, false); }, "listed")));
     $("actor-ports").replaceChildren(...d.ports.slice(0, 20).map(([p, n]) => li(String(p), n)));
     $("actor-members").replaceChildren(...d.members.map((m) => {
       const tr = document.createElement("tr");
