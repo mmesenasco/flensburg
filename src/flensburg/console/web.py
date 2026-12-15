@@ -27,6 +27,8 @@ import aiohttp
 from aiohttp import web
 
 from .. import __version__
+from .actors import MAX_MEMBERS as MAX_DOSSIER
+from .actors import Actors
 from .correlate import KINDS, Analysis, Correlator, Investigations, pattern_id
 from .filters import FilterError, Filters
 from .hub import Hub
@@ -175,6 +177,8 @@ class ConsoleWeb:
         app.router.add_get("/api/tags", self.tag_info)
         app.router.add_get("/api/curiosities", self.curiosities)
         app.router.add_get("/api/analysis/campaigns", self.campaigns)
+        app.router.add_get("/api/actors", self.actors)
+        app.router.add_get("/api/actors/dossier", self.actor_dossier)
         app.router.add_get("/api/analysis/ports", self.port_matrix)
         app.router.add_get("/api/analysis/scanners", self.undeclared)
         app.router.add_get("/api/analysis/rhythm", self.rhythm)
@@ -426,6 +430,66 @@ class ConsoleWeb:
         groups = await asyncio.to_thread(Analysis.group_campaigns, memberships, shared)
         return web.json_response({"groups": analysis.describe_campaigns(groups),
                                   "min_shared": shared, "patterns_used": len(memberships)})
+
+    async def _days(self, ips: list[str]) -> dict[str, int]:
+        if self.memory is None or not ips:
+            return {}
+        return await asyncio.to_thread(self.memory.source_days, ips)
+
+    async def actors(self, request: web.Request) -> web.Response:
+        """Top offenders: single addresses, campaigns or organisations, by offender score."""
+        corr = self._need_correlator()
+        by = request.query.get("by", "ip")
+        if by not in ("ip", "org", "campaign"):
+            raise web.HTTPBadRequest(text="by is ip, org or campaign")
+        window = self._window(request)
+        limit = self._int(request, "limit", 50, 1, 200)
+        actors = Actors(corr)
+        cutoff = time.time() - window if window else 0.0
+        alive = [s.ip for s in corr.sources.values() if s.last >= cutoff]
+        # Days seen matter for single addresses; groups use their busiest members' days.
+        days = await self._days(alive[:20_000])
+        if by == "ip":
+            rows = actors.by_source(window, days, limit)
+        elif by == "org":
+            rows = actors.by_org(window, days, limit)
+        else:
+            memberships = actors.campaign_input(window)
+            groups = await asyncio.to_thread(Analysis.group_campaigns, memberships, 2, 60, 2000)
+            rows = actors.by_campaign(groups, days, limit)
+        return web.json_response({"by": by, "rows": rows,
+                                  "memory": self.memory is not None})
+
+    async def actor_dossier(self, request: web.Request) -> web.Response:
+        """Everything known about a set of addresses taken as one actor."""
+        corr = self._need_correlator()
+        raw = [x.strip() for x in request.query.get("ips", "").split(",") if x.strip()]
+        ips = []
+        for x in raw[:MAX_DOSSIER]:
+            try:
+                ips.append(str(ipaddress.ip_address(x)))
+            except ValueError:
+                raise web.HTTPBadRequest(text=f"not an address: {x[:60]}") from None
+        if not ips:
+            raise web.HTTPBadRequest(text="give ips=a,b,c")
+        days = await self._days(ips)
+        result = Actors(corr).dossier(ips, days, self._window(request))
+        if result is None:
+            raise web.HTTPNotFound(text="none of these addresses is in the console's memory")
+        if self.memory is not None:
+            # Day by day over the long memory, for the members that did the most.
+            top = [m["ip"] for m in result["members"][:30]]
+            histories = await asyncio.to_thread(
+                lambda: {ip: self.memory.source_history(ip) for ip in top})
+            by_day: dict[int, list[int]] = {}
+            for history in histories.values():
+                for d in history["days"]:
+                    row = by_day.setdefault(int(d["day"]), [0, 0])
+                    row[0] += d["n"]
+                    row[1] += 1
+            result["history"] = [[day, n, k] for day, (n, k) in sorted(by_day.items())]
+            result["memory_since"] = self.memory.status()["since"]
+        return web.json_response(result)
 
     async def port_matrix(self, request: web.Request) -> web.Response:
         analysis = Analysis(self._need_correlator())

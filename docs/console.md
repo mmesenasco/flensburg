@@ -289,6 +289,46 @@ The TCP fingerprint comes with a hint, read from the fields:
 These are hints, not verdicts: tools can be set to look like anything, and TTLs depend on the
 path.
 
+## Actors
+
+The live list is about records; an investigation is about *who*. The **Actors** tab ranks the
+sources of the chosen window three ways:
+
+| Grouping | What an actor is |
+|---|---|
+| Addresses | each address on its own |
+| Campaigns | addresses tied by the distinctive patterns they share: two of them, or one that names an actor by itself (the same download server, shell commands, bot variant or wordlist opening) |
+| Organisations | the network (AS) that sends, or the research scanner that declares itself |
+
+Each row shows the verdict, the **offender score** with a bar, records, the days it was seen in
+the long memory, what it did (exploits, families, shell, logins) and its MITRE ATT&CK techniques.
+*Show* keeps malicious and suspicious actors (the default), all of them, or those **back on
+several days**.
+
+**Offender score.** Written by hand, explained in each dossier: exploits 10 each (up to three),
+a bot family 8, a shell or a download 8, logins 3 plus a point for every five passwords,
+techniques 3, probes 1; then breadth (square root of the ports), volume (log of the records),
+IoC lists 2, hours active and days seen, each with a ceiling. A declared research scanner keeps
+a fifth of it unless it did something aggressive. In a group, the busiest address counts in
+full and the others half: ten addresses doing the same thing are one actor with more reach.
+
+**Dossier.** Click an actor:
+
+- at a glance: addresses, records, kinds, first and last seen, days seen, antennas, networks;
+- activity per hour in the window and day by day in the long memory;
+- tactics and techniques (ATT&CK), ordered by tactic, with how many of its addresses used each;
+- why the score: the points by part;
+- what it did: tags with how many addresses, exploits, shell commands and bot variants, servers
+  named in its payloads (never contacted), logins, ports;
+- the addresses it used, with network, verdict, score, records, days and techniques; click one
+  for its profile;
+- the patterns they share (with how many sources share them in all) and where they are.
+
+Buttons: *Only these addresses* filters the map and lists to them; *Watch them* adds them (up to
+50) to the watchlist; *Copy indicators* gives the addresses, servers and techniques as text;
+*Copy AI prompt* gives the dossier as JSON for an AI assistant; *Download JSON* saves the whole
+dossier.
+
 ## What this means
 
 The source profile opens with a short explanation of what the console found, so that a

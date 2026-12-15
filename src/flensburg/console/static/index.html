@@ -200,6 +200,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="live" aria-selected="true">Live</button>
       <button role="tab" data-tab="highlights" aria-selected="false">Highlights</button>
+      <button role="tab" data-tab="actors" aria-selected="false" title="Top offenders: addresses, campaigns and organisations ranked by what they did">Actors</button>
       <button role="tab" data-tab="tops" aria-selected="false">Top</button>
       <button role="tab" data-tab="patterns" aria-selected="false">Patterns</button>
       <button role="tab" data-tab="tarpit" aria-selected="false">Tarpit</button>
@@ -259,6 +260,23 @@
       </div>
       <p class="hint" id="patterns-hint">Sources that behave the same, over the selected window.</p>
       <ol id="patterns" class="patterns"></ol>
+    </div>
+    <div id="tab-actors" class="tab" hidden>
+      <div class="seg" role="group" aria-label="Group by">
+        <button data-actors="ip" aria-pressed="true" title="Each address on its own">Addresses</button>
+        <button data-actors="campaign" aria-pressed="false" title="Addresses tied by the distinctive patterns they share: same exploit, download server, wordlist, commands">Campaigns</button>
+        <button data-actors="org" aria-pressed="false" title="The network (AS) that sends, or the research scanner that declares itself">Organisations</button>
+      </div>
+      <div class="live-bar">
+        <label class="hint">Show <select id="actors-verdict">
+          <option value="">all</option>
+          <option value="malicious" selected>malicious and suspicious</option>
+          <option value="recurring">back on several days</option>
+        </select></label>
+        <button id="actors-help" class="btn small" type="button" title="How the offender score is made">?</button>
+      </div>
+      <p class="hint pad" id="actors-hint"></p>
+      <ol id="actors" class="actors"></ol>
     </div>
     <div id="tab-tarpit" class="tab tarpit" hidden>
       <p class="hint">A scanner leaves one record per port it touches; a client held for an hour
@@ -467,6 +485,56 @@
       <textarea id="profile-text" rows="5" maxlength="4000" placeholder="What you found out about this source"></textarea>
       <button class="btn" type="submit">Save note</button> <span class="hint" id="profile-note-state"></span>
     </form>
+  </div>
+</dialog>
+
+<dialog id="actor" class="profile"><form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <header class="profile-head">
+    <h2 id="actor-title"></h2>
+    <div id="actor-badges" class="badges"></div>
+    <div class="head-actions">
+      <button id="actor-live" class="btn" title="Show only these addresses on the map and in the lists">Only these addresses</button>
+      <button id="actor-watch" class="btn" title="A critical alert whenever one of them shows up">Watch them</button>
+      <button id="actor-iocs" class="btn" title="Addresses, servers named in payloads and techniques, as text">Copy indicators</button>
+      <button id="actor-prompt" class="btn" title="The dossier as JSON for an AI assistant">Copy AI prompt</button>
+      <button id="actor-json" class="btn" title="The whole dossier as JSON">Download JSON</button>
+      <span class="hint" id="actor-state"></span>
+    </div>
+  </header>
+  <div class="profile-grid">
+    <section>
+      <h3>At a glance</h3>
+      <dl id="actor-kv" class="kv"></dl>
+      <h3>Activity <span class="hint">records per hour in this window</span></h3>
+      <canvas id="actor-hours" class="actor-hours" height="70"></canvas>
+      <div id="actor-history-box" hidden>
+        <h3>Days seen <span class="hint">long memory, busiest 30 addresses</span></h3>
+        <canvas id="actor-days" class="actor-hours" height="56"></canvas>
+      </div>
+      <h3>Tactics and techniques <span class="hint">MITRE ATT&amp;CK®, how many addresses</span></h3>
+      <div id="actor-attack"></div>
+      <h3>Why this score <span class="hint">points summed over its addresses; the total counts the busiest in full, the others half</span></h3>
+      <ol id="actor-score" class="tops"></ol>
+    </section>
+    <section>
+      <h3>What it did</h3>
+      <ol id="actor-tags" class="tops"></ol>
+      <div id="actor-exploits-box" hidden><h3>Exploits</h3><ol id="actor-exploits" class="tops"></ol></div>
+      <div id="actor-commands-box" hidden><h3>Shell commands</h3><ol id="actor-commands" class="samples"></ol></div>
+      <div id="actor-hosts-box" hidden><h3>Servers named in its payloads <span class="hint">nothing was contacted</span></h3><ol id="actor-hosts" class="samples"></ol></div>
+      <div id="actor-creds-box" hidden><h3>Logins tried <span class="hint" id="actor-creds-n"></span></h3><ol id="actor-creds" class="tops creds"></ol></div>
+      <h3>Ports</h3>
+      <ol id="actor-ports" class="tops"></ol>
+    </section>
+  </div>
+  <h3>Addresses it used <span class="hint">click one for its profile</span></h3>
+  <div class="table-wrap tall"><table class="actor-members">
+    <thead><tr><th>Address</th><th>Network</th><th>Verdict</th><th>Score</th><th>Records</th><th>Days</th><th>First</th><th>Last</th><th>Techniques</th></tr></thead>
+    <tbody id="actor-members"></tbody>
+  </table></div>
+  <div class="profile-grid">
+    <section><h3>Patterns they share</h3><ol id="actor-patterns" class="tops"></ol></section>
+    <section><h3>Where</h3><ol id="actor-where" class="tops"></ol></section>
   </div>
 </dialog>
 

@@ -518,3 +518,31 @@ table.decoys code { font: 11.5px/1.4 var(--mono); overflow-wrap: anywhere; }
 .prompt-opts select { background: var(--panel); border: 1px solid var(--line-2); border-radius: 3px; padding: 3px 6px; color: var(--text); }
 a.chip.attack { text-decoration: none; display: inline-block; margin: 0 4px 4px 0; color: var(--text-2); }
 a.chip.attack:hover { color: var(--text); border-color: var(--text-3); }
+
+/* Actors tab and dossier */
+.pad { padding: 0 12px; }
+.actors { list-style: none; margin: 0; padding: 0; }
+.actor { padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.actor:hover { background: var(--bg-2); }
+.actor-head { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; }
+.actor-head .rank { font: 11px var(--mono); color: var(--text-3); min-width: 1.6em; text-align: right; }
+.actor-head .label { font: 12px var(--mono); overflow-wrap: anywhere; }
+.actor-head .n { font: 600 13px var(--mono); color: var(--text); }
+.actor.has-listed .actor-head .label { color: var(--listed); }
+.score-bar { height: 3px; margin: 4px 0 4px 2.2em; background: var(--line); border-radius: 2px; position: relative; }
+.score-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--unlisted); border-radius: 2px; }
+.actor .meta { margin-left: 2.2em; font-size: 11px; color: var(--text-2); }
+.actor-chips { margin: 4px 0 0 2.2em; display: flex; flex-wrap: wrap; gap: 3px; }
+.actor-chips .chip { cursor: inherit; font-size: 10.5px; }
+canvas.actor-hours { width: 100%; display: block; border-radius: 3px; }
+.tactic { display: grid; grid-template-columns: 9.5em 1fr; gap: 6px; margin: 0 0 4px; align-items: start; }
+.tactic-name { font-size: 11px; color: var(--text-3); padding-top: 2px; }
+.table-wrap.tall { max-height: 320px; }
+table.actor-members { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.actor-members th { text-align: left; color: var(--text-3); font-weight: normal; position: sticky; top: 0; background: var(--bg-2); padding: 3px 8px 3px 0; }
+table.actor-members td { padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.actor-members td.num { font-family: var(--mono); text-align: right; }
+table.actor-members td.mono { font: 11px var(--mono); color: var(--text-2); }
+table.actor-members td.v-malicious { color: var(--listed); }
+table.actor-members td.v-suspicious { color: var(--unlisted); }
+table.actor-members td.v-benign { color: var(--text-3); }

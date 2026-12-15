@@ -3679,6 +3679,295 @@
     setTimeout(() => div.remove(), 7000);
   }
 
+  /* ---------------------------------------------------------------- actors */
+
+  let actorsBy = "ip";
+  let actorRows = [];
+  let currentActor = null;
+  const VERDICT_CLS = { malicious: "verdict malicious", suspicious: "verdict suspicious", benign: "verdict benign", unknown: "verdict unknown" };
+
+  async function loadActors() {
+    const list = $("actors");
+    $("actors-hint").textContent = "working…";
+    let d;
+    try {
+      const r = await fetch(`/api/actors?by=${actorsBy}&w=${windowSeconds()}&limit=100`);
+      if (!r.ok) { $("actors-hint").textContent = await r.text(); list.replaceChildren(); return; }
+      d = await r.json();
+    } catch (err) { $("actors-hint").textContent = "the console did not answer"; return; }
+    const show = $("actors-verdict").value;
+    actorRows = d.rows.filter((a) => !show
+      || (show === "recurring" ? a.days >= 2 : a.verdict === "malicious" || a.verdict === "suspicious"));
+    const what = { ip: "addresses", campaign: "campaigns", org: "organisations" }[actorsBy];
+    $("actors-hint").textContent = actorRows.length
+      ? `${actorRows.length} ${what}, ${$("f-window").selectedOptions[0].text.toLowerCase()}, by offender score.${d.memory ? "" : " Days seen need the long memory."}`
+      : `No ${what} to show in this window${show ? " with this choice" : ""}.`;
+    const top = actorRows.length ? actorRows[0].score || 1 : 1;
+    list.replaceChildren(...actorRows.map((a, i) => {
+      const item = document.createElement("li");
+      item.className = "actor" + (a.listed ? " has-listed" : "");
+      const head = document.createElement("div");
+      head.className = "actor-head";
+      const rank = Object.assign(document.createElement("span"), { className: "rank", textContent: String(i + 1) });
+      const name = Object.assign(document.createElement("span"), { className: "label", textContent: a.name });
+      const v = badge(a.verdict, VERDICT_CLS[a.verdict] || "");
+      const sc = Object.assign(document.createElement("span"), { className: "n", textContent: a.score.toFixed(0), title: "offender score" });
+      head.append(rank, name, v, sc);
+      const bar = document.createElement("div");
+      bar.className = "score-bar";
+      bar.style.setProperty("--w", `${Math.max(2, Math.round(a.score / top * 100))}%`);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const bits = [];
+      if (a.kind !== "ip") bits.push(`${a.ips} addresses`);
+      else if (a.org) bits.push(`${a.cc ? a.cc + " · " : ""}${a.org}`);
+      bits.push(`${a.records.toLocaleString()} records`);
+      if (a.days > 1) bits.push(`seen on ${a.days} days`);
+      bits.push(`last ${age(a.last)}`);
+      if (a.listed) bits.push(`${a.listed} listed`);
+      if (a.research) bits.push(`research: ${a.research}`);
+      meta.textContent = bits.join(" · ");
+      const chips = document.createElement("div");
+      chips.className = "actor-chips";
+      for (const t of a.tags) chips.append(Object.assign(document.createElement("span"), { className: "chip malicious", textContent: t }));
+      for (const t of a.techniques.slice(0, 4)) chips.append(Object.assign(document.createElement("span"), { className: "chip", textContent: t, title: "MITRE ATT&CK" }));
+      item.append(head, bar, meta, chips);
+      item.addEventListener("click", () => {
+        openActor(a);
+      });
+      return item;
+    }));
+  }
+
+  for (const b of document.querySelectorAll("[data-actors]")) {
+    b.addEventListener("click", () => {
+      actorsBy = b.dataset.actors;
+      for (const o of document.querySelectorAll("[data-actors]")) o.setAttribute("aria-pressed", String(o === b));
+      loadActors();
+    });
+  }
+  $("actors-verdict").addEventListener("change", loadActors);
+  $("actors-help").addEventListener("click", () => toast({ type: "info", title: "Offender score",
+    detail: "Exploits 10 each (up to 3), bot family 8, shell or download 8, logins 3 plus one point per five passwords, techniques 3, probes 1; then ports (square root), records (log), IoC lists 2, hours active and days seen. Research scanners keep a fifth unless they did something aggressive. In a group the busiest address counts in full and the others half." }));
+
+  function drawBars(canvas, points, fromTs, toTs, stepS, color) {
+    canvas.width = Math.max(200, canvas.clientWidth);
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#14181c";
+    ctx.fillRect(0, 0, w, h);
+    if (!points.length) return;
+    const bins = Math.max(1, Math.min(w, Math.ceil((toTs - fromTs) / stepS) + 1));
+    const counts = new Float32Array(bins);
+    for (const [t, n] of points) {
+      const i = Math.min(bins - 1, Math.max(0, Math.floor((t - fromTs) / stepS)));
+      counts[i] += n;
+    }
+    let max = 1;
+    for (const v of counts) max = Math.max(max, v);
+    const bw = w / bins;
+    ctx.fillStyle = color;
+    for (let i = 0; i < bins; i++) {
+      if (!counts[i]) continue;
+      const bh = Math.max(2, Math.log2(1 + counts[i]) / Math.log2(1 + max) * (h - 14));
+      ctx.fillRect(i * bw, h - 12 - bh, Math.max(1, bw - 1), bh);
+    }
+    ctx.fillStyle = COLORS.text;
+    ctx.font = "10px ui-monospace, monospace";
+    const fmt = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, month: "2-digit", day: "2-digit", hour: stepS < 86400 ? "2-digit" : undefined, minute: stepS < 86400 ? "2-digit" : undefined });
+    ctx.fillText(fmt(fromTs), 2, h - 2);
+    const end = fmt(toTs);
+    ctx.fillText(end, w - ctx.measureText(end).width - 2, h - 2);
+  }
+
+  async function openActor(a) {
+    currentActor = { row: a, d: null };
+    $("actor-title").textContent = a.kind === "ip" ? a.name : `${a.name}`;
+    $("actor-badges").replaceChildren(badge("loading…", "dim"));
+    $("actor-state").textContent = "";
+    if (!$("actor").open) $("actor").showModal();
+    let d;
+    try {
+      const r = await fetch(`/api/actors/dossier?w=${windowSeconds()}&ips=${encodeURIComponent(a.members.join(","))}`);
+      if (!r.ok) { $("actor-badges").replaceChildren(badge(await r.text(), "dim")); return; }
+      d = await r.json();
+    } catch (err) { $("actor-badges").replaceChildren(badge("the console did not answer", "dim")); return; }
+    currentActor.d = d;
+    const kindName = { ip: "single address", campaign: "campaign", org: a.research ? "research scanner" : "network" }[a.kind];
+    $("actor-badges").replaceChildren(
+      badge(`verdict: ${d.verdict}`, VERDICT_CLS[d.verdict] || ""),
+      badge(kindName), badge(`score ${d.score.toFixed(0)}`),
+      ...(d.members.some((m) => m.listed.length) ? [badge(`${d.members.filter((m) => m.listed.length).length} in IoC lists`, "listed")] : []),
+      ...(a.research ? [badge(`research scanner: ${a.research}`, "research")] : []));
+    const daysSeen = d.history ? d.history.length : 0;
+    fillKv($("actor-kv"), [
+      ["Addresses", `${d.ips}${a.ips > d.ips ? ` (of ${a.ips}; the dossier holds the top ${d.ips})` : ""}`],
+      ["Records", d.records.toLocaleString()],
+      ["Kinds", Object.entries(d.kinds).map(([k, n]) => `${k} ${n}`).join(" · ")],
+      ["First seen", new Date(d.first * 1000).toLocaleString([], { hour12: false })],
+      ["Last seen", `${new Date(d.last * 1000).toLocaleString([], { hour12: false })} (${age(d.last)})`],
+      ["Active for", duration(d.last - d.first)],
+      ["Days seen", d.history ? `${daysSeen} in the long memory` : ""],
+      ["Antennas", d.antennas.join(", ")],
+      ["Networks", d.networks.length > 1 ? `${d.networks.length} networks` : (d.networks[0] ? `AS${d.networks[0][0]} ${d.networks[0][1]}` : "")],
+      ["Countries", d.countries.map(([c, n]) => `${c} ${n}`).join(" · ")],
+    ]);
+    const lastHour = Math.floor(Date.now() / 3600000) * 3600;
+    // At least a day wide, so one busy hour reads as a burst, not as a full bar.
+    const firstHour = Math.min(d.hours.length ? d.hours[0][0] : lastHour, lastHour - 23 * 3600);
+    drawBars($("actor-hours"), d.hours, firstHour, Math.max(lastHour, d.hours.length ? d.hours[d.hours.length - 1][0] : lastHour), 3600, COLORS.unlisted);
+    $("actor-history-box").hidden = !(d.history && d.history.length);
+    if (d.history && d.history.length) {
+      const today = Math.floor(Date.now() / 86400000) * 86400;
+      drawBars($("actor-days"), d.history.map(([day, n]) => [day, n]), Math.min(d.history[0][0], today - 13 * 86400), today, 86400, COLORS.listed);
+    }
+    // ATT&CK by tactic
+    const byTactic = new Map();
+    for (const t of d.techniques) {
+      if (!byTactic.has(t.tactic)) byTactic.set(t.tactic, []);
+      byTactic.get(t.tactic).push(t);
+    }
+    $("actor-attack").replaceChildren(...[...byTactic.entries()].map(([tactic, list]) => {
+      const row = document.createElement("div");
+      row.className = "tactic";
+      row.append(Object.assign(document.createElement("span"), { className: "tactic-name", textContent: tactic }));
+      const box = document.createElement("div");
+      box.className = "tag-chips";
+      for (const t of list) {
+        box.append(Object.assign(document.createElement("a"), {
+          className: "chip attack", href: t.url, target: "_blank", rel: "noopener noreferrer",
+          textContent: `${t.id} ${t.name}${d.ips > 1 ? ` · ${t.members}` : ""}`,
+          title: `${t.members} of ${d.ips} addresses · opens attack.mitre.org`,
+        }));
+      }
+      row.append(box);
+      return row;
+    }));
+    if (!d.techniques.length) $("actor-attack").append(Object.assign(document.createElement("p"), { className: "hint", textContent: "Nothing mapped yet." }));
+    $("actor-score").replaceChildren(...d.score_parts.map(([k, v]) => li(k, v.toFixed(1))));
+    $("actor-tags").replaceChildren(...d.tags.filter((t) => t.family !== "network" || d.ips === 1).slice(0, 16).map((t) =>
+      li(`${t.family}: ${t.name}`, d.ips > 1 ? `${t.members}/${d.ips}` : "", () => { $("actor").close(); setField("f-tag", t.tag, false); }, t.intent === "malicious" ? "listed" : "")));
+    $("actor-exploits-box").hidden = !d.exploits.length;
+    $("actor-exploits").replaceChildren(...d.exploits.map((x) => li(x, "")));
+    $("actor-commands-box").hidden = !d.commands.length;
+    $("actor-commands").replaceChildren(...d.commands.map((c) => {
+      const item = document.createElement("li");
+      item.append(Object.assign(document.createElement("code"), { textContent: c }), Object.assign(document.createElement("span"), { className: "n" }));
+      return item;
+    }));
+    $("actor-hosts-box").hidden = !d.hosts.length;
+    $("actor-hosts").replaceChildren(...d.hosts.map((h) => {
+      const item = document.createElement("li");
+      item.append(Object.assign(document.createElement("code"), { textContent: h }), Object.assign(document.createElement("span"), { className: "n" }));
+      return item;
+    }));
+    $("actor-creds-box").hidden = !d.credentials.length;
+    $("actor-creds-n").textContent = d.credentials_total > d.credentials.length ? `the 30 most tried of ${d.credentials_total}` : "";
+    $("actor-creds").replaceChildren(...d.credentials.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
+    $("actor-ports").replaceChildren(...d.ports.slice(0, 20).map(([p, n]) => li(String(p), n)));
+    $("actor-members").replaceChildren(...d.members.map((m) => {
+      const tr = document.createElement("tr");
+      const ipTd = document.createElement("td");
+      const link = Object.assign(document.createElement("button"), { className: "link", type: "button", textContent: m.ip });
+      link.addEventListener("click", () => { $("actor").close(); openProfile(m.ip); });
+      ipTd.append(link);
+      if (m.listed.length) ipTd.append(" ", badge("listed", "listed"));
+      const fmt = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+      tr.append(ipTd,
+        Object.assign(document.createElement("td"), { textContent: `${m.cc || ""} ${m.asn ? "AS" + m.asn : ""} ${m.org || ""}`.trim() }),
+        Object.assign(document.createElement("td"), { textContent: m.verdict, className: "v-" + m.verdict }),
+        Object.assign(document.createElement("td"), { className: "num", textContent: m.score.toFixed(0) }),
+        Object.assign(document.createElement("td"), { className: "num", textContent: m.n.toLocaleString() }),
+        Object.assign(document.createElement("td"), { className: "num", textContent: m.days || "" }),
+        Object.assign(document.createElement("td"), { textContent: fmt(m.first) }),
+        Object.assign(document.createElement("td"), { textContent: fmt(m.last) }),
+        Object.assign(document.createElement("td"), { className: "mono", textContent: m.techniques.join(" ") }));
+      return tr;
+    }));
+    $("actor-patterns").replaceChildren(...d.patterns.filter((p) => !p.common).slice(0, 20).map((p) =>
+      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, d.ips > 1 ? `${p.members}/${d.ips} · ${p.sources} in all` : `${p.sources} sources`,
+         () => { $("actor").close(); showPattern(p.kind, p.id); })));
+    if (!$("actor-patterns").children.length) $("actor-patterns").append(li("none", ""));
+    $("actor-where").replaceChildren(
+      ...d.countries.map(([c, n]) => li(c, n)),
+      ...d.networks.map(([asn, org, n]) => li(`AS${asn} ${org}`, n, () => { $("actor").close(); openNetwork({ asn }); })));
+  }
+
+  function actorIndicators() {
+    const d = currentActor && currentActor.d;
+    if (!d) return "";
+    const lines = [`# ${currentActor.row.name} — ${d.ips} addresses, verdict ${d.verdict}`,
+      `# first ${new Date(d.first * 1000).toISOString()} last ${new Date(d.last * 1000).toISOString()}`,
+      "", "## addresses", ...d.members.map((m) => m.ip)];
+    if (d.hosts.length) lines.push("", "## servers named in payloads (not contacted)", ...d.hosts);
+    if (d.techniques.length) lines.push("", "## MITRE ATT&CK", ...d.techniques.map((t) => `${t.id} ${t.name}`));
+    return lines.join("\n") + "\n";
+  }
+
+  async function copyText(text, btn) {
+    const old = btn.textContent;
+    try {
+      if (window.isSecureContext && navigator.clipboard) await navigator.clipboard.writeText(text);
+      else {
+        const ta = Object.assign(document.createElement("textarea"), { value: text });
+        ta.style.position = "fixed"; ta.style.opacity = "0";
+        $("actor").append(ta); ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        if (!ok) throw new Error("copy refused");
+      }
+      btn.textContent = "Copied";
+    } catch (err) { btn.textContent = "Copy failed"; }
+    setTimeout(() => { btn.textContent = old; }, 1500);
+  }
+
+  $("actor-live").addEventListener("click", () => {
+    if (!currentActor || !currentActor.d) return;
+    setField("f-src", currentActor.d.members.map((m) => m.ip).join(", "), false);
+    $("actor").close();
+    selectTab("live");
+  });
+  $("actor-watch").addEventListener("click", async () => {
+    if (!currentActor || !currentActor.d) return;
+    const ips = currentActor.d.members.map((m) => m.ip).slice(0, 50);
+    $("actor-state").textContent = `adding ${ips.length}…`;
+    let failed = 0;
+    for (const ip of ips) {
+      const res = await addWatch(ip, `actor: ${currentActor.row.name}`.slice(0, 120));
+      if (res.error) failed++;
+    }
+    $("actor-state").textContent = failed ? `${ips.length - failed} watched, ${failed} refused` : `${ips.length} watched`;
+  });
+  $("actor-iocs").addEventListener("click", () => copyText(actorIndicators(), $("actor-iocs")));
+  $("actor-prompt").addEventListener("click", () => {
+    if (!currentActor || !currentActor.d) return;
+    const d = currentActor.d;
+    const out = {
+      task: "Assess this actor from all its addresses: what kind of actor it is (research scanner, botnet, brute forcer, exploit campaign, human operator), what it is after, how it behaves over time and across addresses, whether the addresses really belong together, and what a defender should do. Separate what the data shows from what you infer.",
+      context: "These records come from an Internet-facing sensor that exposes no real service: a tarpit, decoy services, a listener that keeps the first bytes clients send, and a make-believe BusyBox shell. Every connection is unsolicited. Logins are what scanners tried against decoys. Nothing named in payloads was fetched. Times are UTC. The grouping and the offender score are the console's own heuristics.",
+      actor: { name: currentActor.row.name, grouping: currentActor.row.kind, addresses: d.ips, records: d.records,
+        first_seen: new Date(d.first * 1000).toISOString(), last_seen: new Date(d.last * 1000).toISOString(),
+        verdict: d.verdict, offender_score: d.score, score_parts: Object.fromEntries(d.score_parts),
+        days_seen: d.history ? d.history.length : undefined },
+      mitre_attack: d.techniques.map((t) => ({ id: t.id, name: t.name, tactic: t.tactic, addresses: t.members })),
+      behaviour: { kinds: d.kinds, tags: d.tags.map((t) => ({ tag: t.tag, about: t.about, addresses: t.members })),
+        exploits: d.exploits, shell_commands: d.commands, servers_named: d.hosts,
+        logins: d.credentials.slice(0, 20).map(([u, , n]) => ({ user: u, tries: n })),
+        ports: d.ports.slice(0, 20), shared_patterns: d.patterns.filter((p) => !p.common).slice(0, 15).map((p) => `${p.kind}: ${p.label} (${p.members} of these addresses, ${p.sources} sources in all)`) },
+      infrastructure: { countries: d.countries, networks: d.networks.map(([a, o, n]) => `AS${a} ${o} (${n})`),
+        addresses: d.members.slice(0, 60).map((m) => ({ ip: m.ip, cc: m.cc, asn: m.asn, org: m.org, verdict: m.verdict, records: m.n, days_seen: m.days, ioc_lists: m.listed, research: m.research })) },
+      hourly_activity: d.hours.slice(-72),
+    };
+    copyText(JSON.stringify(out, null, 2), $("actor-prompt"));
+  });
+  $("actor-json").addEventListener("click", () => {
+    if (!currentActor || !currentActor.d) return;
+    const blob = new Blob([JSON.stringify({ actor: currentActor.row, dossier: currentActor.d }, null, 2)], { type: "application/json" });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `actor-${currentActor.row.id.replace(/[^a-z0-9.-]+/gi, "_")}.json` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+
   /* ------------------------------------------------------------- watchlist */
 
   async function loadWatch() {
@@ -4258,6 +4547,7 @@
     if (name === "tops") renderTops(matching);
     if (name === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
     if (name === "patterns") loadPatterns();
+    if (name === "actors") loadActors();
     if (name === "tarpit") loadTarpit();
     if (name === "highlights") renderHighlights();
     if (name === "status" && $("st-mirror").children.length <= 1 && !$("st-mirror").dataset.loaded) { $("st-mirror").dataset.loaded = "1"; loadMirror(false); }
