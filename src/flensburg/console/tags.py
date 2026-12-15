@@ -102,6 +102,8 @@ ACTIVITY = {
                 "program."),
     "tarpit": ("Caught in a tarpit", "unknown", "Connected to a tarpit and got stuck."),
     "payload": ("Sent data", "unknown", "Connected and sent something after the handshake."),
+    "decoy": ("Decoy service hit", "unknown", "Connected to a decoy service (OpenCanary) such "
+              "as RDP, SMB or a database."),
     "shell": ("Shell session", "malicious", "Logged into the make-believe BusyBox shell and "
               "typed commands."),
     "reflection": ("Reflector (backscatter)", "unknown", "Answered requests that someone sent "
@@ -163,6 +165,10 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append("activity:tarpit")
     elif kind == "payload":
         tags.append("activity:payload")
+    elif kind == "decoy":
+        # Any decoy service hit (OpenCanary): RDP, SMB, a database, not only telnet and VNC.
+        # The login decoys also get activity:login above when they captured a credential.
+        tags.append("activity:decoy")
     bs = e.get("bs") or {}
     if bs.get("type") == "reflection":
         tags.append("activity:reflection")
@@ -186,6 +192,19 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
     return tags
 
 
+GENERIC_ACTORS = frozenset("actor:" + g for g in
+                           ("scanners", "misc", "other", "others", "unknown", "generic",
+                            "unsorted", "unnamed scanner"))
+
+
+def drop_generic_actor(tags: Any) -> list:
+    """Drop the catch-all ``actor:scanners`` (and its kin) when a named scanner tag is there:
+    ``actor:modat`` already says who it is, so the generic one only repeats the category."""
+    tags = list(tags)
+    named = any(t.startswith("actor:") and t not in GENERIC_ACTORS for t in tags)
+    return [t for t in tags if not (named and t in GENERIC_ACTORS)]
+
+
 def intent(tag: str) -> str:
     family, _, rest = tag.partition(":")
     if family in ("exploit", "family", "technique"):
@@ -200,11 +219,15 @@ def intent(tag: str) -> str:
     return "unknown"
 
 
-def verdict(tags: Any, research: str | None = None) -> str:
+def verdict(tags: Any, research: str | None = None, listed: bool = False) -> str:
     aggressive = any(intent(t) == "malicious" for t in tags)
     if research or any(t.startswith("actor:") for t in tags):
         return "suspicious" if aggressive else "benign"
-    return "malicious" if aggressive else "unknown"
+    if aggressive:
+        return "malicious"
+    # On an IoC blocklist but with nothing aggressive seen here: a feed such as ipsum lists
+    # addresses already caught attacking elsewhere, so this is more than unknown.
+    return "suspicious" if listed else "unknown"
 
 
 def describe(tag: str) -> dict[str, str]:

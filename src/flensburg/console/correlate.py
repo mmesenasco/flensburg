@@ -28,8 +28,9 @@ from typing import Any
 from . import attack
 from .dissect import source_port_habit
 from .intel import BY_ID
+from .registry import rir_mismatch
 from .shellcluster import ShellClusters
-from .tags import describe, verdict
+from .tags import describe, drop_generic_actor, verdict
 
 KINDS = ("tcp", "http", "tls", "client", "exploit", "host", "cred", "wordlist", "commands",
          "variant", "marker", "multi", "payload", "decoy", "ports")
@@ -232,7 +233,7 @@ class Source:
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
                  "hops", "sports", "tags", "conns", "clients", "conn_times", "blind_creds",
-                 "protocols")
+                 "protocols", "pattern_hits")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -264,6 +265,9 @@ class Source:
         # Distinct application protocols this source has spoken, in the order first seen: a
         # source that speaks several is a broad scanner/fingerprinter.
         self.protocols: OrderedDict[str, None] = OrderedDict()
+        # How many of this source's records fell under each pattern, so the profile can say
+        # "this source, 12 times" next to "30 sources in all".
+        self.pattern_hits: Counter = Counter()
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -305,6 +309,17 @@ def rhythm(times: list[float], conn_times: list[float] | None = None) -> dict[st
     else:
         kind = "bursty"
     return {"median_s": round(median, 2), "spread": round(spread, 2), "kind": kind}
+
+
+def port_bands(ports: Counter, other: int = 0) -> dict[str, int]:
+    """How many distinct ports fall in each range. When every port was hit once, a top-20 list
+    says nothing; the spread across the ranges and the distinct count do. ``other`` is the ports
+    seen but not kept individually (counted as dynamic, where most ephemeral ports land)."""
+    system = sum(1 for p in ports if p < 1024)
+    registered = sum(1 for p in ports if 1024 <= p <= 49151)
+    dynamic = sum(1 for p in ports if p > 49151)
+    return {"distinct": len(ports) + other, "system": system, "registered": registered,
+            "dynamic": dynamic + other, "untracked": other}
 
 
 def sweep(sequence: list[int]) -> str | None:
@@ -579,6 +594,8 @@ class Correlator:
             p.members.add(s.ip)
         if len(s.patterns) < MAX_SIGS:
             s.patterns.add(pid)
+        if pid in s.patterns:
+            s.pattern_hits[pid] += 1
         return pid, kind, p.label
 
     def prune(self, now: float) -> None:
@@ -744,7 +761,7 @@ class Correlator:
             if p is not None:
                 n = len(p.members & self.sources.keys())
                 patterns.append({"id": pid, "kind": p.kind, "label": p.label, "sources": n,
-                                 "common": self.common(n)})
+                                 "common": self.common(n), "n": s.pattern_hits.get(pid, 0)})
         if 2 <= len(s.ports) <= 32 and not s.ports_other:
             key = ",".join(map(str, sorted(s.ports)))
             same = sum(1 for o in self.sources.values()
@@ -765,6 +782,7 @@ class Correlator:
             "clients": [[k, n] for k, n in s.clients.items()],
             "ports": [[p, c] for p, c in s.ports.most_common()],
             "ports_other": s.ports_other,
+            "port_bands": port_bands(s.ports, s.ports_other),
             "antennas": sorted(s.antennas),
             "score": s.score,
             "tarpit_s": round(s.tarpit_s, 1),
@@ -772,14 +790,16 @@ class Correlator:
             "services": dict(s.services),
             "rhythm": rhythm(list(s.times), list(s.conn_times)),
             "hops": [[h, n] for h, n in s.hops.most_common(5)],
-            "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()],
+            "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()
+                     if t in set(drop_generic_actor(s.tags))],
             "attack": [attack.describe(t) for t in attack.techniques(
                 (t for t, _ in s.tags.most_common()), "syn")],
-            "verdict": verdict(s.tags, s.research),
+            "verdict": verdict(s.tags, s.research, bool(s.feeds)),
             "source_ports": source_port_habit(list(s.sports)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,
             "neighbours": self.neighbours(ip),
+            "rir_note": rir_mismatch(ip, s.cc),
             "same_network": sum(1 for o in self.sources.values()
                                 if s.asn and o.asn == s.asn) - (1 if s.asn else 0),
         }

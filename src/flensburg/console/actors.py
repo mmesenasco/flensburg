@@ -26,7 +26,7 @@ from typing import Any
 from . import attack
 from .correlate import CAMPAIGN_KINDS, TIMES, Analysis, Correlator, Source
 from .filters import Filters
-from .tags import describe, intent, verdict
+from .tags import describe, drop_generic_actor, intent, verdict
 from .tracked import ANCHOR_KINDS
 
 VERDICT_RANK = {"malicious": 3, "suspicious": 2, "unknown": 1, "benign": 0}
@@ -63,14 +63,16 @@ def score_parts(s: Source, days: int = 0) -> dict[str, float]:
         parts["ports"] += math.sqrt(min(ports, 1000)) / 3
     if s.n:
         parts["records"] += math.log10(s.n + 1) * 2
-    if s.feeds:
+    aggressive = any(intent(t) == "malicious" for t in s.tags)
+    if s.feeds and not (s.research and not aggressive):
+        # A declared scanner that did nothing aggressive gets no IoC-list points: feeds such
+        # as ipsum include scanners by their nature, so the listing says nothing new about it.
         parts["IoC lists"] += 2
     span_h = max(0.0, s.last - s.first) / 3600
     if span_h:
         parts["hours active"] += min(span_h, 48) / 8
     if days > 1:
         parts["days seen"] += min(days, 30) / 3
-    aggressive = any(intent(t) == "malicious" for t in s.tags)
     if s.research and not aggressive:
         for k in parts:
             parts[k] *= 0.2
@@ -82,7 +84,7 @@ def score(s: Source, days: int = 0) -> float:
 
 
 def source_verdict(s: Source) -> str:
-    return verdict(s.tags, s.research)
+    return verdict(s.tags, s.research, bool(s.feeds))
 
 
 def worst(verdicts: Iterable[str]) -> str:
@@ -297,7 +299,8 @@ class Actors:
             "networks": [[a, org_names.get(a, ""), n] for a, n in networks.most_common(10)],
             "antennas": sorted(antennas),
             "services": dict(services.most_common(10)),
-            "tags": [{**describe(t), "members": n} for t, n in tag_members.most_common(30)],
+            "tags": [{**describe(t), "members": n} for t, n in tag_members.most_common(30)
+                     if t in set(drop_generic_actor(tag_members))],
             "techniques": techniques,
             "credentials": [[u, p, n] for (u, p), n in creds.most_common(30)],
             "credentials_total": len(creds),
