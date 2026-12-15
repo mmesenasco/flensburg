@@ -1,0 +1,290 @@
+"""Actors: sources ranked by what they did, and the groups they belong to.
+
+The live list is about records; an investigation is about who. This module ranks *actors*
+three ways and builds a dossier for any of them:
+
+- **single addresses**, by an offender score;
+- **campaigns**: sources tied together by the distinctive patterns they share (the same
+  exploit, download server, wordlist, commands, bot variant…), as in Analysis → Campaigns;
+- **organisations**: the network (AS) that sends, or the research scanner that declares itself.
+
+The **offender score** is written by hand and explained in the dossier. It rewards what costs a
+defender something (exploits, a working shell, downloads, bot families, logins with many
+passwords), then breadth (ports), persistence (hours active, days seen in the long memory) and
+volume, each with a ceiling so that one dimension cannot hide the others. Declared research
+scanners keep a fifth of it unless they did something aggressive.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from typing import Any
+
+from . import attack
+from .correlate import CAMPAIGN_KINDS, Analysis, Correlator, Source
+from .tags import describe, intent, verdict
+
+VERDICT_RANK = {"malicious": 3, "suspicious": 2, "unknown": 1, "benign": 0}
+MAX_MEMBERS = 200  # addresses an actor row carries, for the dossier
+STRONG_KINDS = frozenset({"host", "commands", "variant", "wordlist"})
+
+
+def score_parts(s: Source, days: int = 0) -> dict[str, float]:
+    """The offender score of one source, by part."""
+    parts: Counter = Counter()
+    exploits = probes = 0
+    for tag in s.tags:
+        family, _, rest = tag.partition(":")
+        if family == "exploit" and exploits < 3:
+            exploits += 1
+            parts["exploits"] += 10
+        elif family == "family":
+            parts["bot family"] += 8
+        elif family == "technique":
+            parts["techniques"] += 3
+        elif family == "probe" and probes < 5:
+            probes += 1
+            parts["probes"] += 1
+        elif tag in ("activity:shell", "activity:dropper"):
+            parts["shell and downloads"] += 8
+        elif tag == "activity:login":
+            parts["logins"] += 3
+        elif tag == "activity:payload":
+            parts["data sent"] += 1
+    if s.creds:
+        parts["logins"] += min(len(s.creds), 50) / 5
+    ports = len(s.ports) + s.ports_other
+    if ports:
+        parts["ports"] += math.sqrt(min(ports, 1000)) / 3
+    if s.n:
+        parts["records"] += math.log10(s.n + 1) * 2
+    if s.feeds:
+        parts["IoC lists"] += 2
+    span_h = max(0.0, s.last - s.first) / 3600
+    if span_h:
+        parts["hours active"] += min(span_h, 48) / 8
+    if days > 1:
+        parts["days seen"] += min(days, 30) / 3
+    aggressive = any(intent(t) == "malicious" for t in s.tags)
+    if s.research and not aggressive:
+        for k in parts:
+            parts[k] *= 0.2
+    return {k: round(v, 1) for k, v in parts.most_common() if v >= 0.05}
+
+
+def score(s: Source, days: int = 0) -> float:
+    return round(sum(score_parts(s, days).values()), 1)
+
+
+def source_verdict(s: Source) -> str:
+    return verdict(s.tags, s.research)
+
+
+def worst(verdicts: Iterable[str]) -> str:
+    return max(verdicts, key=lambda v: VERDICT_RANK.get(v, 1), default="unknown")
+
+
+class Actors:
+    def __init__(self, corr: Correlator) -> None:
+        self.corr = corr
+
+    def _alive(self, window_s: float, now: float | None = None) -> list[Source]:
+        now = time.time() if now is None else now
+        cutoff = now - window_s if window_s else 0.0
+        return [s for s in self.corr.sources.values() if s.last >= cutoff]
+
+    def _row(self, kind: str, key: str, name: str, members: list[Source],
+             days: dict[str, int], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        scored = sorted(((score(s, days.get(s.ip, 0)), s) for s in members),
+                        key=lambda x: -x[0])
+        # The busiest member counts in full, the others half: ten addresses doing the same
+        # thing are one actor with more reach, not ten times the threat.
+        total = scored[0][0] + sum(x for x, _ in scored[1:]) / 2 if scored else 0.0
+        tags: Counter = Counter()
+        techniques: Counter = Counter()
+        countries: Counter = Counter()
+        for _, s in scored:
+            tags.update(set(s.tags))
+            techniques.update(set(attack.techniques(s.tags, "syn")))
+            if s.cc:
+                countries[s.cc] += 1
+        notable = [t for t, _ in tags.most_common()
+                   if t.split(":", 1)[0] in ("exploit", "family", "technique")
+                   or t in ("activity:shell", "activity:dropper", "activity:login")][:5]
+        return {
+            "id": f"{kind}:{key}", "kind": kind, "name": name,
+            "ips": len(members), "members": [s.ip for _, s in scored[:MAX_MEMBERS]],
+            "records": sum(s.n for s in members),
+            "first": min(s.first for s in members), "last": max(s.last for s in members),
+            "score": round(total, 1), "verdict": worst(source_verdict(s) for s in members),
+            "listed": sum(1 for s in members if s.feeds),
+            "research": next((s.research for s in members if s.research), None),
+            "countries": [c for c, _ in countries.most_common(3)],
+            "techniques": [t for t, _ in techniques.most_common(6)],
+            "tags": [describe(t)["name"] for t in notable],
+            "days": max((days.get(s.ip, 0) for s in members), default=0),
+            **(extra or {}),
+        }
+
+    def by_source(self, window_s: float, days: dict[str, int], limit: int = 100,
+                  now: float | None = None) -> list[dict[str, Any]]:
+        sources = self._alive(window_s, now)
+        rows = []
+        # Score everything (cheap), build rows only for the best.
+        best = sorted(sources, key=lambda s: -score(s, days.get(s.ip, 0)))[:limit]
+        for s in best:
+            name = s.ip
+            rows.append(self._row("ip", s.ip, name, [s], days,
+                                  {"org": s.org, "asn": s.asn, "cc": s.cc}))
+        return rows
+
+    def by_org(self, window_s: float, days: dict[str, int], limit: int = 100,
+               now: float | None = None) -> list[dict[str, Any]]:
+        groups: dict[str, list[Source]] = defaultdict(list)
+        names: dict[str, str] = {}
+        for s in self._alive(window_s, now):
+            if s.research:
+                key = f"rs-{s.research}"
+                names[key] = f"{s.research} (research scanner)"
+            elif s.asn:
+                key = f"as-{s.asn}"
+                names[key] = f"AS{s.asn} {s.org or ''}".strip()
+            else:
+                continue
+            groups[key].append(s)
+        rows = [self._row("org", key, names[key], members, days,
+                          {"asn": members[0].asn if key.startswith("as-") else None})
+                for key, members in groups.items()]
+        rows.sort(key=lambda r: -r["score"])
+        return rows[:limit]
+
+    def campaign_input(self, window_s: float, now: float | None = None) -> list[tuple]:
+        """Pattern memberships for grouping. Two shared patterns tie two sources, but one is
+        enough for the kinds that name an actor by themselves: the same download server, the
+        same shell commands or bot variant, the same wordlist opening. Those count twice."""
+        out = []
+        for pid, kind, label, members in Analysis(self.corr).campaign_input(window_s, now):
+            out.append((pid, kind, label, members))
+            if kind in STRONG_KINDS:
+                out.append((pid, kind, label, members))
+        return out
+
+    def by_campaign(self, groups: list[dict[str, Any]], days: dict[str, int],
+                    limit: int = 100) -> list[dict[str, Any]]:
+        rows = []
+        for g in groups:
+            members = [self.corr.sources[ip] for ip in g["members"] if ip in self.corr.sources]
+            if len(members) < 2:
+                continue
+            patterns = list({p["id"]: p for p in g["patterns"]}.values())
+            top = patterns[0] if patterns else None
+            name = top["label"] if top else "campaign"
+            key = min(s.ip for s in members)
+            rows.append(self._row("campaign", key, name[:120], members, days,
+                                  {"patterns": patterns[:5]}))
+        rows.sort(key=lambda r: -r["score"])
+        return rows[:limit]
+
+    # -- dossier ----------------------------------------------------------------------------
+
+    def dossier(self, ips: list[str], days: dict[str, int],
+                window_s: float = 0, now: float | None = None) -> dict[str, Any] | None:
+        members = [self.corr.sources[ip] for ip in dict.fromkeys(ips)
+                   if ip in self.corr.sources]
+        if not members:
+            return None
+        now = time.time() if now is None else now
+        member_rows = []
+        kinds: Counter = Counter()
+        ports: Counter = Counter()
+        countries: Counter = Counter()
+        networks: Counter = Counter()
+        org_names: dict[int, str] = {}
+        antennas: set[str] = set()
+        tag_members: Counter = Counter()
+        tech_members: Counter = Counter()
+        creds: Counter = Counter()
+        pattern_members: Counter = Counter()
+        hours: Counter = Counter()
+        services: Counter = Counter()
+        parts_total: Counter = Counter()
+        for s in members:
+            d = days.get(s.ip, 0)
+            parts = score_parts(s, d)
+            parts_total.update(parts)
+            techs = attack.techniques(s.tags, "syn")
+            member_rows.append({
+                "ip": s.ip, "cc": s.cc, "country": s.country, "asn": s.asn, "org": s.org,
+                "n": s.n, "first": s.first, "last": s.last, "score": round(sum(parts.values()), 1),
+                "verdict": source_verdict(s), "listed": list(s.feeds), "research": s.research,
+                "days": d, "techniques": techs,
+                "ports": len(s.ports) + s.ports_other,
+            })
+            kinds.update(s.kinds)
+            ports.update(s.ports)
+            if s.cc:
+                countries[s.cc] += 1
+            if s.asn:
+                networks[s.asn] += 1
+                org_names[s.asn] = s.org or ""
+            antennas |= s.antennas
+            tag_members.update(set(s.tags))
+            tech_members.update(set(techs))
+            for (user, password), n in s.creds.items():
+                creds[(user, password)] += n
+            pattern_members.update(s.patterns)
+            services.update(s.services)
+            for t in s.times:
+                hours[int(t // 3600)] += 1
+        member_rows.sort(key=lambda r: -r["score"])
+        patterns = []
+        for pid, n in pattern_members.most_common():
+            p = self.corr.patterns.get(pid)
+            if p is None or p.kind not in CAMPAIGN_KINDS + ("tcp", "client"):
+                continue
+            patterns.append({"id": pid, "kind": p.kind, "label": p.label, "members": n,
+                             "sources": len(p.members & self.corr.sources.keys()),
+                             "common": self.corr.common(len(p.members))})
+            if len(patterns) >= 40:
+                break
+        by_kind = defaultdict(list)
+        for p in patterns:
+            by_kind[p["kind"]].append(p["label"])
+        techniques = []
+        for tid, n in tech_members.most_common():
+            techniques.append({**attack.describe(tid), "members": n})
+        tactic_order = ["Reconnaissance", "Resource Development", "Initial Access", "Execution",
+                        "Persistence", "Defense Evasion", "Credential Access",
+                        "Command and Control", "Impact"]
+        techniques.sort(key=lambda t: (tactic_order.index(t["tactic"])
+                                       if t["tactic"] in tactic_order else 99, -t["members"]))
+        return {
+            "members": member_rows,
+            "ips": len(members),
+            "records": sum(s.n for s in members),
+            "first": min(s.first for s in members), "last": max(s.last for s in members),
+            "verdict": worst(r["verdict"] for r in member_rows),
+            "score": round(member_rows[0]["score"]
+                           + sum(r["score"] for r in member_rows[1:]) / 2, 1),
+            "score_parts": [[k, round(v, 1)] for k, v in parts_total.most_common()],
+            "kinds": dict(kinds.most_common()),
+            "ports": [[p, n] for p, n in ports.most_common(25)],
+            "countries": [[c, n] for c, n in countries.most_common(10)],
+            "networks": [[a, org_names.get(a, ""), n] for a, n in networks.most_common(10)],
+            "antennas": sorted(antennas),
+            "services": dict(services.most_common(10)),
+            "tags": [{**describe(t), "members": n} for t, n in tag_members.most_common(30)],
+            "techniques": techniques,
+            "credentials": [[u, p, n] for (u, p), n in creds.most_common(30)],
+            "credentials_total": len(creds),
+            "patterns": patterns,
+            "exploits": [t["name"] for t in (describe(x) for x, _ in tag_members.most_common())
+                         if t["family"] == "exploit"],
+            "hosts": by_kind.get("host", [])[:20],
+            "commands": (by_kind.get("variant", []) + by_kind.get("commands", []))[:10],
+            "hours": [[h * 3600, n] for h, n in sorted(hours.items())],
+            "window_s": window_s, "now": now,
+        }
