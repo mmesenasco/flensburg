@@ -268,7 +268,32 @@ def misdirected(value: str) -> str | None:
 
 
 SIGNATURES += (Signature("binary-probe", "Binary data where a user name was expected", (),
-                         kind="recon", manual=True),)
+                         kind="recon", manual=True),
+               Signature("wrong-port-other", "A protocol sent to the port of another service",
+                         (), kind="recon", manual=True))
+BY_ID = {s.id: s for s in SIGNATURES}
+
+# What each well-known port expects. A listener payload in another protocol is a scanner that
+# tries every protocol on every port (Modat, Driftnet and the like do), or a misconfigured tool.
+EXPECTED: dict[int, frozenset[str]] = {
+    p: frozenset(v) for p, v in {
+        80: {"http"}, 81: {"http"}, 8000: {"http"}, 8080: {"http"}, 8888: {"http"},
+        7547: {"http"}, 9200: {"http"}, 443: {"tls"}, 8443: {"tls", "http"},
+        22: {"ssh"}, 2222: {"ssh"}, 3389: {"rdp"}, 445: {"smb"}, 139: {"smb"},
+        1883: {"mqtt"}, 8883: {"tls"}, 6379: {"redis"}, 2375: {"http"}, 2376: {"tls", "http"},
+        5555: {"adb"}, 27017: {"mongodb"}, 5432: {"postgres"}, 502: {"modbus"},
+        102: {"tpkt"}, 44818: {"enip"}, 20000: {"dnp3"}, 5060: {"sip"},
+    }.items()}
+NOT_A_PROTOCOL = frozenset({"unknown", "empty", ""})
+
+
+def port_mismatch(detail: dict[str, Any], port: int | None) -> str | None:
+    """``protocol@port`` when a listener payload is not what its port expects."""
+    protocol = str(detail.get("protocol") or "")
+    expected = EXPECTED.get(port) if isinstance(port, int) else None
+    if expected is None or protocol in NOT_A_PROTOCOL or protocol in expected:
+        return None
+    return f"{protocol}@{port}"
 BY_ID = {s.id: s for s in SIGNATURES}
 
 IAC_SEQUENCE = re.compile(r"\xff\xfa.*?\xff\xf0|\xff[\xfb-\xfe].|\xff[\xf0-\xfa]",
@@ -477,6 +502,10 @@ def client_identity(kind: str, detail: dict[str, Any]) -> list[list[str]]:
                  if keys.get(key)]
         if parts:
             out.append(["mssql", " · ".join(parts)])
+    elif module == "vnc":
+        version = keys.get("VNC CLIENT VERSION")
+        if isinstance(version, str) and version.strip():
+            out.append(["vnc", f"version {version.strip()[:40]}"])
     return out
 
 

@@ -24,6 +24,7 @@ from .intel import (
     indicators,
     match_exploits,
     payload_text,
+    port_mismatch,
 )
 from .interest import assess
 from .ioc import IocStore
@@ -169,6 +170,13 @@ class Hub:
             if fm:
                 event["fm"] = [[tag, ev] for tag, ev in fm]
             sigs = match_exploits(event["d"], event.get("dp"))
+            if event["k"] == "payload":
+                mm = port_mismatch(event["d"], event.get("dp"))
+                if mm:
+                    event["mm"] = mm
+                    proto = mm.split("@")[0]
+                    sig = BY_ID.get(f"wrong-port-{proto}") or BY_ID["wrong-port-other"]
+                    sigs = [*sigs, sig]
             if event["k"] == "decoy":
                 probe = decoy_probe(event["d"])
                 if probe and probe in BY_ID:
@@ -189,10 +197,20 @@ class Hub:
                 event["dx"] = dx
             if creds:
                 event["cr"] = creds
+        elif event["k"] == "tarpit_exit" and event["d"].get("data_b64"):
+            dx = dissect(event["d"], event.get("dp"))
+            if dx:
+                event["dx"] = dx
         elif event["k"] == "syn":
             hop = hops(event["d"].get("ttl"))
             if hop:
                 event["hop"] = hop[1]
+        dx = event.get("dx") or {}
+        if dx.get("ident"):
+            ci = event.setdefault("ci", [])
+            ci.append(["ssh", dx["ident"]])
+            if dx.get("hassh"):
+                ci.append(["ssh", f"HASSH {dx['hassh']}"])
         if not ip:
             return event
         geo = self.geo.lookup(ip)
@@ -234,7 +252,7 @@ class Hub:
                 event["np"] = len(src.ports) + src.ports_other
             for pid, kind, _ in joined:
                 p = self.correlator.patterns.get(pid)
-                if p is not None:
+                if p is not None and not (kind == "tls" and event.get("dx", {}).get("ja4_common")):
                     groups.append((kind, len(p.members)))
             if self.memory is not None:
                 if ip:

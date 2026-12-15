@@ -353,6 +353,8 @@ class Correlator:
                            "")
                 label = f"JA4 {dx['ja4']}" + (f" · SNI {sni}" if sni and not
                                                sni.startswith("none") else "")
+                if dx.get("ja4_common"):
+                    label += " · common client"
                 joined.append(self._join(s, "tls", dx["ja4"], label[:160], t))
             for sid in e.get("ex") or ():
                 sig = BY_ID.get(sid)
@@ -365,15 +367,19 @@ class Correlator:
                 joined.append(self._join(s, "host", host, label, t))
             for service, user, password in e.get("cr") or ():
                 joined.extend(self._credential(s, service, user, password, t))
-            for proto, label in e.get("ci") or ():
-                key = f"{proto}: {label}"[:160]
-                if key in s.clients or len(s.clients) < 16:
-                    s.clients[key] = s.clients.get(key, 0) + 1
-                joined.append(self._join(s, "client", key, key, t))
         elif kind == "tarpit_exit":
+            dx = e.get("dx") or {}
+            if dx.get("ja4"):
+                label = f"JA4 {dx['ja4']}" + (" · common client" if dx.get("ja4_common") else "")
+                joined.append(self._join(s, "tls", dx["ja4"], label, t))
             held = detail.get("duration_s")
             if isinstance(held, int | float):
                 s.tarpit_s += float(held)
+        for proto, label in e.get("ci") or ():
+            key = f"{proto}: {label}"[:160]
+            if key in s.clients or len(s.clients) < 16:
+                s.clients[key] = s.clients.get(key, 0) + 1
+            joined.append(self._join(s, "client", key, key, t))
         if (now or t) - self.last_prune > 60:
             self.prune(now or time.time())
         return joined
