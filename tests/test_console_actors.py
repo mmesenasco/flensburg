@@ -117,7 +117,8 @@ def test_actors_respect_filters():
     assert [r["name"] for r in rows] == ["192.0.2.10"]
     # Verdict filter.
     f = Filters.from_query({"vd": "malicious", "w": "0"})
-    assert all(r["verdict"] == "malicious" for r in actors.by_source(0, {}, 20, now=T + 1000, filters=f))
+    rows = actors.by_source(0, {}, 20, now=T + 1000, filters=f)
+    assert rows and all(r["verdict"] == "malicious" for r in rows)
     # A country that matches nothing.
     f = Filters.from_query({"cc": "JP", "w": "0"})
     assert actors.by_source(0, {}, 20, now=T + 1000, filters=f) == []
