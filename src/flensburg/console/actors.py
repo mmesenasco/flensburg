@@ -172,11 +172,14 @@ class Actors:
     def campaign_input(self, window_s: float, now: float | None = None) -> list[tuple]:
         """Pattern memberships for grouping. Two shared patterns tie two sources, but one is
         enough for the kinds that name an actor by themselves: the same download server, the
-        same shell commands or bot variant, the same wordlist opening. Those count twice."""
+        same shell commands or bot variant, the same wordlist opening. Those count twice. A
+        single credential (a VNC password, a user/password pair) counts twice too when it is
+        not one the whole Internet tries: two sources that recovered the same uncommon password
+        are almost certainly the same campaign, even when they share nothing else that counts."""
         out = []
         for pid, kind, label, members in Analysis(self.corr).campaign_input(window_s, now):
             out.append((pid, kind, label, members))
-            if kind in STRONG_KINDS:
+            if kind in STRONG_KINDS or (kind == "cred" and not self.corr.common(len(members))):
                 out.append((pid, kind, label, members))
         return out
 
@@ -215,6 +218,7 @@ class Actors:
         tag_members: Counter = Counter()
         tech_members: Counter = Counter()
         creds: Counter = Counter()
+        cred_members: Counter = Counter()
         blind = 0
         pattern_members: Counter = Counter()
         hours: Counter = Counter()
@@ -244,6 +248,8 @@ class Actors:
             tech_members.update(set(techs))
             for (user, password), n in s.creds.items():
                 creds[(user, password)] += n
+            for pair in s.creds:
+                cred_members[pair] += 1
             blind += s.blind_creds
             pattern_members.update(s.patterns)
             services.update(s.services)
@@ -295,6 +301,12 @@ class Actors:
             "techniques": techniques,
             "credentials": [[u, p, n] for (u, p), n in creds.most_common(30)],
             "credentials_total": len(creds),
+            # Credentials more than one member tried: when several addresses recover the same
+            # password, that shared secret is the campaign's signature. [user, password,
+            # members, tries].
+            "shared_credentials": [[u, p, m, creds[(u, p)]]
+                                   for (u, p), m in cred_members.most_common()
+                                   if m >= 2][:20],
             # Login attempts the decoy saw but whose secret it could not read (a VNC password
             # it could not recover): one credential line would hide how many there were.
             "credentials_unknown": blind,

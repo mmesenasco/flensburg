@@ -222,24 +222,55 @@ class Hub:
         self.ids = itertools.count(self.store.last_id() + 1)
         for line in self.store.recent(self.buffer.maxlen or 0):
             self.buffer.append(line)
-        if (self.alerting is not None or self.correlator is not None) and self.store.cfg.enabled:
-            # Rebuild what the alerts and the correlation know from all of the history, so a
-            # restart does not raise the same alerts again or forget the patterns.
+        if self.store.cfg.enabled:
+            # Rebuild from the history what the alerts and the correlation know, so a restart
+            # does not raise the same alerts again or forget the patterns, and the per-source
+            # hourly counters (the tarpit "N times this hour") and the connection de-duplication
+            # keep going instead of starting from zero.
             now = time.time()
             self.today_day = int(now // 86400)
             self.today = dict.fromkeys(CATEGORIES, 0)
+            tarpit: dict[str, list[float]] = {}
             for batch in self.store.since(now - self.store.cfg.hours * 3600):
                 for line in batch:
                     e = json.loads(line)
-                    if int(float(e.get("t", 0)) // 86400) == self.today_day:
+                    if e.get("k") == "sensor":
+                        continue  # a marker (e.g. a restart), not a record to replay
+                    t = float(e.get("t", 0))
+                    if int(t // 86400) == self.today_day:
                         cat = e.get("ct") or category(e)
                         self.today[cat] = self.today.get(cat, 0) + 1
                     if self.alerting is not None:
                         self.alerting.learn(e)
                     if self.correlator is not None:
                         self.correlator.observe(e, now)
+                    kind = e.get("k")
+                    if kind == "tarpit_enter" and (ip := e.get("ip")) and t > now - 3600:
+                        tarpit.setdefault(ip, []).append(t)
+                    if kind in CONNECTION_KINDS and "sp" in e and t > now - CONNECTION_S:
+                        key = (e.get("a"), e.get("ip"), e.get("sp"), e.get("dp"))
+                        self.connections[key] = t
+                        self.connections.move_to_end(key)
+            self.tarpit_visits = {ip: ts[-50:] for ip, ts in tarpit.items()}
+            while len(self.connections) > MAX_CONNECTIONS:
+                self.connections.popitem(last=False)
         for line in self.store.alerts(self.alerts.maxlen or 0):
             self.alerts.append(line)
+        self.mark("restart")
+
+    def mark(self, event: str, **detail: Any) -> None:
+        """Put a sensor marker (such as a restart) into the record stream, so a discontinuity
+        in the counts explains itself instead of looking like lost or invented state."""
+        now = time.time()
+        marker: dict[str, Any] = {
+            "id": next(self.ids), "t": round(now, 3), "k": "sensor", "sys": 1,
+            "x": f"sensor {event}", "ct": "sensor", "d": {"event": event, **detail},
+        }
+        line = json.dumps(marker, separators=(",", ":"), ensure_ascii=False)
+        self.buffer.append(line)
+        if self.store is not None:
+            self.store.add(marker["id"], marker["t"], line, None)
+        self._send("batch", line)
 
     def enrich(self, antenna: str, rec: dict[str, Any]) -> dict[str, Any]:
         ip = str(rec.get("src_ip", ""))
