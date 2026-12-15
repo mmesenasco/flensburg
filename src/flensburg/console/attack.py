@@ -25,6 +25,7 @@ TECHNIQUES: dict[str, tuple[str, str]] = {
     "T1059.004": ("Command and Scripting Interpreter: Unix Shell", "Execution"),
     "T1098.004": ("Account Manipulation: SSH Authorized Keys", "Persistence"),
     "T1070.003": ("Indicator Removal: Clear Command History", "Defense Evasion"),
+    "T1082": ("System Information Discovery", "Discovery"),
     "T1027": ("Obfuscated Files or Information", "Defense Evasion"),
     "T1496": ("Resource Hijacking", "Impact"),
     "T1584.005": ("Compromise Infrastructure: Botnet", "Resource Development"),
@@ -49,6 +50,7 @@ BY_TAG: dict[str, tuple[str, ...]] = {
     "probe:phpmyadmin": ("T1595.003",),
     "probe:wordpress": ("T1595.003",),
     "probe:open-proxy": ("T1090",),
+    "probe:open-proxy-http": ("T1090",),
     "probe:": ("T1595.002",),
     "family:mirai": ("T1584.005",),
     "family:gafgyt": ("T1584.005",),
@@ -62,6 +64,7 @@ BY_TAG: dict[str, tuple[str, ...]] = {
     "technique:echo-loader": ("T1105", "T1027"),
     "technique:ssh-key": ("T1098.004",),
     "technique:wipe-tracks": ("T1070.003",),
+    "technique:arch-probe": ("T1082",),
     "network:tor": ("T1090.003",),
 }
 # Generic probes that only find out what answers on a port.

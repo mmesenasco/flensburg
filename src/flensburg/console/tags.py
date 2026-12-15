@@ -176,6 +176,8 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append(f"actor:{e['rs']}")
     if e.get("tor"):
         tags.append("network:tor")
+    if "spamhaus-drop" in (e.get("i") or ()):
+        tags.append("network:drop")
     if e.get("cl"):
         tags.append(f"network:cloud:{str(e['cl']).split(' ')[0].lower()}")
     for group in ("resolver", "sinkhole", "service", "vpn", "hosting"):
@@ -192,6 +194,9 @@ def intent(tag: str) -> str:
         return ACTIVITY.get(rest, ("", "unknown", ""))[1]
     if family == "actor":
         return "benign"
+    if tag == "network:drop":
+        # Spamhaus DROP lists networks hijacked or run by criminals, to be dropped whole.
+        return "malicious"
     return "unknown"
 
 
@@ -231,6 +236,10 @@ def describe(tag: str) -> dict[str, str]:
     elif family == "network":
         if rest == "tor":
             name, about = "Tor exit", "Traffic from a Tor exit relay."
+        elif rest == "drop":
+            name, about = "Spamhaus DROP network", ("A network Spamhaus lists as hijacked or "
+                                                    "run by criminals: its traffic is to be "
+                                                    "dropped whole.")
         elif rest.startswith("cloud:"):
             name, about = f"Cloud: {rest[6:]}", "A rented server of a cloud provider."
         elif rest in GROUP_ABOUT:

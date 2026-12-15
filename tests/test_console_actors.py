@@ -74,7 +74,8 @@ def test_dossier():
     tactics = [t["tactic"] for t in d["techniques"]]
     assert tactics == sorted(tactics, key=lambda x: [
         "Reconnaissance", "Resource Development", "Initial Access", "Execution", "Persistence",
-        "Defense Evasion", "Credential Access", "Command and Control", "Impact"].index(x))
+        "Defense Evasion", "Credential Access", "Discovery", "Command and Control",
+        "Impact"].index(x))
     assert any(p["kind"] == "commands" and p["members"] == 3 for p in d["patterns"])
     assert d["hours"] and dict(d["score_parts"])["bot family"] == 24
     assert Actors(corr).dossier(["10.9.9.9"], {}) is None

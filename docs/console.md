@@ -153,6 +153,9 @@ those fields before counting them as logins:
 - **Probes for another service** are not logins: an HTTP request, a TLS or SSH greeting, an RPC
   portmapper call, an RDP or SMB request, a SOCKS proxy test, `DmdT…`, `Hello, world` or other
   binary data sent to a decoy become a probe (`probe:wrong-port-http`, `probe:open-proxy`…).
+  The same rule applies to the make-believe shell: an HTTP request line typed where the login
+  goes (usually `CONNECT host:443`, an **open-proxy test** against `icanhazip.com` and the
+  like) becomes `probe:open-proxy-http` (ATT&CK T1090), not a login.
 - **RDP** sends no user name before the encrypted part: what OpenCanary logs is the `mstshash`
   cookie of the connection request, which Microsoft's client cuts at 9 characters
   (`Administr`). It shows as what the client says about itself, with the protocols it requests,
@@ -185,6 +188,12 @@ The profile is split in tabs:
 
 | Tab | What it holds |
 |---|---|
+A source's **connections** count completed connections, with a tarpit's enter and exit counted
+as one visit; SYNs and repeats are not connections, so this number is smaller than *records*
+(which counts every SYN, decoy log line, summary and repeat). The **rhythm** is measured between
+connections, not between all records, so the gap between a SYN and the decoy it opens does not
+read as the source's cadence.
+
 | Overview | the record you clicked and why it stands out, the bot family and techniques, the key facts, "What this means" |
 | Activity | timeline, the last weeks, ports, last records |
 | Content | shell sessions with a replay, exploits and where payloads point, logins, protocol dissection, what it did on the decoys (a table, alike exchanges counted once with ×N), payloads |
@@ -197,7 +206,10 @@ The profile is split in tabs:
 - **Bot family and techniques.** Rules written by hand from well-documented habits, matched on
   the commands of shell sessions and payloads: the Mirai, Gafgyt, Mozi, Hajime, Kaiten
   families and cryptominers, and techniques such as multi-architecture droppers, binaries
-  written with `echo -ne`, planted SSH keys, wiped history and killed rivals. Each comes with
+  written to a file with `echo -ne` (a short hex `echo` with no file, like Mirai's `ECCHI`
+  marker, is a liveness check, not a loader, and is not flagged), reading a system binary's
+  header or `/proc/cpuinfo` to learn the CPU (`arch-probe`, ATT&CK T1082), planted SSH keys,
+  wiped history and killed rivals. Each comes with
   the piece of text that matched. They are tags (`family:…`, `technique:…`) like the others,
   and a family adds a point to the interest level (🧬).
 - **Replay.** A shell session plays again in a small terminal, with the real pauses between
@@ -416,7 +428,7 @@ hand in `console/tags.py`:
 | exploit / probe | the known exploits and probes | `exploit:huawei-hg532`, `probe:env-hunt` |
 | activity | what it did | `activity:login`, `activity:dropper`, `activity:tarpit`, `activity:payload` |
 | actor | declared research scanners | `actor:censys` |
-| network | where it comes from | `network:tor`, `network:cloud:aws` |
+| network | where it comes from | `network:tor`, `network:cloud:aws`, `network:drop` |
 
 Tool tags are hints: a user agent is easy to forge.
 
@@ -426,8 +438,13 @@ Each source then gets a verdict:
 |---|---|
 | benign | a declared research scanner that only looked |
 | suspicious | a declared research scanner that did something aggressive |
-| malicious | anything else that did something aggressive: a known exploit, logins, a download-and-run |
+| malicious | anything else that did something aggressive: a known exploit, logins, a download-and-run, or a source in a Spamhaus DROP network |
 | unknown | the rest, mostly scanning |
+
+Being in an IoC list is weighed but does not by itself set the verdict, because the big lists
+(IPsum and the like) are noisy and name most scanners. The one exception is **Spamhaus DROP**
+(`network:drop`): it lists whole networks that are hijacked or run by criminals and meant to be
+dropped entirely, so a source in one is malicious.
 
 The profile shows the verdict and the tags; a tag opens the filter on it. *Verdict and tags* in
 the filters (`vd=`, `tag=`) works on whole sources over the window: `tag=tool` matches every

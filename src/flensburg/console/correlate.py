@@ -33,8 +33,10 @@ from .tags import describe, verdict
 
 KINDS = ("tcp", "http", "tls", "client", "exploit", "host", "cred", "wordlist", "commands",
          "variant", "payload", "decoy", "ports")
-CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
-                              "tarpit_exit"})
+# What counts as one connection in a source's "connections" total. A tarpit writes an enter and
+# an exit for one visit, so only the enter is counted; the exit is left out to avoid counting
+# each visit twice.
+CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter"})
 KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS client (JA4)",
               "client": "Client says",
               "commands": "Shell commands",
@@ -188,7 +190,7 @@ class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
-                 "hops", "sports", "tags", "conns", "clients")
+                 "hops", "sports", "tags", "conns", "clients", "conn_times", "blind_creds")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -214,6 +216,8 @@ class Source:
         self.sports: deque[int] = deque(maxlen=TIMES)
         self.tags: Counter = Counter()
         self.conns = 0
+        self.conn_times: deque[float] = deque(maxlen=TIMES)
+        self.blind_creds = 0  # login attempts whose secret the decoy could not read (VNC)
         self.clients: dict[str, int] = {}
 
 
@@ -232,11 +236,17 @@ class Pattern:
         self.buckets: Counter = Counter()
 
 
-def rhythm(times: list[float]) -> dict[str, Any] | None:
-    """How regularly a source comes back: median gap and how much the gaps vary."""
-    if len(times) < 5:
+def rhythm(times: list[float], conn_times: list[float] | None = None) -> dict[str, Any] | None:
+    """How regularly a source comes back: median gap and how much the gaps vary.
+
+    Measured between connections when there are enough of them: a SYN and the decoy or session
+    that follows it are one visit a fraction of a second apart, so counting every record would
+    report that fraction as the source's rhythm instead of the gap between attempts.
+    """
+    series = conn_times if conn_times is not None and len(conn_times) >= 5 else times
+    if len(series) < 5:
         return None
-    gaps = [b - a for a, b in zip(times, times[1:], strict=False) if b > a]
+    gaps = [b - a for a, b in zip(series, series[1:], strict=False) if b > a]
     if len(gaps) < 4:
         return None
     median = statistics.median(gaps)
@@ -323,6 +333,7 @@ class Correlator:
         s.kinds[kind] += 1
         if kind in CONNECTION_KINDS and not e.get("rep"):
             s.conns += 1
+            s.conn_times.append(t)
         for tag in e.get("tg") or ():
             if tag in s.tags or len(s.tags) < 64:
                 s.tags[tag] += 1
@@ -384,6 +395,8 @@ class Correlator:
                 label = f"{host}{' · download and run' if ind.get('dropper') else ''}"
                 joined.append(self._join(s, "host", host, label, t))
             for service, user, password in e.get("cr") or ():
+                if user is None and password is None:
+                    s.blind_creds += 1  # a login attempt we saw but could not read
                 joined.extend(self._credential(s, service, user, password, t))
         elif kind == "tarpit_exit":
             dx = e.get("dx") or {}
@@ -689,7 +702,7 @@ class Correlator:
             "tarpit_s": round(s.tarpit_s, 1),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.services),
-            "rhythm": rhythm(list(s.times)),
+            "rhythm": rhythm(list(s.times), list(s.conn_times)),
             "hops": [[h, n] for h, n in s.hops.most_common(5)],
             "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()],
             "attack": [attack.describe(t) for t in attack.techniques(

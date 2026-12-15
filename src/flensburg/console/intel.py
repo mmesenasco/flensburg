@@ -188,6 +188,10 @@ SIGNATURES: tuple[Signature, ...] = (
               path=_p(r"/containers/create|/v1\.\d+/containers/"), kind="exploit"),
     Signature("adb-connect", "Android Debug Bridge connection on an open port", (),
               text=_p(r"^CNXN|host::"), ports=(5555,)),
+    # A proxy test: icanhazip.com, api.ipinfo.io and the like answer with the caller's
+    # address, so the client learns whether the service relays for anybody.
+    Signature("open-proxy-http", "Open proxy test (HTTP CONNECT)", (),
+              text=re.compile(r"\ACONNECT \S+:\d+ HTTP/"), kind="recon"),
     Signature("env-hunt", "Looking for leaked secrets (.env, .git, config files)", (),
               path=_p(r"/\.env\b|/\.git/|/\.aws/|/config\.json|/\.DS_Store|/wp-config\.php"),
               kind="recon"),
@@ -247,6 +251,8 @@ def match_exploits(detail: dict[str, Any], port: int | None) -> list[Signature]:
 # logs the first line it gets, so an HTTP request or a TLS hello ends up as a "user name": it is
 # a probe, not a login. (The names are ours; nmap's service probes describe the same habit.)
 MISDIRECTED: tuple[tuple[str, str, re.Pattern], ...] = (
+    ("open-proxy-http", "Open proxy test (HTTP CONNECT)",
+     re.compile(r"\ACONNECT \S+:\d+ HTTP/[0-9.]+")),
     ("wrong-port-http", "HTTP request sent to another service",
      re.compile(r"\A(?:GET|POST|HEAD|OPTIONS|PUT|CONNECT) \S+ HTTP/[0-9.]+")),
     ("wrong-port-tls", "TLS handshake sent to another service",
@@ -267,7 +273,7 @@ MISDIRECTED: tuple[tuple[str, str, re.Pattern], ...] = (
 )
 
 SIGNATURES += tuple(Signature(pid, name, (), kind="recon", manual=True)
-                    for pid, name, _ in MISDIRECTED)
+                    for pid, name, _ in MISDIRECTED if pid not in {s.id for s in SIGNATURES})
 BY_ID = {s.id: s for s in SIGNATURES}
 
 
@@ -500,6 +506,16 @@ def decoy_probe(detail: dict[str, Any]) -> str | None:
     return found
 
 
+def session_probe(detail: dict[str, Any]) -> str | None:
+    """The probe a shell session's "user name" really was (an HTTP CONNECT, a TLS hello)."""
+    for pair in detail.get("logins") or ():
+        if isinstance(pair, list) and pair:
+            found = misdirected(strip_telnet(restore(str(pair[0]))))
+            if found:
+                return found
+    return None
+
+
 def client_identity(kind: str, detail: dict[str, Any]) -> list[list[str]]:
     """What a client says about itself, as [protocol, label] pairs: hints of the tool.
 
@@ -547,7 +563,10 @@ def credentials(kind: str, detail: dict[str, Any]) -> list[list[str | None]]:
         return out
     if kind == "session":
         for pair in (detail.get("logins") or [])[-5:]:
-            if isinstance(pair, list) and len(pair) == 2:
+            # An HTTP request line or a TLS hello typed where the user name goes is a probe
+            # of another protocol, not a login (older antennas kept them as logins).
+            if isinstance(pair, list) and len(pair) == 2 and not misdirected(
+                    strip_telnet(restore(str(pair[0])))):
                 out.append([str(detail.get("protocol", "telnet")), _cred_value(pair[0]),
                             _cred_value(pair[1])])
         return out

@@ -61,10 +61,17 @@ RULES = (
             r"[\s\S]*?\b[\w.-]*(?:mips|mpsl|arm[4-7]?|x86|m68k|sh4|ppc|spc|i686|i586)\b"),
          "Tries binaries for several processor families in turn, so one of them runs on "
          "whatever device it landed on."),
+    # Written to a file: a short hex echo on its own (YTVJEG, ECCHI) is a check that the
+    # shell runs commands and decodes escapes, not a loader.
     Rule("echo-loader", "technique", "Binary written with echo",
-         _r(r"echo\s+-[ne]+\s+['\"]?(?:\\\\?x[0-9a-f]{2}){4,}"),
-         "Writes a program byte by byte with echo -ne '\\x..', for devices without wget or "
-         "tftp."),
+         _r(r"echo\s+-[ne]+\s+['\"]?(?:\\\\?x[0-9a-f]{2}){8,}['\"]?\s*>{1,2}\s*\S"),
+         "Writes a program byte by byte with echo -ne '\\x..' > file, for devices without "
+         "wget or tftp."),
+    Rule("arch-probe", "technique", "Reads the CPU type",
+         _r(r"\b(?:dd\s+[^\n]*\bif=/bin/\S+|hexdump\b[^\n]*\s/bin/\S+|head\s+-c\s*\d+\s+/bin/"
+            r"|cat\s+/bin/\S+\s*\|\s*head\b)|/proc/cpuinfo"),
+         "Reads the header of a system binary (or /proc/cpuinfo) to learn the processor, so "
+         "it can pick the right build of its malware."),
     Rule("ssh-key", "technique", "SSH key planted",
          _r(r"authorized_keys"),
          "Adds its own key to authorized_keys to come back without a password."),

@@ -208,6 +208,7 @@ class Actors:
         tag_members: Counter = Counter()
         tech_members: Counter = Counter()
         creds: Counter = Counter()
+        blind = 0
         pattern_members: Counter = Counter()
         hours: Counter = Counter()
         services: Counter = Counter()
@@ -236,6 +237,7 @@ class Actors:
             tech_members.update(set(techs))
             for (user, password), n in s.creds.items():
                 creds[(user, password)] += n
+            blind += s.blind_creds
             pattern_members.update(s.patterns)
             services.update(s.services)
             for t in s.times:
@@ -263,7 +265,7 @@ class Actors:
         for tid, n in tech_members.most_common():
             techniques.append({**attack.describe(tid), "members": n})
         tactic_order = ["Reconnaissance", "Resource Development", "Initial Access", "Execution",
-                        "Persistence", "Defense Evasion", "Credential Access",
+                        "Persistence", "Defense Evasion", "Credential Access", "Discovery",
                         "Command and Control", "Impact"]
         techniques.sort(key=lambda t: (tactic_order.index(t["tactic"])
                                        if t["tactic"] in tactic_order else 99, -t["members"]))
@@ -286,6 +288,9 @@ class Actors:
             "techniques": techniques,
             "credentials": [[u, p, n] for (u, p), n in creds.most_common(30)],
             "credentials_total": len(creds),
+            # Login attempts the decoy saw but whose secret it could not read (a VNC password
+            # it could not recover): one credential line would hide how many there were.
+            "credentials_unknown": blind,
             "patterns": patterns,
             "exploits": [t["name"] for t in (describe(x) for x, _ in tag_members.most_common())
                          if t["family"] == "exploit"],
