@@ -20,6 +20,7 @@ optional components and are never copied into or linked with flensburg.
 | Package or file | License | Use |
 |---|---|---|
 | [maxminddb](https://github.com/maxmind/MaxMind-DB-Reader-python) | Apache-2.0 | reading geolocation databases |
+| [cryptography](https://github.com/pyca/cryptography) | Apache-2.0 or BSD-3-Clause | the fast DES used by the optional VNC wordlist pass |
 | [Leaflet](https://github.com/Leaflet/Leaflet) 1.9.4, `console/static/vendor/leaflet.*` | BSD-2-Clause, Copyright (c) 2010-2023 Volodymyr Agafonkin, (c) 2010-2011 CloudMade | map |
 | [topojson-client](https://github.com/topojson/topojson-client) 3.1.0, `console/static/vendor/topojson-client.min.js` | ISC, Copyright 2012-2019 Michael Bostock | reading the borders file |
 | [world-atlas](https://github.com/topojson/world-atlas) 2.0.2, `console/static/vendor/countries-110m.json` | ISC, Copyright 2013-2019 Michael Bostock; borders from [Natural Earth](https://www.naturalearthdata.com/) (public domain) | country borders |

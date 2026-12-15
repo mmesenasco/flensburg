@@ -415,6 +415,16 @@ class Correlator:
             self.prune(now or time.time())
         return joined
 
+    def record_vnc_password(self, ip: str, password: str, t: float) -> bool:
+        """A VNC password recovered later (by the wordlist worker): attach it to the source so
+        it shows in its credentials and groups it with others that tried the same one."""
+        s = self.sources.get(ip)
+        if s is None or not self.enabled:
+            return False
+        s.blind_creds = max(0, s.blind_creds - 1)  # it is no longer unreadable
+        self._credential(s, "vnc", None, password, t)
+        return True
+
     def _credential(self, s: Source, service: str | None, user: str | None,
                     password: str | None, t: float) -> list[tuple[str, str, str]]:
         if user is None and password is None:

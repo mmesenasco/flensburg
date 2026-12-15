@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import re
@@ -196,6 +197,11 @@ class Hub:
         self.today: dict[str, int] = dict.fromkeys(CATEGORIES, 0)  # records per category, UTC day
         self.connections: OrderedDict[tuple, float] = OrderedDict()
         self.vnc = VncCracker()
+        # Set by the app when a wordlist is configured: a queue of (ip, challenge, response)
+        # whose built-in crack missed, for the background wordlist worker.
+        self.vnc_queue: Any = None
+        self.vnc_dict_cap = 0
+        self.vnc_dict_tries: dict[tuple[str, int], int] = {}
         self.vnc_tries: dict[tuple[str, int], int] = {}
         self.practice: Any = None  # set by the app
         self.watchlist: Any = None  # watch.Watchlist, set by the app
@@ -450,6 +456,20 @@ class Hub:
         if found is not None:
             creds[0][2] = found
             event.setdefault("vp", 1)  # the password was recovered, not logged
+            return
+        # The built-in candidates missed: hand the pair to the background wordlist worker,
+        # a few per source an hour, if a wordlist is loaded.
+        if self.vnc_queue is not None and self.vnc.dictionary and self.vnc_dict_cap:
+            dkey = (event["ip"], hour)
+            n = self.vnc_dict_tries.get(dkey, 0)
+            if n < self.vnc_dict_cap:
+                self.vnc_dict_tries[dkey] = n + 1
+                if len(self.vnc_dict_tries) > 20_000:
+                    self.vnc_dict_tries = {k: v for k, v in self.vnc_dict_tries.items()
+                                           if k[1] >= hour - 1}
+                # A full queue just drops the attempt.
+                with contextlib.suppress(asyncio.QueueFull):
+                    self.vnc_queue.put_nowait((event["ip"], challenge, response, event["t"]))
 
     def _repeat(self, event: dict[str, Any]) -> bool:
         """Whether an earlier record already stood for this connection (same antenna, source
