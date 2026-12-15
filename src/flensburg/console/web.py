@@ -12,6 +12,7 @@ import hmac
 import html
 import io
 import ipaddress
+import itertools
 import json
 import re
 import secrets
@@ -45,7 +46,7 @@ BATCH_S = 0.25
 BURST_S = 20
 MAX_BATCH = 2000
 MAX_BACKLOG = 60_000
-EXPORT_MAX = 100_000
+EXPORT_CHUNK = 2000  # records per piece of an export
 SOURCE_RECORDS = 2000
 KEEPALIVE_S = 15.0
 STATIC = Path(str(resources.files(__package__) / "static"))
@@ -179,7 +180,7 @@ class ConsoleWeb:
         app.router.add_get("/api/sql/schema", self.sql_schema)
         app.router.add_post("/api/sql", self.sql_query)
         app.router.add_put("/api/notes/{target}", self.put_note)
-        app.router.add_get("/api/export/events.{fmt:csv|json}", self.export_events)
+        app.router.add_get("/api/export/events.{fmt:csv|json|jsonl}", self.export_events)
         app.router.add_get("/api/export/ips.txt", self.export_ips)
         app.router.add_static("/static/", STATIC, show_index=False)
         app.on_cleanup.append(self._close)
@@ -917,21 +918,55 @@ class ConsoleWeb:
             return self.store.since(since)
         return [list(self.hub.buffer)]
 
-    async def export_events(self, request: web.Request) -> web.Response:
+    async def export_events(self, request: web.Request) -> web.StreamResponse:
+        """Every matching record in the history, streamed: no limit on how many, and the
+        console never holds them all in memory. Compressed on the way when the browser
+        accepts it."""
         f = self._filters(request)
-        events = await asyncio.to_thread(lambda: f.select(self._batches(f), limit=EXPORT_MAX))
+        fmt = request.match_info["fmt"]
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        if request.match_info["fmt"] == "json":
-            body = json.dumps(events, separators=(",", ":"), ensure_ascii=False)
-            return web.Response(text=body, content_type="application/json", headers={
-                "Content-Disposition": f'attachment; filename="flensburg-{stamp}.json"'})
-        out = io.StringIO()
-        writer = csv.writer(out)
-        writer.writerow(CSV_COLUMNS)
-        for e in events:
-            writer.writerow([_cell(v) for v in _csv_row(e)])
-        return web.Response(text=out.getvalue(), content_type="text/csv", headers={
-            "Content-Disposition": f'attachment; filename="flensburg-{stamp}.csv"'})
+        kinds = {"json": "application/json", "jsonl": "application/x-ndjson",
+                 "csv": "text/csv"}
+        resp = web.StreamResponse(headers={
+            "Content-Type": f"{kinds[fmt]}; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="flensburg-{stamp}.{fmt}"',
+            "Cache-Control": "no-store"})
+        resp.enable_compression()
+        await resp.prepare(request)
+        records = f.stream(lambda: self._batches(f), now=time.time())
+        done = object()
+
+        def chunk() -> str | object:
+            part = list(itertools.islice(records, EXPORT_CHUNK))
+            if not part:
+                return done
+            if fmt == "csv":
+                out = io.StringIO()
+                csv.writer(out).writerows([_cell(v) for v in _csv_row(e)] for e in part)
+                return out.getvalue()
+            lines = [json.dumps(e, separators=(",", ":"), ensure_ascii=False) for e in part]
+            return "".join(line + "\n" for line in lines) if fmt == "jsonl" else ",".join(lines)
+
+        if fmt == "csv":
+            head = io.StringIO()
+            csv.writer(head).writerow(CSV_COLUMNS)
+            await resp.write(head.getvalue().encode())
+        elif fmt == "json":
+            await resp.write(b"[")
+        first = True
+        while True:
+            text = await asyncio.to_thread(chunk)
+            if text is done:
+                break
+            assert isinstance(text, str)
+            if fmt == "json" and not first:
+                text = "," + text
+            first = False
+            await resp.write(text.encode())
+        if fmt == "json":
+            await resp.write(b"]")
+        await resp.write_eof()
+        return resp
 
     async def export_ips(self, request: web.Request) -> web.Response:
         try:

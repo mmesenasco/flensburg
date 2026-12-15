@@ -501,3 +501,30 @@ def test_store_upgrades_an_old_database(tmp_path):
     store.add(2, 2.0, '{"ip":"192.0.2.1"}', "192.0.2.1")
     store.flush()
     assert store.records_of("192.0.2.1") == ['{"ip":"192.0.2.1"}'] and store.count() == 2
+
+
+def test_export_streams_past_the_old_limit(tmp_path, monkeypatch):
+    from flensburg.console import web as webmod
+    monkeypatch.setattr(webmod, "EXPORT_CHUNK", 7)
+    hub, web = make_web(tmp_path)
+    for i in range(1, 51):
+        hub.publish("vps", rec(i, ip=f"192.0.2.{i % 5}", port=80))
+    hub.publish("vps", rec(51, ip="198.51.100.200", port=80))
+
+    async def scenario(client):
+        js = await (await client.get("/api/export/events.json?w=0")).json()
+        nd = await (await client.get("/api/export/events.jsonl?w=0")).text()
+        csv_text = await (await client.get("/api/export/events.csv?w=0")).text()
+        many = await (await client.get("/api/export/events.jsonl?w=0&minn=2")).text()
+        return js, nd, csv_text, many
+
+    async def main():
+        async with TestClient(TestServer(web.app())) as client:
+            return await scenario(client)
+
+    js, nd, csv_text, many = asyncio.run(main())
+    assert [e["seq"] for e in js] == list(range(1, 52))
+    assert [json.loads(line)["seq"] for line in nd.splitlines()] == list(range(1, 52))
+    assert len(csv_text.splitlines()) == 52
+    kept = {json.loads(line)["ip"] for line in many.splitlines()}
+    assert "198.51.100.200" not in kept and len(kept) == 5
