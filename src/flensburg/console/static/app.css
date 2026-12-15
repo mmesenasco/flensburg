@@ -476,3 +476,16 @@ pre.term { background: #050607; color: #d6f5d6; font-family: var(--mono); font-s
 #open-practice .badge { margin-left: 2px; }
 @media (max-width: 900px) { .pr-cases { grid-template-columns: 1fr; } }
 .logbook .facts li { border: 0; padding: 2px 0; }
+/* --- watchlist and critical alerts -------------------------------------------------------- */
+.watch-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.watch-form input { background: var(--bg); border: 1px solid var(--line-2); color: var(--text); padding: 4px 6px; font-family: var(--mono); }
+#watch-address { width: 320px; }
+#watch-note { width: 220px; font-family: inherit; }
+.watch-table td { max-width: none; }
+.toast.critical { border-color: var(--listed); border-left: 4px solid var(--listed); background: #2a1215; animation: pulse 1.2s ease-in-out 3; }
+.toast.critical b::before { content: "🚨 "; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(229, 72, 77, .35); } }
+.events tr.watched td { background: rgba(229, 72, 77, .18); }
+.events tr.watched td:first-child { box-shadow: inset 3px 0 0 var(--listed); }
+.alert.watched b { color: var(--listed); }
+@media (prefers-reduced-motion: reduce) { .toast.critical { animation: none; } }

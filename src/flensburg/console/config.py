@@ -215,6 +215,31 @@ class HistoryConfig(_Strict):
     max_mb: int = Field(300, ge=16, le=100_000)
 
 
+class Webhook(_Strict):
+    """Where critical alerts go besides the page: ``json`` posts the alert as JSON (Home
+    Assistant webhook triggers, most automation tools); ``ntfy`` posts the title and detail as
+    text with ntfy's priority and tags headers (an ntfy topic URL)."""
+
+    url: str = Field(pattern=r"^https?://[^\s]+$", max_length=500)
+    format: Literal["json", "ntfy"] = "json"
+
+
+class WatchEntry(_Strict):
+    address: str = Field(min_length=2, max_length=50)  # an address or a CIDR network
+    note: str = Field("", max_length=120)
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, v: str) -> str:
+        import ipaddress
+
+        if "/" in v:
+            ipaddress.ip_network(v.strip(), strict=False)
+        else:
+            ipaddress.ip_address(v.strip())
+        return v.strip()
+
+
 class AlertConfig(_Strict):
     enabled: bool = True
     # A source in an IoC list seen for the first time in the last ``history.hours``.
@@ -234,6 +259,10 @@ class AlertConfig(_Strict):
     # No alerts during the first minutes, while the console learns what is normal.
     warmup_min: int = Field(60, ge=0, le=24 * 60)
     keep: int = Field(500, ge=10, le=10_000)
+    # A watched source raises a critical alert, then at most one every this many minutes.
+    watch_repeat_min: int = Field(10, ge=1, le=24 * 60)
+    # Critical alerts (watched addresses) are also posted to these addresses.
+    webhooks: list[Webhook] = []
 
 
 class IntelConfig(_Strict):
@@ -326,6 +355,8 @@ class ConsoleConfig(_Strict):
     alerts: AlertConfig = AlertConfig()
     correlation: CorrelationConfig = CorrelationConfig()
     memory: MemoryConfig = MemoryConfig()
+    # Addresses and networks always watched (more can be added from the page).
+    watch: list[WatchEntry] = []
     practice: PracticeConfig = PracticeConfig()
     intel: IntelConfig = IntelConfig()
     web: WebConfig = WebConfig()

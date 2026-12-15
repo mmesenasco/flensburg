@@ -106,6 +106,8 @@ class Hub:
         self.tarpit_visits: dict[str, list[float]] = {}
         self.connections: OrderedDict[tuple, float] = OrderedDict()
         self.practice: Any = None  # set by the app
+        self.watchlist: Any = None  # watch.Watchlist, set by the app
+        self.on_critical: Any = None  # called with each critical alert (webhooks)
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -219,6 +221,7 @@ class Hub:
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:
         event = self.enrich(antenna, rec)
+        watched = self.watchlist.observe(event) if self.watchlist is not None else None
         joined: list[tuple[str, str, str]] = []
         first_seen = last_day = since = None
         new_patterns: list[tuple[str, str]] = []
@@ -245,6 +248,8 @@ class Hub:
         lvl, why = assess(event, first_seen=first_seen, last_day=last_day, memory_since=since,
                           new_patterns=new_patterns, groups=groups, kev=self.kev, targeted=hit,
                           tarpit_visits=visits)
+        if event.get("wl"):
+            lvl, why = 3, ["watched", *why]
         if lvl:
             event["iv"] = lvl
         if why:
@@ -257,6 +262,8 @@ class Hub:
             if isinstance(event.get("seq"), int):
                 self.store.cursor(antenna, event["seq"])
         self._send("batch", line)
+        if watched is not None:
+            self.raise_alert(watched, event["t"])
         if self.practice is not None:
             self.practice.observe(event, last_day=last_day)
         if self.alerting is not None:
@@ -310,6 +317,8 @@ class Hub:
         if self.store is not None:
             self.store.add_alert(alert["id"], alert["t"], line)
         self._send("alert", line)
+        if alert.get("level") == "critical" and self.on_critical is not None:
+            self.on_critical(alert)
 
     def _send(self, kind: str, line: str) -> None:
         for sub in self.subscribers:

@@ -41,6 +41,7 @@ from .sql import QueryError, SqlConsole
 from .store import Store, check_note
 from .tags import VERDICTS, describe
 from .tarpit import analyse as analyse_tarpit
+from .watch import normalise as watch_normalise
 
 BATCH_S = 0.25
 BURST_S = 20
@@ -107,8 +108,10 @@ class ConsoleWeb:
                  antennas: Callable[[], dict[str, dict]] | None = None,
                  sources: Callable[[], list[dict]] | None = None,
                  cyberchef_url: str | None = None,
-                 pwned: PwnedPasswords | None = None, practice: Any = None) -> None:
+                 pwned: PwnedPasswords | None = None, practice: Any = None,
+                 watchlist: Any = None) -> None:
         self.practice = practice
+        self.watchlist = watchlist
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -150,6 +153,9 @@ class ConsoleWeb:
         app.router.add_get("/api/patterns/{id}/timing", self.timing)
         app.router.add_get("/api/compare/sources", self.compare_sources)
         app.router.add_get("/api/similar/{ip}", self.similar)
+        app.router.add_get("/api/watch", self.watch_list)
+        app.router.add_put("/api/watch", self.watch_add)
+        app.router.add_delete("/api/watch", self.watch_remove)
         app.router.add_get("/api/practice", self.practice_summary)
         app.router.add_get("/api/practice/cases/{id}", self.practice_case)
         app.router.add_post("/api/practice/cases/{id}", self.practice_answer)
@@ -668,6 +674,51 @@ class ConsoleWeb:
 
     def _investigations(self) -> Investigations:
         return Investigations(self._need_correlator())
+
+    # -- watched addresses ----------------------------------------------------------------
+
+    def _need_watch(self) -> Any:
+        if self.watchlist is None:
+            raise web.HTTPNotFound(text="no watchlist")
+        return self.watchlist
+
+    async def watch_list(self, request: web.Request) -> web.Response:
+        return web.json_response({"entries": self._need_watch().listing()})
+
+    async def watch_add(self, request: web.Request) -> web.Response:
+        wl = self._need_watch()
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or not isinstance(body.get("address"), str):
+                raise TypeError
+            entry = wl.add(body["address"], str(body.get("note") or ""))
+        except (ValueError, TypeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc) or "expected {\"address\": \"...\"}") from None
+        if self.store is not None:
+            self.store.save_watch(entry.address, entry.note, entry.added)
+        # What the history already holds from it, so the answer is not "nothing" for a source
+        # that came an hour ago.
+        history = 0
+        if self.store is not None and self.store.cfg.enabled:
+            self.store.flush()
+            counts = await asyncio.to_thread(self.store.counts_by_ip,
+                                             time.time() - self.store.cfg.hours * 3600)
+            history = sum(n for ip, n in counts.items() if wl.match(ip) is entry)
+        return web.json_response({"entries": wl.listing(), "added": entry.address,
+                                  "history": history})
+
+    async def watch_remove(self, request: web.Request) -> web.Response:
+        wl = self._need_watch()
+        address = request.query.get("address", "")
+        try:
+            removed = wl.remove(address)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+        if not removed:
+            raise web.HTTPNotFound(text="not watched from the page")
+        if self.store is not None:
+            self.store.delete_watch(watch_normalise(address))
+        return web.json_response({"entries": wl.listing()})
 
     # -- practice -------------------------------------------------------------------------
 
