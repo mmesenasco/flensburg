@@ -60,6 +60,20 @@ SEPARATED = re.compile(r"\s*(;|&&|\|\||\||\n)\s*")
 SEPARATORS = frozenset({";", "&&", "||", "|", "\n"})
 STDERR_NULL = re.compile(r"2>\s*/dev/null|&>\s*/dev/null|>\s*/dev/null\s+2>&1")
 REQUEST_LINE = re.compile(r"(?:GET|POST|HEAD|OPTIONS|PUT|DELETE|CONNECT|PATCH) \S+ HTTP/\d")
+# The first line of another protocol sent to the Telnet port instead of a login: an HTTP
+# request (often a CONNECT proxy test), an SSH or TLS greeting, a Redis command. The console
+# classifies it as a probe; the shell just records it and hangs up, as a real telnetd would.
+def other_protocol(line: str) -> str | None:
+    s = line.strip()
+    if REQUEST_LINE.match(s):
+        return "http"
+    if s.startswith("SSH-"):
+        return "ssh"
+    if line and ord(line[0]) == 0x16:  # TLS record header 0x16 0x03
+        return "tls"
+    if re.match(r"\*\d+\r?$|^(?:PING|INFO)$", s, re.I):
+        return "redis"
+    return None
 STDERR_APPLETS = frozenset({"wget", "tftp", "ftpget", "curl"})  # their progress is on stderr
 USAGE = {
     "wget": ("BusyBox v{v} multi-call binary.\r\n\r\n"
@@ -540,11 +554,11 @@ class Shells:
                 user = await self._readline(reader, state, deadline)
                 if user is None:
                     break
-                if REQUEST_LINE.match(user.strip()):
-                    # An HTTP request (often a proxy test, CONNECT host:443) sent to Telnet:
-                    # not a login. Keep it as data and hang up, as a Telnet daemon would
-                    # after a garbled login.
-                    ended = "http"
+                proto = other_protocol(user)
+                if proto is not None:
+                    # Another protocol sent to the Telnet port, not a login: keep the bytes and
+                    # hang up, as a telnetd would after a garbled login.
+                    ended = proto
                     break
                 writer.write(b"Password: ")
                 await writer.drain()
@@ -603,8 +617,11 @@ class Shells:
                      time.monotonic() - started)
 
     def _accept(self, user: str, password: str, attempt: int) -> bool:
-        # Another protocol's bytes in place of a user name are a probe, not a visitor.
-        if not user or any(not c.isprintable() for c in user):
+        # A real login is short, printable text. Another protocol's bytes in place of a user
+        # name or a password are a probe, not a visitor.
+        if not user or len(user) > 64 or any(not c.isprintable() for c in user):
+            return False
+        if len(password) > 64 or any(not c.isprintable() for c in password):
             return False
         if self.cfg.login == "any":
             return True

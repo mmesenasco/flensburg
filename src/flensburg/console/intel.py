@@ -268,6 +268,10 @@ MISDIRECTED: tuple[tuple[str, str, re.Pattern], ...] = (
      re.compile(r"\A(?:OPTIONS|REGISTER|INVITE) sip:")),
     ("open-proxy", "Open proxy test (SOCKS)",
      re.compile(r"\A(?:\x05[\x01-\x09][\x00-\x09\x80]|\x04[\x01\x02]..)", re.DOTALL)),
+    ("wrong-port-redis", "Redis command sent to another service",
+     re.compile(r"\A(?:\*\d+\r\n\$\d|(?:PING|INFO|COMMAND DOCS|CONFIG GET)\r\n)", re.I)),
+    ("wrong-port-mongo", "MongoDB message sent to another service",
+     re.compile(r"\A.{12}(?:\xdd|\xd4)\x07\x00\x00", re.DOTALL)),
     ("dmdt", "Binary probe starting with 'DmdT'", re.compile(r"\ADmdT")),
     ("hello-world", "'Hello, world' test string", re.compile(r"\AHello,? ?world", re.I)),
 )
