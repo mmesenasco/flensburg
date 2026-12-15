@@ -285,6 +285,11 @@ class IntelConfig(_Strict):
     tor: bool = True
     # EPSS exploit probability (FIRST) for the CVEs of the known exploits, daily.
     epss: bool = True
+    # MISP warninglists (CC0/BSD-2): research scanners, public resolvers, sinkholes, VPN exits,
+    # data centres. Downloaded daily, one file per list (about 4 MB in all).
+    warninglists: bool = True
+    # More warninglists to load, by name (lists of addresses only).
+    warninglists_extra: list[str] = []
 
     @field_validator("cloud")
     @classmethod

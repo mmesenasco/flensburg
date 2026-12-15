@@ -645,6 +645,14 @@
     return 65535;
   }
 
+  const WL_NAMES = { resolver: "public DNS resolver", sinkhole: "sinkhole", service: "well-known service", vpn: "VPN/relay", hosting: "data centre", other: "warninglist" };
+  const WL_ABOUT = {
+    resolver: "A public DNS resolver does not scan: a SYN from it is forged, a DNS answer from it is reflection (MISP warninglists).",
+    sinkhole: "A sinkhole run by researchers or law enforcement: it does not scan (MISP warninglists).",
+    service: "A well-known service: traffic from it is unexpected (MISP warninglists).",
+    vpn: "A VPN exit or iCloud Private Relay: many people share this address (MISP warninglists).",
+    hosting: "A data-centre network: a rented server (MISP warninglists).",
+  };
   const DECOY_VOLATILE = /challenge|response|session|nonce|salt|^time|timestamp|^id$/i;
 
   function sizeCanvases() {
@@ -1252,6 +1260,9 @@
     if (r.i) out.ioc_lists = r.i;
     if (r.rs) out.research_scanner = r.rs;
     if (r.ci) out.client = r.ci;
+    if (r.wl) out.misp_warninglists = r.wl;
+    if (r.bs) out.backscatter = r.bs;
+    if (r.att) out.attack_techniques = r.att;
     if (r.iv) out.interest_level = r.iv;
     const why = whySentence(r);
     if (why) out.why_interesting = why;
@@ -1701,6 +1712,13 @@
     $("profile-tags").replaceChildren(...((p.tags || []).length ? [tagChips(p.tags)] : []));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
+    const wlRec = [...records].reverse().find((r) => r.wl);
+    for (const [group, label] of Object.entries((wlRec && wlRec.wl) || {})) {
+      if (group === "scanner") continue;  // shown as research scanner
+      const b = badge(`${WL_NAMES[group] || group}: ${label}`, "cloud");
+      b.title = WL_ABOUT[group] || "";
+      badges.append(b);
+    }
     if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
     explainSource(p, records, last, feeds, cloud ? cloud.cl : null);
     for (const a of p.antennas || []) {
@@ -4157,6 +4175,18 @@
         ["Tor exits", tor.enabled ? `${(tor.exits || 0).toLocaleString()}, ${age(tor.updated)}` : "switched off", tor.error ? "bad" : ""],
         ...(tor.error ? [["  error", tor.error, "bad"]] : []),
         ["URLhaus", st.urlhaus ? "on, from the source profile" : "off (needs lookup.urlhaus_key_file)"],
+        ...(() => {
+          const wl = st.warninglists || {};
+          if (!wl.enabled) return [["MISP warninglists", "switched off"]];
+          const groups = Object.entries(wl.groups || {}).map(([g, n]) => `${g} ${n.toLocaleString()}`).join(", ");
+          const errs = Object.keys(wl.errors || {});
+          return [
+            ["MISP warninglists", wl.updated ? `${wl.lists} of ${wl.wanted} lists, ${age(wl.updated)}` : "not yet", errs.length ? "bad" : ""],
+            ...(groups ? [["  entries", groups]] : []),
+            ...(errs.length ? [["  failed", errs.slice(0, 6).join(", ") + (errs.length > 6 ? "…" : ""), "bad"]] : []),
+            ["  terms", wl.license || ""],
+          ];
+        })(),
       ]);
       const kev = st.kev || {};
       fillKv($("st-kev"), kev.enabled ? [

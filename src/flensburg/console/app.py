@@ -34,6 +34,7 @@ from .sql import SqlConsole
 from .store import Store, run_store
 from .tags import describe
 from .tarpit import antenna_counters
+from .warninglists import WarningLists
 from .watch import Entry, Watchlist, normalise
 from .web import ConsoleWeb, load_users
 
@@ -58,6 +59,9 @@ class Console:
         self.cloud = CloudRanges(cfg.data_dir, cfg.intel.cloud)
         self.cloud.load_cache()
         self.tor = TorExits(cfg.data_dir, cfg.intel.tor)
+        self.warninglists = WarningLists(cfg.data_dir, cfg.intel.warninglists,
+                                         cfg.intel.warninglists_extra)
+        self.warninglists.load_cache()
         self.trend_alerted: set[tuple[str, int]] = set()
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
@@ -67,7 +71,8 @@ class Console:
                        alerts=self.alerting, alerts_keep=cfg.alerts.keep,
                        correlator=self.correlator,
                        memory=self.memory if cfg.memory.enabled else None,
-                       cloud=self.cloud, tor=self.tor if cfg.intel.tor else None)
+                       cloud=self.cloud, tor=self.tor if cfg.intel.tor else None,
+                       warninglists=self.warninglists)
         self.hub.kev = self.kev
         self.watchlist = Watchlist(cfg.alerts.watch_repeat_min * 60)
         entries = [Entry(normalise(w.address), w.note, 0.0, fixed=True) for w in cfg.watch]
@@ -159,6 +164,7 @@ class Console:
             "epss": self.epss.status(),
             "cloud": self.cloud.status(),
             "tor": self.tor.status(),
+            "warninglists": self.warninglists.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "reset": self.store.reset_reason or self.memory.reset_reason,
@@ -193,6 +199,8 @@ class Console:
                 await self.cloud.fetch(session)
             if self.tor.due():
                 await self.tor.fetch(session)
+            if self.warninglists.due():
+                await self.warninglists.fetch(session)
             if self.asn_fallback.due():
                 await self.asn_fallback.fetch(session)
             first.set()

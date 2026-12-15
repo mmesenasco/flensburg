@@ -24,6 +24,7 @@ from typing import Any
 
 from . import families
 from .intel import BY_ID
+from .warninglists import GROUP_ABOUT
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,9 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append("network:tor")
     if e.get("cl"):
         tags.append(f"network:cloud:{str(e['cl']).split(' ')[0].lower()}")
+    for group in ("resolver", "sinkhole", "service", "vpn", "hosting"):
+        if group in (e.get("wl") or {}):
+            tags.append(f"network:{group}")
     return tags
 
 
@@ -229,4 +233,9 @@ def describe(tag: str) -> dict[str, str]:
             name, about = "Tor exit", "Traffic from a Tor exit relay."
         elif rest.startswith("cloud:"):
             name, about = f"Cloud: {rest[6:]}", "A rented server of a cloud provider."
+        elif rest in GROUP_ABOUT:
+            name = {"resolver": "Public DNS resolver", "sinkhole": "Sinkhole",
+                    "service": "Well-known service", "vpn": "VPN or relay",
+                    "hosting": "Data centre"}.get(rest, rest)
+            about = GROUP_ABOUT[rest] + " (MISP warninglists)"
     return {"tag": tag, "family": family, "name": name, "intent": intent(tag), "about": about}

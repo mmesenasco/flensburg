@@ -38,6 +38,7 @@ from .scanners import ResearchScanners
 from .store import Store
 from .tags import event_tags
 from .vnc import VncCracker
+from .warninglists import WarningLists
 
 # Records that belong to a connection (a SYN only knocks).
 CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
@@ -168,7 +169,8 @@ class Hub:
                  alerts: Alerts | None = None, alerts_keep: int = 500,
                  correlator: Correlator | None = None,
                  memory: LongMemory | None = None, cloud: CloudRanges | None = None,
-                 tor: TorExits | None = None) -> None:
+                 tor: TorExits | None = None,
+                 warninglists: WarningLists | None = None) -> None:
         self.geo = geo
         self.ioc = ioc
         self.research = research
@@ -178,6 +180,7 @@ class Hub:
         self.memory = memory
         self.cloud = cloud
         self.tor = tor
+        self.warninglists = warninglists
         # Strings that would only appear in a password made for one of our antennas (their
         # names, addresses, host names); filled in by the console now and then.
         self.cred_tokens: list[str] = []
@@ -334,6 +337,12 @@ class Hub:
                 event["cl"] = cloud
         if self.tor is not None and self.tor.match(ip):
             event["tor"] = 1
+        if self.warninglists is not None:
+            wl = self.warninglists.match(ip)
+            if wl:
+                event["wl"] = wl
+                if "scanner" in wl and not event.get("rs"):
+                    event["rs"] = wl["scanner"]
         tcp = tcp_fingerprint(event["d"]) if event["k"] == "syn" else None
         tags = event_tags(event, tcp[1] if tcp else None)
         if tags:
