@@ -28,6 +28,7 @@ from .intel import (
 )
 from .interest import assess
 from .ioc import IocStore
+from .malware import identify as malware_identify
 from .memory import LongMemory
 from .networks import CloudRanges, TorExits
 from .passwords import targeted
@@ -167,8 +168,14 @@ class Hub:
             else:
                 text = payload_text(event["d"]) or ""
             fm = families(text) if text else []
+            if event["k"] == "payload":
+                mw = malware_identify(event["d"])
+                if mw is not None:
+                    event["mw"] = mw
+                    fm = [(f"family:{mw['family']}", mw["detail"]), *fm]
             if fm:
-                event["fm"] = [[tag, ev] for tag, ev in fm]
+                seen_fm = set()
+                event["fm"] = [[t, ev] for t, ev in fm if not (t in seen_fm or seen_fm.add(t))]
             sigs = match_exploits(event["d"], event.get("dp"))
             if event["k"] == "payload":
                 mm = port_mismatch(event["d"], event.get("dp"))

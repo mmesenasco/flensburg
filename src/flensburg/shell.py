@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
 import re
 import shlex
 import socket
@@ -55,6 +56,7 @@ UNKNOWN_APPLET = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 URL = re.compile(r"(?i)\b(?:https?|ftp|tftp)://[^\s\"'<>;|`)]{3,200}")
 HOST_TOKEN = re.compile(r"(?<![\w.-])((?:\d{1,3}\.){3}\d{1,3})(?::\d{1,5})?\b")
 SPLIT = re.compile(r"\s*(?:;|&&|\|\||\||\n)\s*")
+MAX_WRITTEN = 512 * 1024  # bytes kept of a file a bot writes byte by byte
 REDIRECT = re.compile(r"\s*(?:\d?>>?|<)\s*(?:&\d|\S+)")
 
 
@@ -125,6 +127,23 @@ class Session:
         self.downloads: list[str] = []
         self.echo_bytes = 0
         self.files: set[str] = set()
+        self.written: dict[str, bytearray] = {}  # files built with echo -ne, for reconstruction
+        self.elf: list[dict] = []  # ELF binaries written byte by byte, with their SHA-256
+
+    def _resolve(self, path: str) -> str:
+        """An absolute path from one the client typed, against the current directory."""
+        if not path.startswith("/"):
+            path = (self.cwd.rstrip("/") + "/" + path) if self.cwd != "/" else "/" + path
+        parts: list[str] = []
+        for part in path.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if parts:
+                    parts.pop()
+            else:
+                parts.append(part)
+        return "/" + "/".join(parts)
 
     @property
     def prompt(self) -> bytes:
@@ -161,9 +180,11 @@ class Session:
     def run(self, command: str) -> bytes:
         redirect = REDIRECT.search(command)
         target = None
+        append = False
         if redirect:
-            m = re.search(r">>?\s*(\S+)", command)
-            target = m.group(1) if m else None
+            m = re.search(r"(>>?)\s*(\S+)", command)
+            if m:
+                target, append = m.group(2), m.group(1) == ">>"
             command = REDIRECT.sub("", command)
         try:
             argv = shlex.split(command, posix=True)
@@ -184,8 +205,27 @@ class Session:
             self.files.add(target)
             if name == "echo":
                 self.echo_bytes += len(output)
+                self._write_file(target, output, append)
             return b""
         return output
+
+    def _write_file(self, target: str, data: bytes, append: bool) -> None:
+        """Keep the bytes a bot writes with ``echo -ne`` so an ELF it drops can be reconstructed
+        and hashed, even when it downloads nothing."""
+        path = self._resolve(target)
+        buf = self.written.get(path)
+        if buf is None or not append:
+            if len(self.written) >= 8:
+                return
+            buf = self.written[path] = bytearray()
+        if len(buf) < MAX_WRITTEN:
+            buf += data[: MAX_WRITTEN - len(buf)]
+        if bytes(buf[:4]) == b"\x7fELF" and not any(e["path"] == path for e in self.elf):
+            self.elf.append({"path": path})
+        for entry in self.elf:
+            if entry["path"] == path:
+                entry["bytes"] = len(buf)
+                entry["sha256"] = hashlib.sha256(buf).hexdigest()
 
     def _applet(self, name: str, argv: list[str], command: str) -> bytes:
         cfg = self.cfg
@@ -216,17 +256,25 @@ class Session:
                         f"saving to '{argv[-1].rsplit('/', 1)[-1][:40]}'\r\n").encode()
             return b""
         if name == "cat":
-            path = argv[1] if len(argv) > 1 else ""
+            raw_path = argv[1] if len(argv) > 1 else ""
+            path = self._resolve(raw_path)
             if path == "/proc/cpuinfo":
                 return CPUINFO.encode()
             if path in ("/proc/mounts", "/etc/mtab"):
                 return MOUNTS.encode()
-            if path.startswith("/bin/") or path.startswith("/sbin/") or path == "/.s":
+            # Anti-honeypot checks: a real busybox device answers these, so the bot goes on.
+            if path == "/proc/self/cmdline":
+                return b"/bin/busybox\x00telnetd\x00"
+            if re.fullmatch(r"/proc/\d+/cmdline", path):
+                return b"/sbin/init\x00"
+            if path in ("/proc/self/status", "/proc/version"):
+                return (b"Linux version 3.10.14 (gcc version 4.8.3) #1 SMP\r\n"
+                        if path == "/proc/version" else b"Name:\tbusybox\r\nPid:\t412\r\n")
+            if (path.startswith(("/bin/", "/sbin/")) or path in ("/.s", "/proc/self/exe")
+                    or raw_path in self.files or path in self.files):
                 # Loaders read the first bytes of a system binary to learn the architecture.
                 return ELF_HEADER
-            if path in self.files:
-                return b""
-            return f"cat: can't open '{path}': No such file or directory\r\n".encode()
+            return f"cat: can't open '{raw_path}': No such file or directory\r\n".encode()
         if name == "uname":
             if "-m" in argv:
                 return b"armv7l\r\n"
@@ -416,6 +464,8 @@ class Shells:
                 "times_ms": session.times_ms, "replies": session.replies,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
+            if session.elf:
+                detail["elf"] = session.elf
             if raw:
                 detail["text"] = printable(raw)
                 detail["data_b64"] = base64.b64encode(raw).decode("ascii")

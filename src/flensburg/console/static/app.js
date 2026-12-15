@@ -1511,6 +1511,15 @@
       if ((d.downloads || []).length) {
         item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `Wanted to download from: ${d.downloads.join(", ")} (nothing was fetched).` }));
       }
+      for (const b of d.elf || []) {
+        const p = document.createElement("p");
+        p.className = "elf";
+        p.append(Object.assign(document.createElement("b"), { textContent: "⬇ ELF written with echo" }), ` ${b.path} · ${b.bytes} bytes · `);
+        const code = Object.assign(document.createElement("code"), { textContent: "SHA-256 " + b.sha256 });
+        const vt = Object.assign(document.createElement("a"), { href: "https://www.virustotal.com/gui/file/" + b.sha256, target: "_blank", rel: "noopener", textContent: "VirusTotal" });
+        p.append(code, " ", vt);
+        item.append(p);
+      }
       return item;
     }));
     const dxs = new Map();

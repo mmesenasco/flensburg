@@ -197,6 +197,20 @@ SIGNATURES: tuple[Signature, ...] = (
               path=_p(r"/wp-login\.php|/xmlrpc\.php|/wp-content/plugins/"), kind="recon"),
     Signature("boaform", "OptiLink / Boa router login form", (),
               path=_p(r"/boaform/admin/formLogin"), kind="recon"),
+    Signature("sap-metadatauploader", "SAP NetWeaver Visual Composer unauthenticated upload",
+              ("CVE-2025-31324",), path=_p(r"/developmentserver/metadatauploader")),
+    Signature("gitlab-exiftool", "GitLab ExifTool RCE", ("CVE-2021-22205",),
+              path=_p(r"/uploads/user|/-/graphql"), text=_p(r"ExifTool|DjVu|AT&TFORM")),
+    Signature("screenconnect", "Looking for ScreenConnect remote access", (),
+              path=_p(r"ScreenConnect\.ClientSetup|/SetupWizard\.aspx"), kind="recon"),
+    Signature("pulsar-admin", "Apache Pulsar admin API on an open port", (),
+              path=_p(r"/admin/v2/(?:clusters|tenants|namespaces|brokers)"), kind="recon"),
+    Signature("frp-tunnel", "frp reverse-tunnel probe", (),
+              text=_p(r"/~!frp|\bfrpc?\b.{0,16}(?:tcp|proxy|token)"), kind="recon"),
+    Signature("metabase-setup", "Metabase setup-token RCE", ("CVE-2023-38646",),
+              path=_p(r"/api/setup/validate|/api/session/properties")),
+    Signature("geoserver-ognl", "GeoServer OGNL injection", ("CVE-2024-36401",),
+              path=_p(r"/geoserver/.*(?:ows|wfs|wms).*exec|property\w*=.*exec\(")),
 )
 
 
