@@ -33,8 +33,6 @@ def test_http_connect_is_a_proxy_test_not_a_login():
 
 
 def test_proxy_test_maps_to_proxy_technique():
-    e = {"k": "session", "d": {"logins": [["CONNECT icanhazip.com:443 HTTP/1.1", ""]]}}
-    # The probe signature is added by the hub; here check the tag → technique mapping.
     from flensburg.console import attack
     assert attack.for_tag("probe:open-proxy-http") == ("T1090",)
 
