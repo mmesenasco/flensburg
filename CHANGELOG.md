@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+- **Console, Actors:** a tab that ranks the window's sources by an offender score (harm first —
+  exploits, a working shell, downloads, bot families, logins — then breadth, persistence and
+  volume, with declared research scanners kept to a fifth). Group them as single addresses, by
+  campaign (shared distinctive patterns), by organisation (AS or research scanner), or as the
+  tracked actors below. Click one for a dossier: its activity, ATT&CK techniques, what it did,
+  the addresses it used and the patterns they share, with *Only these addresses*, *Watch them*,
+  *Copy indicators*, *Copy AI prompt* and *Download JSON*. The tab honours the live filters.
+
+- **Console, tracked actors:** name an actor from its dossier (*Track as…*) and the console
+  recognises it again on the days after, across restarts: by its addresses, networks and the
+  fingerprints you pick (download servers, shell commands, bot variants, wordlists, JA4, HTTP
+  and SSH clients, check markers). A new address showing one of them joins on its own, marked
+  *auto* and easy to remove; the actor carries a name on every record (⚑), a per-actor alert
+  (normal, critical or off) when it comes back or uses new addresses, and a day-by-day history
+  kept beyond `history.hours`. Merge, rename or stop tracking from the dossier.
+
+- **Console, AI prompt:** the source profile has an *AI prompt* tab — the record and what the
+  console knows about its source as one JSON, ready to paste into an assistant, with a task, the
+  context the sensor needs, options to leave out passwords and antenna names, and a language.
+  The actor dossier has the same for a whole actor.
+
+- **Antenna + console, backscatter:** with `udp.enabled` and `icmp.enabled` the antenna records
+  UDP and ICMP without ever answering, telling its own replies apart from unsolicited ones. The
+  console recognises *reflection* (a DNS, NTP, SSDP, memcached… answer nobody asked for: the
+  antenna's address is the target of a reflection attack) and a *forged source* (an ICMP error
+  about a packet the antenna never sent), colours them on the map and alerts on them.
+
+- **Console, MISP:** reads the MISP warninglists (research scanners, public resolvers,
+  sinkholes, VPN exits, data centres) to label sources; and, opt-in (`misp.enabled`), posts
+  sightings of the sources it sees to your own MISP, with a tracked actor's name as the source.
+
+- **Console, MITRE ATT&CK:** each source's tags map to ATT&CK techniques, shown in the profile
+  and the dossier with links and included in the AI prompt and exports.
+
+- **Console, VNC passwords:** a VNC authentication counts as a login; the console recovers the
+  password from the challenge and response — from passwords seen elsewhere and VNC defaults, and
+  optionally from a wordlist (`vnc.wordlist_file`, cracked in the background). Recovered
+  passwords become grouping credentials. Decoy exchanges read as a table, and OpenCanary log
+  types show by name.
+
+- **Console, more grouping:** *Bot variants* (shell sessions grouped by how alike their commands
+  are), *Multi-protocol* sources (speaking three or more protocols — a broad scanner, tagged
+  `probe:multi-protocol`), and *Check markers* (the made-up applet name a loader echoes, e.g.
+  Mirai's `ECCHI`).
+
+- **Console, spectrum and waterfall:** zoom on ports (wheel, drag, presets, double-click to
+  reset), pan a zoomed waterfall, choose the row length (1 s to 1 min), and click a column or
+  cell to see the records, sources and ports there.
+
+- **Console, reading traffic right:** an HTTP/TLS/SSH/Redis/Mongo probe sent where a login goes
+  is recorded as a probe, not a login or a shell session (ATT&CK T1090 for open-proxy `CONNECT`
+  tests, T1595 for the rest); the make-believe shell recognises these and `wget`/`tftp` print a
+  real BusyBox usage; credentials are accepted only as short, printable text; Spamhaus DROP
+  makes a source malicious; rhythm is measured between connections; and the offender score, the
+  verdict and the alerts were tuned to cut false positives.
+
+
 - **Antenna:** `check-config` and the start log say which handlers keep passwords.
 - **Console, Practice:** triage cases from the records at the top interest level, with the
   console's reading revealed after the answers and a prediction settled from the long memory;
