@@ -153,9 +153,12 @@ those fields before counting them as logins:
 - **Probes for another service** are not logins: an HTTP request, a TLS or SSH greeting, an RPC
   portmapper call, an RDP or SMB request, a SOCKS proxy test, `DmdT…`, `Hello, world` or other
   binary data sent to a decoy become a probe (`probe:wrong-port-http`, `probe:open-proxy`…).
-  The same rule applies to the make-believe shell: an HTTP request line typed where the login
-  goes (usually `CONNECT host:443`, an **open-proxy test** against `icanhazip.com` and the
-  like) becomes `probe:open-proxy-http` (ATT&CK T1090), not a login.
+  The same rule applies to the make-believe shell: when the first line is another protocol — an
+  HTTP request (often `CONNECT host:443`, an **open-proxy test** against `icanhazip.com`), an SSH
+  or TLS greeting, or a Redis command — the shell records it and hangs up instead of running the
+  login, and the console tags it as the matching probe (`probe:open-proxy-http` → ATT&CK T1090,
+  `probe:wrong-port-redis`, `probe:wrong-port-mongo`, …). Credentials are only accepted as short
+  (≤64), printable text.
 - **RDP** sends no user name before the encrypted part: what OpenCanary logs is the `mstshash`
   cookie of the connection request, which Microsoft's client cuts at 9 characters
   (`Administr`). It shows as what the client says about itself, with the protocols it requests,

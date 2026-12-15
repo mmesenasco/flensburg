@@ -527,8 +527,9 @@ def source_port_habit(ports: list[int]) -> dict[str, Any] | None:
         return {"habit": "linux", "text": "Random ports inside 32768–60999, the range Linux "
                 "uses: connections opened through the system."}
     if low >= 49152:
-        return {"habit": "windows", "text": "Random ports inside 49152–65535, the range "
-                "Windows and BSD use."}
+        return {"habit": "high", "text": "Random ports inside 49152–65535: the range Windows "
+                "and BSD use by default, but also what a NAT or load balancer in front of a "
+                "Linux host produces, so this is not proof the source runs Windows."}
     if low < 10000 and high > 60000:
         return {"habit": "random", "text": "Ports spread over the whole range: chosen by the "
                 "scanner itself, as zmap and similar tools do."}

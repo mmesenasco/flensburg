@@ -49,6 +49,8 @@ CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_
                               "tarpit_exit"})
 CONNECTION_S = 600
 MAX_CONNECTIONS = 50_000
+# A scanner banner that carries the antenna's own address, not a real password.
+PROBE_SHAPED = re.compile(r"HTTP/\d|\bCONNECT \S+:\d|MGLNDD_|\bHost:\s")
 
 QUEUE_MAX = 20_000
 
@@ -498,6 +500,10 @@ class Hub:
         found = False
         for _service, user, password in event["cr"]:
             if not password:
+                continue
+            # A scanner banner that carries the antenna's own address (an HTTP CONNECT or Host:
+            # line, an "MGLNDD_<ip>_<port>" probe) is not a password made for this antenna.
+            if PROBE_SHAPED.search(password) or PROBE_SHAPED.search(str(user or "")):
                 continue
             token = targeted(password, self.cred_tokens)
             found = found or bool(token)
