@@ -34,6 +34,10 @@ def _check_config(path: str) -> int:
         if cfg.feed.tokens_file:
             auth.append("token")
         print(f"  feed        https://{cfg.feed.host}:{cfg.feed.port} ({' + '.join(auth)})")
+    kept = [name for name, on in (("listener", cfg.listener.capture_credentials),
+                                  ("opencanary", cfg.opencanary.capture_credentials),
+                                  ("shell", cfg.shell.capture_credentials)) if on]
+    print(f"  passwords   kept by {', '.join(kept)}" if kept else "  passwords   redacted")
     print(f"  push        {'on' if cfg.push.enabled else 'off'}")
     print(f"  archive     {cfg.archive.retention_days} days, max {cfg.archive.max_bytes} bytes")
     print(f"  budget      {cfg.budget.memory_mb} MB")

@@ -154,6 +154,10 @@ async def run(cfg: Config) -> None:
     _log("start", version=__version__, sensor=cfg.sensor.name, interface=cfg.sensor.interface,
          next_seq=archive.next_seq, listener_ports=len(listener_ports),
          tarpit_ports=len(tarpit_styles), shell_ports=len(shell_ports),
+         passwords_kept=[name for name, on in (
+             ("listener", cfg.listener.capture_credentials),
+             ("opencanary", cfg.opencanary.capture_credentials),
+             ("shell", cfg.shell.capture_credentials)) if on],
          mode=cfg.mode.value,
          feed=f"{cfg.feed.host}:{cfg.feed.port}" if cfg.feed.enabled else None)
     try:

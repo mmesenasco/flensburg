@@ -37,6 +37,7 @@ def test_cli_check_config(capsys):
     out = capsys.readouterr().out
     assert "configuration OK" in out
     assert "tarpit/ssh" in out
+    assert "passwords   redacted" in out
 
 
 def test_cli_reports_invalid(tmp_path, capsys):
@@ -172,3 +173,13 @@ def test_run_reports_missing_certificates(tmp_path, capsys):
                     " client_ca: /nonexistent/ca}\n")
     assert main(["run", str(path)]) == 1
     assert "feed certificates" in capsys.readouterr().err
+
+
+def test_cli_check_config_names_who_keeps_passwords(tmp_path, capsys):
+    text = EXAMPLE.read_text().replace("shell:\n", "shell:\n  capture_credentials: true\n", 1)
+    if "shell:\n  capture_credentials: true" not in text:
+        text += "\nshell:\n  capture_credentials: true\n"
+    path = tmp_path / "f.yaml"
+    path.write_text(text)
+    assert main(["check-config", str(path)]) == 0
+    assert "passwords   kept by shell" in capsys.readouterr().out

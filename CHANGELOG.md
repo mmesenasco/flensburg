@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Antenna:** `check-config` and the start log say which handlers keep passwords.
 - **Console, Practice:** triage cases from the records at the top interest level, with the
   console's reading revealed after the answers and a prediction settled from the long memory;
   three daily missions checked against the traffic; a daily logbook with the best catch and
