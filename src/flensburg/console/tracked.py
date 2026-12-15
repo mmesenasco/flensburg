@@ -53,7 +53,8 @@ NAME = re.compile(r"^[\w .:/+#()\-]{1,60}$")
 ALERTS = ("normal", "critical", "off")
 # Pattern kinds that may anchor an actor: they say who sent something, not only that it was
 # sent. TCP fingerprints, port sets, exploits and single logins are shared by strangers.
-ANCHOR_KINDS = frozenset({"host", "commands", "variant", "wordlist", "tls", "http", "client"})
+ANCHOR_KINDS = frozenset({"host", "commands", "variant", "marker", "wordlist", "tls", "http",
+                          "client"})
 MAX_ACTORS = 500
 MAX_ANCHORS = 200
 MAX_MEMBERS = 20_000

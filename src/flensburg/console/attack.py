@@ -51,6 +51,7 @@ BY_TAG: dict[str, tuple[str, ...]] = {
     "probe:wordpress": ("T1595.003",),
     "probe:open-proxy": ("T1090",),
     "probe:open-proxy-http": ("T1090",),
+    "probe:multi-protocol": ("T1595.002",),
     "probe:wrong-port-redis": ("T1595.002",),
     "probe:wrong-port-mongo": ("T1595.002",),
     "probe:": ("T1595.002",),

@@ -558,6 +558,20 @@ when at least half of them are shared (Jaccard similarity 0.5). A variant become
 *Bot variant*, once it holds two different command sequences. Patterns → *Bot variants* lists
 them; they count as distinctive patterns for the interest level and for campaigns.
 
+## Multi-protocol sources and check markers
+
+Two more grouping patterns come from what a source does, not where it comes from:
+
+- **Multi-protocol.** A source that speaks three or more different application protocols — TLS,
+  HTTP, Redis, MongoDB, SSH and so on, whether to the right port or the wrong one — is a broad
+  scanner or fingerprinter (Censys, Modat, Driftnet) rather than one exploit. Its records get the
+  tag `probe:multi-protocol` (ATT&CK T1595.002), and sources that spoke the **same set** of
+  protocols join one *Multi-protocol* pattern. Patterns → *Multi-protocol* lists them.
+- **Check markers.** A loader checks it reached a real shell by echoing a made-up applet name
+  and reading it back — Mirai's `ECCHI`, a variant's `YTVJEG`. That name is specific to one
+  malware build, so sources using the same marker join a *Check marker* pattern and can anchor a
+  tracked actor. Patterns → *Markers*.
+
 ## Sightings to MISP
 
 If you run [MISP](https://www.misp-project.org/), the console can tell it which of the
