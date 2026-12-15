@@ -33,6 +33,7 @@ class Geo:
         self._asn: Any = None
         self._cache: OrderedDict[str, dict[str, Any] | None] = OrderedDict()
         self.attribution: str | None = None
+        self.fallback: Any = None  # asn.AsnFallback, for addresses DB-IP's ASN data leaves out
         self.database: str | None = None
 
     @property
@@ -85,7 +86,7 @@ class Geo:
         except ValueError:
             return None
         if not isinstance(rec, dict):
-            return None
+            rec = {}
         out: dict[str, Any] = {}
         country = rec.get("country") or {}
         if country.get("iso_code"):
@@ -108,6 +109,11 @@ class Geo:
                     out["asn"] = int(asn["autonomous_system_number"])
                 if asn.get("autonomous_system_organization"):
                     out["org"] = str(asn["autonomous_system_organization"])[:80]
+        if "asn" not in out and self.fallback is not None:
+            found = self.fallback.get(ip)
+            if found:
+                out["asn"], out["org"] = found
+                out["asn_src"] = "iptoasn"
         return out or None
 
     async def download_dbip(self, session: aiohttp.ClientSession) -> bool:

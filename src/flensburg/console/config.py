@@ -74,6 +74,8 @@ class GeoConfig(_Strict):
     asn_path: Path | None = None
     attribution: str | None = None  # shown on the map when ``path`` is used
     cache_size: int = Field(65536, ge=1024, le=1_000_000)
+    # iptoasn.com (public domain, IPv4) for the network owner when DB-IP has none; weekly.
+    asn_fallback: bool = True
 
 
 class IocFeed(_Strict):

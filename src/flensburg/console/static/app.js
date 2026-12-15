@@ -144,6 +144,7 @@
       text: re ? null : text.toLowerCase(),
       re,
       payload: $("f-payload").checked,
+      oneLine: $("f-conn").checked,
       minn: +$("f-minn").value || 0,
       maxn: +$("f-maxn").value || 0,
       label: $("f-label").value,
@@ -173,6 +174,7 @@
     if (f.window && now - e._t > f.window * 1000) return false;
     if (!f.antennas.has(e.a)) return false;
     if (!f.kinds.has(e.k)) return false;
+    if (f.oneLine && e.rep) return false;
     if (e.k === "summary" && rawAntennas.has(e.a) && !onlySummaries(f)) return false;
     if (!f.protos.has(e.p || "tcp")) return false;
     const listed = !!e.i;
@@ -232,6 +234,7 @@
     if ($("f-tag").value.trim()) q.set("tag", $("f-tag").value.trim());
     if (+$("f-score").value) q.set("sc", String(+$("f-score").value));
     if ($("f-payload").checked) q.set("data", "1");
+    if ($("f-conn").checked) q.set("conn", "1");
     if ($("f-seen").value === "multi") q.set("multi", "1");
     if ($("f-seen").value === "one") q.set("one", "1");
     if (+$("f-minn").value) q.set("minn", String(+$("f-minn").value));
@@ -264,6 +267,7 @@
     $("f-tag").value = q.get("tag") || "";
     $("f-score").value = q.get("sc") || "";
     $("f-payload").checked = q.get("data") === "1";
+    $("f-conn").checked = q.get("conn") === "1";
     $("f-seen").value = q.get("multi") === "1" ? "multi" : q.get("one") === "1" ? "one" : "";
     $("f-minn").value = q.get("minn") || "";
     $("f-maxn").value = q.get("maxn") || "";
@@ -1432,6 +1436,8 @@
       ["Last seen", p.last ? new Date(p.last * 1000).toLocaleString([], { hour12: false }) : ""],
       ["Active for", p.first && p.last ? duration(p.last - p.first) : ""],
       ["Records", p.n !== undefined ? `${p.n.toLocaleString()} (${kinds})` : String(records.length)],
+      ["Connections", p.connections ? `${p.connections.toLocaleString()} (records of the same connection counted once; SYNs not included)` : ""],
+      ["Client says", (p.clients || []).map(([k, n]) => `${k}${n > 1 ? " ×" + n : ""}`).join("\n")],
       ["Rhythm", rh ? `${rh.kind}, about every ${duration(rh.median_s)}` : ""],
       ["Port order", p.sweep || ""],
       ["Held in tarpits", p.tarpit_s ? duration(p.tarpit_s) : ""],
@@ -2816,7 +2822,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", commands: "Commands", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -3716,7 +3722,7 @@
 
   for (const k of KINDS) addCheck($("f-kinds"), k, true);
   for (const p of PROTOS) addCheck($("f-proto"), p, true);
-  for (const id of ["f-window", "f-ioc", "f-payload", "f-seen", "f-score", "f-research", "f-net", "f-verdict", "f-tag", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
+  for (const id of ["f-window", "f-ioc", "f-payload", "f-conn", "f-seen", "f-score", "f-research", "f-net", "f-verdict", "f-tag", "f-minn", "f-maxn", "f-label", "f-exploit", ...TEXT_FIELDS]) {
     $(id).addEventListener("input", filtersChanged);
     $(id).addEventListener("change", filtersChanged);
   }

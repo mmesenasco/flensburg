@@ -116,8 +116,12 @@ class Signature:
     text: re.Pattern | None = None
     ports: tuple[int, ...] = ()
     kind: str = "exploit"  # exploit, or recon for probes that only look for something
+    # Set by misdirected() on what a decoy logged as a user name, never matched on payloads.
+    manual: bool = False
 
     def matches(self, path: str, text: str, port: int | None) -> bool:
+        if self.manual:
+            return False
         if self.ports and port not in self.ports and not (self.path and self.path.search(path)):
             return False
         if self.path is not None and not self.path.search(path):
@@ -225,7 +229,81 @@ def match_exploits(detail: dict[str, Any], port: int | None) -> list[Signature]:
     return out
 
 
+# What scanners send to a port expecting another service. A decoy that waits for a user name
+# logs the first line it gets, so an HTTP request or a TLS hello ends up as a "user name": it is
+# a probe, not a login. (The names are ours; nmap's service probes describe the same habit.)
+MISDIRECTED: tuple[tuple[str, str, re.Pattern], ...] = (
+    ("wrong-port-http", "HTTP request sent to another service",
+     re.compile(r"\A(?:GET|POST|HEAD|OPTIONS|PUT|CONNECT) \S+ HTTP/[0-9.]+")),
+    ("wrong-port-tls", "TLS handshake sent to another service",
+     re.compile(r"\A\x16\x03[\x00-\x04]")),
+    ("wrong-port-ssh", "SSH greeting sent to another service", re.compile(r"\ASSH-\d\.\d-")),
+    ("wrong-port-rpc", "Sun RPC (portmapper) call sent to another service",
+     re.compile(r"\A\x80\x00\x00|\x00\x01\x86\xa0", re.DOTALL)),
+    ("wrong-port-rdp", "RDP connection request sent to another service",
+     re.compile(r"\A\x03\x00\x00.{2}[\x06-\x7f]\xe0", re.DOTALL)),
+    ("wrong-port-smb", "SMB negotiation sent to another service",
+     re.compile(r"\A\x00\x00.{2}[\xfe\xff]SMB", re.DOTALL)),
+    ("wrong-port-sip", "SIP request sent to another service",
+     re.compile(r"\A(?:OPTIONS|REGISTER|INVITE) sip:")),
+    ("open-proxy", "Open proxy test (SOCKS)",
+     re.compile(r"\A(?:\x05[\x01-\x09][\x00-\x09\x80]|\x04[\x01\x02]..)", re.DOTALL)),
+    ("dmdt", "Binary probe starting with 'DmdT'", re.compile(r"\ADmdT")),
+    ("hello-world", "'Hello, world' test string", re.compile(r"\AHello,? ?world", re.I)),
+)
+
+SIGNATURES += tuple(Signature(pid, name, (), kind="recon", manual=True)
+                    for pid, name, _ in MISDIRECTED)
 BY_ID = {s.id: s for s in SIGNATURES}
+
+
+def misdirected(value: str) -> str | None:
+    """The probe a "user name" really is, or None for a plausible user name."""
+    for pid, _, pattern in MISDIRECTED:
+        if pattern.search(value):
+            return pid
+    if value and sum(1 for c in value if not c.isprintable()) * 4 > len(value):
+        return "binary-probe"
+    return None
+
+
+SIGNATURES += (Signature("binary-probe", "Binary data where a user name was expected", (),
+                         kind="recon", manual=True),)
+BY_ID = {s.id: s for s in SIGNATURES}
+
+IAC_SEQUENCE = re.compile(r"\xff\xfa.*?\xff\xf0|\xff[\xfb-\xfe].|\xff[\xf0-\xfa]",
+                          re.DOTALL)
+
+
+# What is left at the start when the IAC byte itself was lost on the way: WILL/WONT/DO/DONT
+# and an option number (þ\x01 is DONT ECHO).
+ORPHAN_NEGOTIATION = re.compile(r"\A(?:[\xfb-\xfe][\x00-\x2f])+")
+
+
+ESCAPED = re.compile(r"\\x([0-9a-f]{2})|\\\\")
+
+
+def restore(value: str) -> str:
+    """A decoy field as the client sent it: the antenna writes non-printable bytes as \\xNN."""
+    if "\\" not in value:
+        return value
+    raw = ESCAPED.sub(lambda m: chr(int(m.group(1), 16)) if m.group(1) else "\\", value)
+    try:
+        return raw.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return raw
+
+
+def shown(value: str) -> str:
+    """A restored value made readable again (non-printable characters as \\xNN)."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" if ord(c) < 256
+                   else f"\\u{ord(c):04x}" for c in value)
+
+
+def strip_telnet(value: str) -> str:
+    """A value without telnet negotiation (IAC sequences) and the control bytes around it."""
+    value = IAC_SEQUENCE.sub("", value)
+    return ORPHAN_NEGOTIATION.sub("", value).strip("\x00\r\n\t ")
 
 
 # -- CISA Known Exploited Vulnerabilities ---------------------------------------------------
@@ -317,6 +395,91 @@ def _cred_value(value: Any) -> str | None:
     return None if text == "[redacted]" else text
 
 
+def _decoy_fields(detail: dict[str, Any]) -> dict[str, Any]:
+    logdata = detail.get("logdata")
+    if not isinstance(logdata, dict):
+        return {}
+    return {str(k).upper(): v for k, v in logdata.items()}
+
+
+def decoy_login(detail: dict[str, Any]) -> list[str | None] | None:
+    """[service, user, password] a decoy logged, cleaned; None when it is no login at all.
+
+    - Telnet negotiation the client sent before typing is removed (``\\xfe\\x01root`` is ``root``).
+    - An RDP "user name" is the ``mstshash`` cookie of the connection request: a hint of the
+      client, not a login (see client_identity).
+    - A first line that is an HTTP request, a TLS hello or other binary data is a probe for
+      another service (see decoy_probe), not a login.
+    - Empty fields stay empty only when the client sent them; what was not sent is None.
+    """
+    module = str(detail.get("module", "decoy"))
+    keys = _decoy_fields(detail)
+    if module == "rdp" or not keys:
+        return None
+    user = next((keys[k] for k in USER_KEYS if k in keys), None)
+    password = next((keys[k] for k in PASS_KEYS if k in keys), None)
+    if user is None and password is None:
+        return None
+    if isinstance(user, str):
+        user = restore(user)
+        if misdirected(user):
+            return None
+        if module == "telnet":
+            user = strip_telnet(user)
+        if misdirected(user):
+            return None
+        user = shown(user)
+    if isinstance(password, str):
+        password = restore(password)
+        if module == "telnet":
+            password = strip_telnet(password)
+        password = shown(password)
+    if user == "" and password == "":  # nothing sent (MSSQL Windows authentication)
+        return None
+    return [module, _cred_value(user) if user != "" else None, _cred_value(password)]
+
+
+def decoy_probe(detail: dict[str, Any]) -> str | None:
+    """The probe a decoy's "user name" really was, if it was one."""
+    keys = _decoy_fields(detail)
+    user = next((keys[k] for k in USER_KEYS if k in keys), None)
+    if not isinstance(user, str) or str(detail.get("module")) == "rdp":
+        return None
+    user = restore(user)
+    found = misdirected(user)
+    if found is None and str(detail.get("module")) == "telnet":
+        found = misdirected(strip_telnet(user))
+    return found
+
+
+def client_identity(kind: str, detail: dict[str, Any]) -> list[list[str]]:
+    """What a client says about itself, as [protocol, label] pairs: hints of the tool.
+
+    - RDP: the ``mstshash`` cookie (Microsoft's client cuts it at 9 characters, so
+      ``Administr`` is ``Administrator`` typed into the client) and the protocols requested.
+    - MSSQL: the client library, application and host names of the login packet.
+    """
+    if kind != "decoy":
+        return []
+    module = str(detail.get("module", ""))
+    keys = _decoy_fields(detail)
+    out: list[list[str]] = []
+    if module == "rdp":
+        cookie = keys.get("COOKIE", keys.get("USERNAME"))
+        if isinstance(cookie, str) and cookie:
+            out.append(["rdp", f"cookie {cookie[:40]}"])
+        protocols = keys.get("RDP_PROTOCOLS")
+        if isinstance(protocols, str) and protocols:
+            out.append(["rdp", f"requests {protocols[:40]}"])
+    elif module == "mssql":
+        parts = [f"{name} {str(keys[key])[:40]}" for key, name in
+                 (("CLTINTNAME", "library"), ("APPNAME", "app"), ("HOSTNAME", "host"))
+                 if keys.get(key)]
+        if parts:
+            out.append(["mssql", " · ".join(parts)])
+    return out
+
+
 def credentials(kind: str, detail: dict[str, Any]) -> list[list[str | None]]:
     """[service, username, password] tried in one record; None where it was not recorded.
 
@@ -326,14 +489,9 @@ def credentials(kind: str, detail: dict[str, Any]) -> list[list[str | None]]:
     """
     out: list[list[str | None]] = []
     if kind == "decoy":
-        logdata = detail.get("logdata")
-        if isinstance(logdata, dict):
-            keys = {str(k).upper(): v for k, v in logdata.items()}
-            user = next((keys[k] for k in USER_KEYS if k in keys), None)
-            password = next((keys[k] for k in PASS_KEYS if k in keys), None)
-            if user is not None or password is not None:
-                out.append([str(detail.get("module", "decoy")), _cred_value(user),
-                            _cred_value(password)])
+        found = decoy_login(detail)
+        if found is not None:
+            out.append(found)
         return out
     if kind == "session":
         for pair in (detail.get("logins") or [])[-5:]:

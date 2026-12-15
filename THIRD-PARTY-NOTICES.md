@@ -29,6 +29,7 @@ Data the console downloads at run time from its publishers, and never redistribu
 | Data | Terms |
 |---|---|
 | [DB-IP Lite](https://db-ip.com/db/lite.php) city and ASN databases | CC BY 4.0; attribution shown on the map |
+| [iptoasn.com](https://iptoasn.com) IPv4 to ASN table | Public domain (PDDL 1.0); downloaded weekly as a second source of network owners |
 | [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/) address list | CC0 |
 | [Spamhaus DROP](https://www.spamhaus.org/drop/) | Spamhaus DROP terms of use |
 | [IPsum](https://github.com/stamparm/ipsum) | Unlicense |
@@ -46,7 +47,7 @@ Data the console downloads at run time from its publishers, and never redistribu
 
 | Component | License | Use |
 |---|---|---|
-| [OpenCanary](https://github.com/thinkst/opencanary) 0.9.10 | BSD-3-Clause | decoy services, in its own image (`opencanary/Dockerfile`, published as `flensburg-opencanary`); flensburg generates its configuration and reads its log |
+| [OpenCanary](https://github.com/thinkst/opencanary) 0.9.10 | BSD-3-Clause | decoy services, in its own image (`opencanary/Dockerfile`, published as `flensburg-opencanary`); flensburg generates its configuration and reads its log; a few small edits are applied at build time (`opencanary/patch.py`, listed in `docs/opencanary.md`) |
 
 ## Ideas and code taken from other projects
 

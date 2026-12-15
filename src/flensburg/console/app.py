@@ -15,6 +15,7 @@ import aiohttp
 from aiohttp import web
 
 from .alerts import Alerts
+from .asn import AsnFallback
 from .config import ConsoleConfig
 from .correlate import Correlator
 from .geo import Geo
@@ -46,6 +47,8 @@ class Console:
     def __init__(self, cfg: ConsoleConfig) -> None:
         self.cfg = cfg
         self.geo = Geo(cfg.geo, cfg.data_dir)
+        self.asn_fallback = AsnFallback(cfg.data_dir, cfg.geo.enabled and cfg.geo.asn_fallback)
+        self.geo.fallback = self.asn_fallback
         self.ioc = IocStore(cfg.ioc.all_feeds(), cfg.ioc.max_entries)
         self.research = ResearchScanners(cfg.research, cfg.data_dir)
         self.store = Store(cfg.history, cfg.data_dir)
@@ -177,6 +180,8 @@ class Console:
                 await self.cloud.fetch(session)
             if self.tor.due():
                 await self.tor.fetch(session)
+            if self.asn_fallback.due():
+                await self.asn_fallback.fetch(session)
             first.set()
             await asyncio.sleep(IOC_CHECK_S)
 
