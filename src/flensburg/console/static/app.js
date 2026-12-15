@@ -3453,7 +3453,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -4116,6 +4116,7 @@
     // At least a day wide, so one busy hour reads as a burst, not as a full bar.
     const firstHour = Math.min(d.hours.length ? d.hours[0][0] : lastHour, lastHour - 23 * 3600);
     drawBars($("actor-hours"), d.hours, firstHour, Math.max(lastHour, d.hours.length ? d.hours[d.hours.length - 1][0] : lastHour), 3600, COLORS.unlisted);
+    $("actor-hours-note").textContent = d.hours_partial ? "Recent records only — older activity per address is not kept, so this is not the whole span." : "";
     $("actor-history-box").hidden = !(d.history && d.history.length);
     if (d.history && d.history.length) {
       const today = Math.floor(Date.now() / 86400000) * 86400;
@@ -4439,6 +4440,7 @@
       infrastructure: { countries: d.countries, networks: d.networks.map(([a, o, n]) => `AS${a} ${o} (${n})`),
         addresses: d.members.slice(0, 60).map((m) => ({ ip: m.ip, cc: m.cc, asn: m.asn, org: m.org, verdict: m.verdict, records: m.n, days_seen: m.days, ioc_lists: m.listed, research: m.research })) },
       hourly_activity: d.hours.slice(-72),
+      hourly_activity_note: d.hours_partial ? `only the most recent records per address are kept, so these hours cover roughly from ${d.hours_from ? new Date(d.hours_from * 1000).toISOString() : "?"} to last seen, not the whole span` : undefined,
     };
     copyText(JSON.stringify(out, null, 2), $("actor-prompt"));
   });

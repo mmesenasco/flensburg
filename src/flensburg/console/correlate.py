@@ -21,7 +21,7 @@ import ipaddress
 import re
 import statistics
 import time
-from collections import Counter, defaultdict, deque
+from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import Callable
 from typing import Any
 
@@ -32,7 +32,7 @@ from .shellcluster import ShellClusters
 from .tags import describe, verdict
 
 KINDS = ("tcp", "http", "tls", "client", "exploit", "host", "cred", "wordlist", "commands",
-         "variant", "payload", "decoy", "ports")
+         "variant", "marker", "multi", "payload", "decoy", "ports")
 # What counts as one connection in a source's "connections" total. A tarpit writes an enter and
 # an exit for one visit, so only the enter is counted; the exit is left out to avoid counting
 # each visit twice.
@@ -41,6 +41,8 @@ KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS clien
               "client": "Client says",
               "commands": "Shell commands",
               "variant": "Bot variant",
+              "marker": "Check marker",
+              "multi": "Multi-protocol",
               "exploit": "Known exploit",
               "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
               "payload": "Payload", "decoy": "Decoy action", "ports": "Port set"}
@@ -186,11 +188,51 @@ def pattern_id(kind: str, key: str) -> str:
     return hashlib.blake2b(f"{kind}\0{key}".encode()).hexdigest()[:16]
 
 
+
+# Application protocols a source may speak, however the record reached us. A source that speaks
+# several different ones is a broad scanner (Censys, Modat, Driftnet) rather than one exploit.
+_WRONG_PORT = re.compile(r"^(?:wrong-port-|open-proxy)")
+_MARKER = re.compile(r"/bin/busybox\s+([A-Za-z0-9]{3,12})\b")
+
+
+def record_protocols(e: dict[str, Any], detail: dict[str, Any], kind: str) -> set[str]:
+    out: set[str] = set()
+    for sid in e.get("ex") or ():
+        if _WRONG_PORT.match(str(sid)):
+            out.add(str(sid).replace("wrong-port-", "").replace("open-proxy-http", "http")
+                    .replace("open-proxy", "socks"))
+    dx = e.get("dx") or {}
+    if dx.get("id"):
+        out.add(str(dx["id"]))
+    proto = detail.get("protocol")
+    if isinstance(proto, str) and proto not in ("", "unknown", "empty"):
+        out.add(proto)
+    if kind == "decoy":
+        module = detail.get("module")
+        if isinstance(module, str) and module and not out:
+            out.add(module)
+    return out
+
+
+def echo_marker(commands: list) -> str | None:
+    """The make-up applet name a loader uses to check the shell (Mirai's ECCHI, variants' own):
+    a strong key to group one variant's sources."""
+    for cmd in commands:
+        m = _MARKER.search(str(cmd))
+        if m:
+            name = m.group(1)
+            # Real applets a bot legitimately calls; the marker is the made-up one.
+            if name.lower() not in ("echo", "wget", "cat", "sh", "tftp", "busybox", "ash"):
+                return name
+    return None
+
+
 class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
-                 "hops", "sports", "tags", "conns", "clients", "conn_times", "blind_creds")
+                 "hops", "sports", "tags", "conns", "clients", "conn_times", "blind_creds",
+                 "protocols")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -219,6 +261,9 @@ class Source:
         self.conn_times: deque[float] = deque(maxlen=TIMES)
         self.blind_creds = 0  # login attempts whose secret the decoy could not read (VNC)
         self.clients: dict[str, int] = {}
+        # Distinct application protocols this source has spoken, in the order first seen: a
+        # source that speaks several is a broad scanner/fingerprinter.
+        self.protocols: OrderedDict[str, None] = OrderedDict()
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -352,10 +397,23 @@ class Correlator:
             if isinstance(e.get("sp"), int):
                 s.sports.append(e["sp"])
         elif kind in ("payload", "decoy", "session"):
+            for proto in record_protocols(e, detail, kind):
+                s.protocols.setdefault(proto, None)
+                if len(s.protocols) > 24:
+                    s.protocols.popitem(last=False)
+            if len(s.protocols) >= 3:
+                protos = list(s.protocols)
+                key = ",".join(sorted(protos))
+                label = "multi-protocol: " + ", ".join(protos[:8])
+                joined.append(self._join(s, "multi", key, label[:160], t))
             sig = payload_signature(kind, detail) if kind != "session" else None
             if sig:
                 joined.append(self._join(s, sig[0], sig[1], sig[2], t))
             if kind == "session":
+                marker = echo_marker(detail.get("commands") or [])
+                if marker:
+                    joined.append(self._join(s, "marker", marker,
+                                             f"check marker \"{marker}\"", t))
                 seq = command_sequence(detail.get("commands") or [])
                 if seq:
                     joined.append(self._join(s, "commands", seq[0], seq[1], t))
@@ -1018,8 +1076,8 @@ class Investigations:
 
 # Pattern kinds strong enough to tie two sources to one campaign. TCP fingerprints and port
 # sets are left out: thousands of unrelated sources share them.
-CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "commands", "variant", "http", "tls", "payload",
-                  "decoy", "cred")
+CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "commands", "variant", "marker", "multi",
+                  "http", "tls", "payload", "decoy", "cred")
 CAMPAIGN_MAX_MEMBERS = 150  # bigger patterns are background noise, not a campaign
 
 

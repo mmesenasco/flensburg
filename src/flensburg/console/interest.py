@@ -30,9 +30,10 @@ from .intel import BY_ID
 
 COMMON_TOOLS = frozenset({"tool:masscan-like", "tool:crafted", "tool:nmap-syn", "tool:zgrab",
                           "tool:go", "tool:python", "tool:curl"})
-DISTINCTIVE = frozenset({"exploit", "host", "commands", "variant", "wordlist", "http", "tls"})
-NEW_PATTERN_KINDS = frozenset({"exploit", "host", "commands", "variant", "payload", "tls", "http",
-                               "wordlist", "decoy"})
+DISTINCTIVE = frozenset({"exploit", "host", "commands", "variant", "marker", "multi",
+                         "wordlist", "http", "tls"})
+NEW_PATTERN_KINDS = frozenset({"exploit", "host", "commands", "variant", "marker", "payload",
+                               "tls", "http", "wordlist", "decoy"})
 NEW_SOURCE_S = 600
 HELD_S = 60  # a scanner that waits a minute for a banner is a patient one
 HELD_LONG_S = 600

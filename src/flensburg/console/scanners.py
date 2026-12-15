@@ -24,6 +24,15 @@ SITE = re.compile(r"\(([a-z0-9.-]+\.[a-z]{2,})")
 CACHE_FILE = "research-scanners.tar.gz"
 
 
+# Known misspellings and variants of organisation names in the collection, mapped to one form.
+SCANNER_ALIASES = {"strechoid": "stretchoid", "shadowsever": "shadowserver",
+                   "binary-edge": "binaryedge", "censys-inc": "censys"}
+
+
+def canonical_org(name: str) -> str:
+    return SCANNER_ALIASES.get(name.lower(), name)
+
+
 def parse_archive(data: bytes) -> dict[str, list[str]]:
     """Read ``cidr/<org>_v4.txt`` and ``_v6.txt`` from the collection's archive, nothing else."""
     out: dict[str, list[str]] = {}
@@ -38,7 +47,7 @@ def parse_archive(data: bytes) -> dict[str, list[str]]:
             if fh is None:
                 continue
             text = fh.read().decode("utf-8", "replace")
-            out.setdefault(m.group(1), []).extend(text.split())
+            out.setdefault(canonical_org(m.group(1)), []).extend(text.split())
     return out
 
 

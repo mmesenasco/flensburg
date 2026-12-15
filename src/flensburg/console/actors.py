@@ -24,7 +24,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from . import attack
-from .correlate import CAMPAIGN_KINDS, Analysis, Correlator, Source
+from .correlate import CAMPAIGN_KINDS, TIMES, Analysis, Correlator, Source
 from .filters import Filters
 from .tags import describe, intent, verdict
 from .tracked import ANCHOR_KINDS
@@ -304,6 +304,11 @@ class Actors:
             "hosts": by_kind.get("host", [])[:20],
             "commands": (by_kind.get("variant", []) + by_kind.get("commands", []))[:10],
             "hours": [[h * 3600, n] for h, n in sorted(hours.items())],
+            # The hourly counts come from a ring of the last TIMES records per address, so for
+            # a busy source they cover only a recent window, not first_seen..last_seen.
+            "hours_from": (min(s.times[0] for s in members if s.times)
+                           if any(s.times for s in members) else None),
+            "hours_partial": any(len(s.times) >= TIMES for s in members),
             "window_s": window_s, "now": now,
         }
 

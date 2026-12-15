@@ -219,6 +219,10 @@ def describe(tag: str) -> dict[str, str]:
             hint = next((v for v in TCP_TOOLS.values() if v[0] == rest), None)
             if hint is not None:
                 name, about = hint[1], hint[2]
+    elif family == "probe" and rest == "multi-protocol":
+        name = "Speaks several protocols"
+        about = ("Sent several different application protocols (TLS, HTTP, Redis, …): a broad "
+                 "scanner or fingerprinter rather than one exploit.")
     elif family in ("exploit", "probe"):
         sig = BY_ID.get(rest)
         if sig is not None:

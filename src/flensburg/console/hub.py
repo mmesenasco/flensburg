@@ -382,6 +382,10 @@ class Hub:
             src = self.correlator.sources.get(ip) if ip else None
             if src is not None and event["k"] == "syn":
                 event["np"] = len(src.ports) + src.ports_other
+            if src is not None and len(src.protocols) >= 3:
+                tg = event.setdefault("tg", [])
+                if "probe:multi-protocol" not in tg:
+                    tg.append("probe:multi-protocol")
             for pid, kind, _ in joined:
                 p = self.correlator.patterns.get(pid)
                 if p is not None and not (kind == "tls" and event.get("dx", {}).get("ja4_common")):
