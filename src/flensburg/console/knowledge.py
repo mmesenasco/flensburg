@@ -101,7 +101,10 @@ KINDS = {
     "tarpit_enter": "A client was caught by a tarpit, a service that answers very slowly to "
                     "keep scanners busy.",
     "tarpit_exit": "A client left the tarpit; the record says how long it stayed.",
-    "udp": "A UDP packet to a watched port.",
+    "udp": "A UDP datagram: a probe for a UDP service, or a response nobody here asked for "
+           "(backscatter of a reflection attack).",
+    "icmp": "An ICMP packet: a ping, or an error about a packet 'from' this antenna that it "
+            "never sent (its address used as a forged source).",
     "summary": "Every 5 minutes, one line per source with counts, from an antenna that sends "
                "summaries.",
 }

@@ -399,6 +399,72 @@ is shared by three sources at most. It covers exploits, download servers, payloa
 clients, wordlists and decoy actions, rarest first. "First time" comes from the long memory,
 so the list gets better as the memory grows; nothing older than the memory is called new.
 
+## UDP, ICMP and backscatter
+
+With `udp.enabled` and `icmp.enabled` on the antenna, the console reads two more kinds of
+record. Most are scans: a DNS, SSDP, NTP or memcached probe, a ping. The rest is *backscatter*,
+answers to packets the antenna never sent (the antenna leaves out answers to its own traffic):
+
+- **Reflection.** A DNS, NTP, SSDP, memcached, CLDAP, SNMP, CharGen or similar *response*
+  nobody here asked for. Someone sent requests to that server with the antenna's address as the
+  source, to flood it with the answers: the antenna is the target of a reflection attack, or one
+  of many addresses in a "carpet bombing". The source of the record is the reflector, an
+  innocent misconfigured server, not the attacker. Tag `activity:reflection`.
+- **Forged source.** An ICMP error (unreachable, time exceeded…) that quotes a packet "from"
+  the antenna to a third party. Someone uses the antenna's address as a forged source, often in a
+  SYN flood against that third party, whose network complains back here. Tag
+  `activity:spoofed-source`; the record names the third party and its port.
+
+Both raise the record to interest level 2 (↩) and colour its arc pink on the map, and an alert
+says so when reflectors of one service (or forged packets towards several hosts) reach
+`alerts.backscatter_min_sources` (3) in five minutes, once an hour per service. Their
+sources are never counted as attackers: they get no malicious verdict and no MISP sighting.
+
+## MITRE ATT&CK®
+
+Each record's tags map to MITRE ATT&CK techniques (`att` in the record), and the profile lists
+the techniques of the source with links to attack.mitre.org. The mapping is written by hand and
+kept to what the record shows from outside: scanning (T1595), password guessing (T1110.001),
+exploits of public-facing applications (T1190), downloads (T1105), the Unix shell (T1059.004),
+planted SSH keys (T1098.004), cleared history (T1070.003), miners (T1496), botnet families
+(T1584.005), Tor (T1090.003); backscatter maps to the denial-of-service techniques it reveals
+(T1498.001, T1498.002), which describe an attack on this address. The *AI prompt* and the exports
+carry them.
+
+ATT&CK® is a registered trademark of The MITRE Corporation. © The MITRE Corporation. This work
+is reproduced and distributed with the permission of The MITRE Corporation.
+
+## Bot variants
+
+The *Shell commands* pattern joins sessions whose first commands are identical once addresses,
+URLs and random names are taken out. Bots of one family differ in small ways (another folder,
+one more `cd`, two commands swapped), so the console also groups sessions by how alike they are:
+each session becomes the set of its three-word runs, and joins the variant it resembles most
+when at least half of them are shared (Jaccard similarity 0.5). A variant becomes a pattern,
+*Bot variant*, once it holds two different command sequences. Patterns → *Bot variants* lists
+them; they count as distinctive patterns for the interest level and for campaigns.
+
+## Sightings to MISP
+
+If you run [MISP](https://www.misp-project.org/), the console can tell it which of the
+indicators it already has are active: every `misp.interval_s` (5 minutes) it sends the
+addresses of sources whose records reached `misp.min_level` (2) or carry a malicious tag, in one
+`POST /sightings/add` call. MISP records a sighting only on attributes it already has, so
+nothing new is published; declared research scanners and backscatter are left out, and an
+address gets at most one sighting every `misp.repeat_h` hours. A MISP user with the *Sighter*
+role is enough:
+
+```yaml
+misp:
+  enabled: true
+  url: https://misp.lan
+  key_file: /run/secrets/misp_key
+  # ca_file: /run/secrets/misp_ca.pem   # for a private certificate authority
+```
+
+The console makes the call, from inside your network; the antenna never does. *Status* shows
+how many sightings went out and the last error.
+
 ## Asking an AI assistant
 
 The *AI prompt* tab of a profile holds one JSON with the record you clicked, what the console
@@ -761,6 +827,7 @@ Simple and explainable, with no learning beyond a one-hour baseline:
 | New source in IoC lists | a listed address shows up for the first time in the last `history.hours`, and its record reaches interest level `alerts.new_listed_min_level` (3, the top level; 0 for all) |
 | New sources in IoC lists, hourly | how many listed sources came for the first time in the last hour without doing more than scanning (`alerts.listed_digest`) |
 | Spike on a port | a port gets `spike_factor` times (5) its usual 5-minute volume, and at least `spike_min` (50) records; no alert when one source, or research scanners alone, made `spike_one_source_share` (80%) of them. The alert names the busiest source |
+| Backscatter | responses from `backscatter_min_sources` (3) reflectors of one service in five minutes (a reflection attack on this address), or errors about forged packets towards as many hosts; once an hour per service |
 | First data on a port | a listener or decoy records data on a port that never had any before |
 
 The console stays quiet for `alerts.warmup_min` (60) minutes after it starts, and shows at most
@@ -845,6 +912,24 @@ attack-surface products. It is downloaded once a day as a single archive. Scanne
 Groups of the collection that name no organisation (such as `scanners`) are shown by the name
 of the network's owner instead.
 
+**MISP warninglists.** The [MISP warninglists](https://github.com/MISP/misp-warninglists)
+(CC0 or BSD-2-Clause) name addresses that are often mistaken for threats. The console downloads
+about 45 of them once a day, one small file each (about 4 MB in all), and reads them in groups:
+
+| Group | Lists | What it changes |
+|---|---|---|
+| research scanners | Censys, Shodan, BinaryEdge, Stretchoid, LeakIX, Onyphe, Rapid7, ShadowServer and about 30 more | a declared research scanner when OpenFilters does not know the address |
+| public DNS resolvers | `public-dns-v4`, `public-dns-v6` | tag `network:resolver`: a resolver does not scan, so a SYN "from" one is forged and a DNS answer from one is reflection |
+| sinkholes | `sinkholes` | tag `network:sinkhole` |
+| well-known services | `crl-ip`, `whats-my-ip`, `smtp-sending-ips` | tag `network:service` |
+| VPN and relays | `vpn-ipv4`, `vpn-ipv6`, `icloud-private-relay` | tag `network:vpn`: many people share the address |
+| data centres | `datacenter-ipv4`, `datacenter-ipv6` | tag `network:hosting`: a rented server |
+
+The profile shows them as badges, the *AI prompt* includes them, and *Status* lists what was
+loaded. Several lists collect data published by others (provider ranges, VPN and resolver lists),
+which keeps its own terms; nothing is redistributed. `intel.warninglists: false` turns them off;
+`intel.warninglists_extra` adds more lists by name (address lists only).
+
 **Shodan InternetDB.** When you open a record, the console asks InternetDB what is known about
 the source: open ports, tags (for example `compromised`, `self-signed`), hostnames and known
 vulnerabilities. Only public addresses, only on request, cached for 12 hours and at most 30 a
@@ -884,6 +969,8 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `intel.cloud` | all five | cloud providers whose ranges are downloaded: `aws`, `gcp`, `oracle`, `digitalocean`, `linode` |
 | `intel.tor` | true | Tor exit relays |
 | `intel.epss` | true | FIRST EPSS scores for the known exploits' CVEs, daily |
+| `intel.warninglists` | true | MISP warninglists, daily; `intel.warninglists_extra` adds lists by name |
+| `misp.enabled` | false | sightings to your MISP; also `url`, `key_file`, `ca_file`, `verify_tls`, `source`, `min_level` (2), `skip_research`, `interval_s` (300), `repeat_h` (6), `max_per_batch` |
 | `lookup.pwned_passwords` | true | breach counts for the most tried passwords (k-anonymity, hash prefixes only) |
 | `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
@@ -892,7 +979,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `watch` | | addresses and networks always watched (`address`, `note`) |
 | `alerts.watch_repeat_min` | 10 | minutes between two alerts for one watched source |
 | `alerts.webhooks` | | where critical alerts go besides the page (`url`, `format`: `json` or `ntfy`) |
-| `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `spike_one_source_share`, `warmup_min` |
+| `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `spike_one_source_share`, `backscatter`, `backscatter_min_sources` (3), `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |
 | `web.export_token_file` | | token that opens the address list for firewalls |

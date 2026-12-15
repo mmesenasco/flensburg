@@ -112,9 +112,47 @@ shared log file, `opencanary.log_max_bytes` its rotation size, `opencanary.stale
 silence after which `/v1/status` reports it stale, and `opencanary.capture_credentials` keeps
 usernames and passwords (off by default). See [OpenCanary decoys](opencanary.md).
 
-## UDP
+## UDP and ICMP
 
-`udp.enabled` (default `false`) records packets on `udp.ports`. flensburg never answers UDP.
+flensburg never answers UDP or ICMP; with these switched on it only records what arrives.
+
+| Key | Default | |
+|---|---|---|
+| `udp.enabled` | false | record UDP datagrams addressed to this host |
+| `udp.ports` | all | destination ports to record (`[]` for all) |
+| `udp.payload_bytes` | 256 | payload bytes kept in `bytes_b64` |
+| `icmp.enabled` | false | record ICMP and ICMPv6 addressed to this host |
+| `udp.max_per_s`, `icmp.max_per_s` | 50 | records a second, beyond that only counted |
+| `udp.max_per_source_per_min`, `icmp.max_per_source_per_min` | 20 | records a minute from one source |
+
+**Why.** Most of it is scanning (DNS, SSDP, NTP, memcached probes; pings). The rest is
+*backscatter*: answers to packets this host never sent. When someone sends spoofed requests
+with this host's address as the source, the replies come here: DNS or NTP responses this host
+never asked for (it is the target of a reflection attack, or part of one), and ICMP errors that
+quote a packet "from" this host to a third party (its address is used as a forged source, often
+in a SYN flood). The console reads both.
+
+**This host's own traffic** (its DNS and NTP queries, its pings) is told apart without any
+setting: the sniffer remembers where this host sent UDP, ICMP and SYNs in the last two minutes
+and does not record the answers. The counter `ignored_own_reply` in the stats shows how many.
+
+**The kernel still answers.** flensburg reads packets as they arrive, before the firewall, but
+the operating system itself replies to a ping and sends "port unreachable" for a closed UDP port.
+To keep the host silent, drop them on input (flensburg sees them anyway):
+
+```
+table inet flensburg_quiet {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    ct state established,related accept
+    meta l4proto udp drop         # nothing listens on UDP; replies to this host pass above
+    icmp type echo-request drop
+    icmpv6 type echo-request drop
+  }
+}
+```
+
+Keep ICMPv6 neighbour discovery and ICMP "packet too big" accepted: the network needs them.
 
 ## Limits
 

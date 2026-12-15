@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from . import attack, backscatter
 from .alerts import Alerts
 from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
@@ -31,12 +32,14 @@ from .interest import assess
 from .ioc import IocStore
 from .malware import identify as malware_identify
 from .memory import LongMemory
+from .misp import MispSightings
 from .networks import CloudRanges, TorExits
 from .passwords import targeted
 from .scanners import ResearchScanners
 from .store import Store
 from .tags import event_tags
 from .vnc import VncCracker
+from .warninglists import WarningLists
 
 # Records that belong to a connection (a SYN only knocks).
 CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
@@ -88,6 +91,18 @@ def short_detail(rec: dict[str, Any]) -> str:
     if kind in ("tarpit_enter", "tarpit_exit"):
         held = f" {d.get('duration_s')}s" if "duration_s" in d else ""
         return f"{d.get('style', '')}{held}"
+    if kind == "udp":
+        bs = backscatter.classify("udp", rec.get("src_port"), rec.get("dst_port"), d)
+        if bs and bs["type"] == "reflection":
+            return f"{bs['service']} response (backscatter) · {d.get('length', '?')} bytes"
+        return f"{bs['name'] if bs else 'udp'} · {d.get('length', '?')} bytes"[:120]
+    if kind == "icmp":
+        q = d.get("quoted")
+        name = d.get("name") or f"type {d.get('type')}"
+        if isinstance(q, dict):
+            port = f":{q['dst_port']}" if q.get("dst_port") else ""
+            return f"{name} about {q.get('proto', '')} to {q.get('dst')}{port} (backscatter)"[:120]
+        return str(name)
     if kind == "summary":
         counts = d.get("counts") or {}
         return " ".join(f"{k}:{v}" for k, v in sorted(counts.items()))[:120]
@@ -95,7 +110,7 @@ def short_detail(rec: dict[str, Any]) -> str:
 
 
 # What a record is, in one word, for the map's arcs and the day's totals (most telling first).
-CATEGORIES = ("exploit", "shell", "login", "probe", "tarpit", "research", "scan")
+CATEGORIES = ("exploit", "shell", "login", "probe", "tarpit", "backscatter", "research", "scan")
 
 
 def category(e: dict[str, Any]) -> str:
@@ -111,6 +126,8 @@ def category(e: dict[str, Any]) -> str:
         return "probe"
     if kind in ("tarpit_enter", "tarpit_exit"):
         return "tarpit"
+    if (e.get("bs") or {}).get("type") in ("reflection", "spoofed"):
+        return "backscatter"
     if e.get("rs"):
         return "research"
     return "scan"
@@ -153,7 +170,8 @@ class Hub:
                  alerts: Alerts | None = None, alerts_keep: int = 500,
                  correlator: Correlator | None = None,
                  memory: LongMemory | None = None, cloud: CloudRanges | None = None,
-                 tor: TorExits | None = None) -> None:
+                 tor: TorExits | None = None,
+                 warninglists: WarningLists | None = None) -> None:
         self.geo = geo
         self.ioc = ioc
         self.research = research
@@ -163,6 +181,8 @@ class Hub:
         self.memory = memory
         self.cloud = cloud
         self.tor = tor
+        self.warninglists = warninglists
+        self.misp: MispSightings | None = None
         # Strings that would only appear in a password made for one of our antennas (their
         # names, addresses, host names); filled in by the console now and then.
         self.cred_tokens: list[str] = []
@@ -289,6 +309,10 @@ class Hub:
             hop = hops(event["d"].get("ttl"))
             if hop:
                 event["hop"] = hop[1]
+        elif event["k"] in ("udp", "icmp"):
+            bs = backscatter.classify(event["k"], event.get("sp"), event.get("dp"), event["d"])
+            if bs:
+                event["bs"] = bs
         dx = event.get("dx") or {}
         if dx.get("ident"):
             ci = event.setdefault("ci", [])
@@ -315,10 +339,19 @@ class Hub:
                 event["cl"] = cloud
         if self.tor is not None and self.tor.match(ip):
             event["tor"] = 1
+        if self.warninglists is not None:
+            mw = self.warninglists.match(ip)
+            if mw:
+                event["mw"] = mw  # not "wl", which marks a watched address
+                if "scanner" in mw and not event.get("rs"):
+                    event["rs"] = mw["scanner"]
         tcp = tcp_fingerprint(event["d"]) if event["k"] == "syn" else None
         tags = event_tags(event, tcp[1] if tcp else None)
         if tags:
             event["tg"] = tags
+            att = attack.techniques(tags)
+            if att:
+                event["att"] = att
         return event
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:
@@ -376,6 +409,8 @@ class Hub:
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
+        if self.misp is not None:
+            self.misp.observe(event)
 
     VNC_TRIES_PER_HOUR = 30
 

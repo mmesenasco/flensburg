@@ -24,6 +24,7 @@ from typing import Any
 
 from . import families
 from .intel import BY_ID
+from .warninglists import GROUP_ABOUT
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,13 @@ ACTIVITY = {
     "payload": ("Sent data", "unknown", "Connected and sent something after the handshake."),
     "shell": ("Shell session", "malicious", "Logged into the make-believe BusyBox shell and "
               "typed commands."),
+    "reflection": ("Reflector (backscatter)", "unknown", "Answered requests that someone sent "
+                   "with your address as the source: a reflector used against you, not the "
+                   "attacker."),
+    "spoofed-source": ("Your address forged", "unknown", "Reported a packet 'from' you that you "
+                       "never sent: someone uses your address as a forged source."),
+    "udp-scan": ("UDP probe", "unknown", "Probed a UDP service."),
+    "ping": ("Ping", "unknown", "Sent an ICMP echo request."),
 }
 
 INTENTS = ("malicious", "unknown", "benign")
@@ -155,12 +163,24 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
         tags.append("activity:tarpit")
     elif kind == "payload":
         tags.append("activity:payload")
+    bs = e.get("bs") or {}
+    if bs.get("type") == "reflection":
+        tags.append("activity:reflection")
+    elif bs.get("type") == "spoofed":
+        tags.append("activity:spoofed-source")
+    elif bs.get("type") == "scan":
+        tags.append("activity:udp-scan")
+    elif bs.get("type") == "ping":
+        tags.append("activity:ping")
     if e.get("rs"):
         tags.append(f"actor:{e['rs']}")
     if e.get("tor"):
         tags.append("network:tor")
     if e.get("cl"):
         tags.append(f"network:cloud:{str(e['cl']).split(' ')[0].lower()}")
+    for group in ("resolver", "sinkhole", "service", "vpn", "hosting"):
+        if group in (e.get("mw") or {}):
+            tags.append(f"network:{group}")
     return tags
 
 
@@ -213,4 +233,9 @@ def describe(tag: str) -> dict[str, str]:
             name, about = "Tor exit", "Traffic from a Tor exit relay."
         elif rest.startswith("cloud:"):
             name, about = f"Cloud: {rest[6:]}", "A rented server of a cloud provider."
+        elif rest in GROUP_ABOUT:
+            name = {"resolver": "Public DNS resolver", "sinkhole": "Sinkhole",
+                    "service": "Well-known service", "vpn": "VPN or relay",
+                    "hosting": "Data centre"}.get(rest, rest)
+            about = GROUP_ABOUT[rest] + " (MISP warninglists)"
     return {"tag": tag, "family": family, "name": name, "intent": intent(tag), "about": about}

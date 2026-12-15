@@ -33,7 +33,13 @@ ports:
 
 udp:
   enabled: false
-  ports: [53, 123, 161, 1900, 11211, 5060, 47808]
+  # Empty: every port. Backscatter (replies to spoofed packets) arrives on any port; list
+  # ports such as [53, 123, 161, 1900, 11211] to record only scans of UDP services.
+  ports: []
+
+icmp:
+  # Record only: pings, and errors about packets this host never sent (backscatter).
+  enabled: false
 
 opencanary:
   enabled: true

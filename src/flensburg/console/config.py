@@ -257,6 +257,11 @@ class AlertConfig(_Strict):
     # A spike made by one source (or only by research scanners) for at least this share of
     # its records is one actor's sweep, not a trend: no alert. 1.0 alerts on all of them.
     spike_one_source_share: float = Field(0.8, ge=0.5, le=1.0)
+    # Backscatter: responses from this many reflectors of one service in five minutes (a
+    # reflection attack on this address), or errors about forged packets towards this many
+    # victims. Once an hour per service.
+    backscatter: bool = True
+    backscatter_min_sources: int = Field(3, ge=1, le=10_000)
     # Data (a listener payload or a decoy) on a port that never had any before.
     new_data_port: bool = True
     # No alerts during the first minutes, while the console learns what is normal.
@@ -280,6 +285,11 @@ class IntelConfig(_Strict):
     tor: bool = True
     # EPSS exploit probability (FIRST) for the CVEs of the known exploits, daily.
     epss: bool = True
+    # MISP warninglists (CC0/BSD-2): research scanners, public resolvers, sinkholes, VPN exits,
+    # data centres. Downloaded daily, one file per list (about 4 MB in all).
+    warninglists: bool = True
+    # More warninglists to load, by name (lists of addresses only).
+    warninglists_extra: list[str] = []
 
     @field_validator("cloud")
     @classmethod
@@ -289,6 +299,38 @@ class IntelConfig(_Strict):
         if unknown:
             raise ValueError(f"unknown cloud providers {unknown}; known: {', '.join(known)}")
         return value
+
+
+class MispConfig(_Strict):
+    """Sightings sent to your own MISP instance: "this address was seen attacking a sensor".
+
+    Off by default. Only addresses already in MISP as attributes get a sighting (MISP ignores the
+    others), so nothing new is published: MISP learns that an indicator it has is active.
+    """
+
+    enabled: bool = False
+    url: str = Field("", pattern=r"^(https?://[^\s]+)?$", max_length=300)
+    # A file with the MISP automation key (a user with the "Sighter" role is enough).
+    key_file: Path | None = None
+    # A CA bundle for a MISP with a private certificate; ``verify_tls: false`` skips the check.
+    ca_file: Path | None = None
+    verify_tls: bool = True
+    # The "source" field of each sighting.
+    source: str = Field("flensburg", min_length=1, max_length=60)
+    # Which records count: their interest level (0-3) or a malicious verdict tag.
+    min_level: int = Field(2, ge=0, le=3)
+    # Leave out declared research scanners.
+    skip_research: bool = True
+    interval_s: int = Field(300, ge=30, le=86_400)
+    # An address gets at most one sighting in this many hours.
+    repeat_h: float = Field(6, ge=0.1, le=168)
+    max_per_batch: int = Field(500, ge=1, le=10_000)
+
+    @model_validator(mode="after")
+    def _complete(self) -> MispConfig:
+        if self.enabled and (not self.url or self.key_file is None):
+            raise ValueError("misp.enabled needs misp.url and misp.key_file")
+        return self
 
 
 class MemoryConfig(_Strict):
@@ -354,6 +396,7 @@ class ConsoleConfig(_Strict):
     ioc: IocConfig = IocConfig()
     research: ResearchConfig = ResearchConfig()
     lookup: LookupConfig = LookupConfig()
+    misp: MispConfig = MispConfig()
     history: HistoryConfig = HistoryConfig()
     alerts: AlertConfig = AlertConfig()
     correlation: CorrelationConfig = CorrelationConfig()

@@ -250,6 +250,7 @@
         <button data-kind="cred" aria-pressed="false">Login</button>
         <button data-kind="wordlist" aria-pressed="false">Wordlist</button>
         <button data-kind="commands" aria-pressed="false">Commands</button>
+        <button data-kind="variant" aria-pressed="false" title="Shell sessions grouped by how alike their commands are">Bot variants</button>
       </div>
       <div class="seg small" role="group" aria-label="Order">
         <button data-sort="size" aria-pressed="true">Largest</button>
@@ -339,6 +340,10 @@
         <dl id="profile-activity" class="kv"></dl>
         <h3>Tags <span class="hint">click one to filter on it</span></h3>
         <div id="profile-tags"></div>
+        <div id="profile-attack-box" hidden>
+          <h3>MITRE ATT&amp;CK® <span class="hint">what the source did, seen from outside</span></h3>
+          <div id="profile-attack" class="tag-chips"></div>
+        </div>
       </section>
       <section>
         <details id="profile-explain-box" class="explain" open hidden>

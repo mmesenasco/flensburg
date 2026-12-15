@@ -42,6 +42,7 @@ Data the console downloads at run time from its publishers, and never redistribu
 | [Pwned Passwords](https://haveibeenpwned.com/Passwords) range API, hash prefixes on request | free to use; attribution to Have I Been Pwned |
 | [EPSS](https://www.first.org/epss/) scores for the CVEs of the known exploits | published openly by FIRST |
 | [abuse.ch URLhaus](https://urlhaus.abuse.ch/), one host at a time, on request, with the user's own key | abuse.ch terms of use |
+| [MISP warninglists](https://github.com/MISP/misp-warninglists), one file per list, daily | CC0 1.0 or BSD-2-Clause; several lists collect data published by others (cloud providers, VPN lists, resolver lists), which keeps its own terms |
 
 ## Separate components (not part of the flensburg package)
 
@@ -55,3 +56,4 @@ Data the console downloads at run time from its publishers, and never redistribu
 |---|---|---|
 | [endlessh](https://github.com/skeeto/endlessh) | Unlicense | the slow endless SSH banner technique used by the `ssh` tarpit (reimplemented) |
 | [JA4](https://github.com/FoxIO-LLC/ja4) (TLS client fingerprinting only) | BSD-3-Clause, Copyright (c) FoxIO | the JA4 fingerprint of TLS ClientHello messages, implemented from the published specification in `console/dissect.py`. The rest of the JA4+ family is under the FoxIO License and is not used |
+| [MITRE ATT&CK®](https://attack.mitre.org/) | ATT&CK Terms of Use: royalty-free licence for research, development and commercial purposes. © The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. | technique identifiers and names in `console/attack.py`, mapped to the console's tags by hand |

@@ -56,7 +56,9 @@ flensburg must receive traffic on every TCP port except the ones you keep for yo
 If the provider firewall cannot restrict a port to one source address, leave SSH open with key
 authentication only, and protect the feed with mutual TLS (the default in the configuration).
 
-UDP can stay closed: flensburg records UDP only when `udp.enabled` is set, and never answers it.
+UDP can stay closed: flensburg records UDP and ICMP only when `udp.enabled` / `icmp.enabled`
+are set, and never answers them. It reads them before the firewall, so a closed port is still
+recorded; see [UDP and ICMP](configuration.md#udp-and-icmp) to keep the kernel from answering.
 
 ## 4. Limit outbound traffic
 

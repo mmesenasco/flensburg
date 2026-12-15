@@ -516,3 +516,5 @@ table.decoys code { font: 11.5px/1.4 var(--mono); overflow-wrap: anywhere; }
 .prompt-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 6px 0 8px; font-size: 12px; }
 .prompt-body { width: 100%; box-sizing: border-box; font: 11.5px/1.4 var(--mono); background: var(--bg-2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 8px; resize: vertical; }
 .prompt-opts select { background: var(--panel); border: 1px solid var(--line-2); border-radius: 3px; padding: 3px 6px; color: var(--text); }
+a.chip.attack { text-decoration: none; display: inline-block; margin: 0 4px 4px 0; color: var(--text-2); }
+a.chip.attack:hover { color: var(--text); border-color: var(--text-3); }

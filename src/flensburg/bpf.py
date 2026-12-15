@@ -27,6 +27,9 @@ The program, in tcpdump-like notation::
     15  jeq  #0x02    jt 16 jf 17
     16  ret  #SNAPLEN
     17  ret  #0
+
+With UDP or ICMP recording switched on (:func:`build_filter`), UDP datagrams (first
+fragment) and ICMP/ICMPv6 packets addressed to this host pass too, with a larger snap length.
 """
 
 from __future__ import annotations
@@ -56,26 +59,98 @@ _RET_K = 0x06
 
 Instruction = tuple[int, int, int, int]  # code, jt, jf, k
 
-SYN_FILTER: tuple[Instruction, ...] = (
-    (_LD_W_ABS, 0, 0, (SKF_AD_OFF + SKF_AD_PROTOCOL) & 0xFFFFFFFF),
-    (_JMP_JEQ_K, 0, 8, 0x0800),
-    (_LD_B_ABS, 0, 0, 9),
-    (_JMP_JEQ_K, 0, 13, 6),
-    (_LD_H_ABS, 0, 0, 6),
-    (_JMP_JSET_K, 11, 0, 0x1FFF),
-    (_LDX_B_MSH, 0, 0, 0),
-    (_LD_B_IND, 0, 0, 13),
-    (_ALU_AND_K, 0, 0, 0x12),
-    (_JMP_JEQ_K, 6, 7, 0x02),
-    (_JMP_JEQ_K, 0, 6, 0x86DD),
-    (_LD_B_ABS, 0, 0, 6),
-    (_JMP_JEQ_K, 0, 4, 6),
-    (_LD_B_ABS, 0, 0, 53),
-    (_ALU_AND_K, 0, 0, 0x12),
-    (_JMP_JEQ_K, 0, 1, 0x02),
-    (_RET_K, 0, 0, SNAPLEN),
-    (_RET_K, 0, 0, 0),
-)
+_JMP_JA = 0x05
+IPPROTO_ICMP = 1
+IPPROTO_UDP = 17
+IPPROTO_ICMPV6 = 58
+
+#: Bytes copied of a UDP or ICMP packet: the headers, the start of a UDP payload, and the
+#: original packet an ICMP error quotes.
+DATAGRAM_SNAPLEN = 576
+
+
+def build_filter(udp: bool = False, icmp: bool = False) -> tuple[Instruction, ...]:
+    """The filter: bare SYNs always; whole UDP datagrams (first fragment) and ICMP/ICMPv6
+    packets when asked. Written with labels and resolved here, so the branches stay forward
+    jumps the kernel accepts."""
+    prog: list[tuple[int, object, object, int] | str] = []
+
+    def op(code: int, k: int = 0, jt: object = 0, jf: object = 0) -> None:
+        prog.append((code, jt, jf, k))
+
+    op(_LD_W_ABS, (SKF_AD_OFF + SKF_AD_PROTOCOL) & 0xFFFFFFFF)
+    op(_JMP_JEQ_K, 0x0800, 0, "v6")
+    # IPv4
+    op(_LD_B_ABS, 9)
+    op(_JMP_JEQ_K, 6, "tcp4", 0)
+    if udp:
+        op(_JMP_JEQ_K, IPPROTO_UDP, "udp4", 0)
+    if icmp:
+        op(_JMP_JEQ_K, IPPROTO_ICMP, "datagram", 0)
+    op(_JMP_JA, "drop")
+    prog.append("tcp4")
+    op(_LD_H_ABS, 6)
+    op(_JMP_JSET_K, 0x1FFF, "drop", 0)  # not the first fragment
+    op(_LDX_B_MSH, 0)
+    op(_LD_B_IND, 13)
+    op(_ALU_AND_K, 0x12)
+    op(_JMP_JEQ_K, 0x02, "syn", "drop")
+    if udp:
+        prog.append("udp4")
+        op(_LD_H_ABS, 6)
+        op(_JMP_JSET_K, 0x1FFF, "drop", "datagram")
+    # IPv6 (no extension headers)
+    prog.append("v6")
+    op(_JMP_JEQ_K, 0x86DD, 0, "drop")
+    op(_LD_B_ABS, 6)
+    op(_JMP_JEQ_K, 6, "tcp6", 0)
+    if udp:
+        op(_JMP_JEQ_K, IPPROTO_UDP, "datagram", 0)
+    if icmp:
+        op(_JMP_JEQ_K, IPPROTO_ICMPV6, "datagram", 0)
+    op(_JMP_JA, "drop")
+    prog.append("tcp6")
+    op(_LD_B_ABS, 53)
+    op(_ALU_AND_K, 0x12)
+    op(_JMP_JEQ_K, 0x02, "syn", "drop")
+    prog.append("syn")
+    op(_RET_K, SNAPLEN)
+    if udp or icmp:
+        prog.append("datagram")
+        op(_RET_K, DATAGRAM_SNAPLEN)
+    prog.append("drop")
+    op(_RET_K, 0)
+
+    labels: dict[str, int] = {}
+    index = 0
+    for item in prog:
+        if isinstance(item, str):
+            labels[item] = index
+        else:
+            index += 1
+    out: list[Instruction] = []
+    for item in prog:
+        if isinstance(item, str):
+            continue
+        code, jt, jf, k = item
+        here = len(out) + 1  # jumps count from the next instruction
+
+        def rel(target: object, here: int = here) -> int:
+            if isinstance(target, str):
+                offset = labels[target] - here
+                if not 0 <= offset <= 255:  # pragma: no cover - the program is short
+                    raise ValueError("BPF jump out of range")
+                return offset
+            return int(target)  # type: ignore[call-overload]
+
+        if code == _JMP_JA:
+            out.append((code, 0, 0, rel(k)))
+        else:
+            out.append((code, rel(jt), rel(jf), k))
+    return tuple(out)
+
+
+SYN_FILTER: tuple[Instruction, ...] = build_filter()
 
 
 def attach(sock: socket.socket, program: tuple[Instruction, ...] = SYN_FILTER) -> None:

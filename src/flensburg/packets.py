@@ -153,3 +153,115 @@ def parse_syn(packet: bytes, protocol: int | None = None) -> SynPacket | None:
                          tcp[4])
 
     return None
+
+
+IPPROTO_UDP = 17
+IPPROTO_ICMP = 1
+IPPROTO_ICMPV6 = 58
+
+# ICMP types that carry the start of the packet that caused them.
+_ICMP4_ERRORS = {3: "unreachable", 4: "source quench", 5: "redirect", 11: "time exceeded",
+                 12: "parameter problem"}
+_ICMP6_ERRORS = {1: "unreachable", 2: "packet too big", 3: "time exceeded",
+                 4: "parameter problem"}
+_ICMP4_NAMES = {0: "echo reply", 8: "echo request", 13: "timestamp", 14: "timestamp reply",
+                17: "address mask", 18: "address mask reply", **_ICMP4_ERRORS}
+_ICMP6_NAMES = {128: "echo request", 129: "echo reply", 133: "router solicitation",
+                134: "router advertisement", 135: "neighbour solicitation",
+                136: "neighbour advertisement", 137: "redirect", **_ICMP6_ERRORS}
+_PROTO_NAMES = {6: "tcp", 17: "udp", 1: "icmp", 58: "icmp"}
+
+
+@dataclass(frozen=True, slots=True)
+class Datagram:
+    """A UDP datagram or an ICMP packet addressed to this host."""
+
+    version: int
+    proto: str  # "udp" or "icmp"
+    src_ip: str
+    dst_ip: str
+    ttl: int
+    length: int
+    src_port: int | None = None
+    dst_port: int | None = None
+    payload: bytes = b""
+    icmp_type: int | None = None
+    icmp_code: int | None = None
+    icmp_name: str | None = None
+    #: For ICMP errors: what the quoted original packet was (proto, src, dst, ports).
+    quoted: dict | None = None
+
+
+def _quoted(inner: bytes) -> dict | None:
+    """The header of the packet an ICMP error quotes: who sent it to whom, on which ports."""
+    if not inner:
+        return None
+    version = inner[0] >> 4
+    if version == 4 and len(inner) >= 20:
+        ihl = (inner[0] & 0x0F) * 4
+        if ihl < 20 or len(inner) < ihl:
+            return None
+        proto, rest = inner[9], inner[ihl:]
+        out = {"proto": _PROTO_NAMES.get(proto, str(proto)),
+               "src": str(ipaddress.IPv4Address(inner[12:16])),
+               "dst": str(ipaddress.IPv4Address(inner[16:20]))}
+    elif version == 6 and len(inner) >= 40:
+        proto, rest = inner[6], inner[40:]
+        out = {"proto": _PROTO_NAMES.get(proto, str(proto)),
+               "src": str(ipaddress.IPv6Address(inner[8:24])),
+               "dst": str(ipaddress.IPv6Address(inner[24:40]))}
+    else:
+        return None
+    if proto in (6, 17) and len(rest) >= 4:
+        out["src_port"], out["dst_port"] = struct.unpack("!HH", rest[:4])
+    return out
+
+
+def parse_datagram(packet: bytes, protocol: int | None = None,
+                   payload_max: int = 256) -> Datagram | None:
+    """Return the UDP datagram or ICMP packet in ``packet``, or ``None``."""
+    if not packet:
+        return None
+    version = packet[0] >> 4
+    if protocol == ETH_P_IP and version != 4 or protocol == ETH_P_IPV6 and version != 6:
+        return None
+    if version == 4:
+        if len(packet) < 20:
+            return None
+        ihl = (packet[0] & 0x0F) * 4
+        total_len = struct.unpack("!H", packet[2:4])[0]
+        if ihl < 20 or len(packet) < ihl or total_len < ihl:
+            return None
+        if struct.unpack("!H", packet[6:8])[0] & 0x1FFF:
+            return None
+        proto, ttl = packet[9], packet[8]
+        src = str(ipaddress.IPv4Address(packet[12:16]))
+        dst = str(ipaddress.IPv4Address(packet[16:20]))
+        body, length = packet[ihl:total_len], total_len - ihl
+    elif version == 6:
+        if len(packet) < 40:
+            return None
+        proto, ttl = packet[6], packet[7]
+        src = str(ipaddress.IPv6Address(packet[8:24]))
+        dst = str(ipaddress.IPv6Address(packet[24:40]))
+        length = struct.unpack("!H", packet[4:6])[0]
+        body = packet[40:40 + length]
+    else:
+        return None
+    if proto == IPPROTO_UDP:
+        if len(body) < 8:
+            return None
+        sport, dport, ulen = struct.unpack("!HHH", body[:6])
+        return Datagram(version, "udp", src, dst, ttl, max(0, ulen - 8), sport, dport,
+                        bytes(body[8:8 + payload_max]))
+    if proto == (IPPROTO_ICMP if version == 4 else IPPROTO_ICMPV6):
+        if len(body) < 8:
+            return None
+        icmp_type, code = body[0], body[1]
+        names, errors = (_ICMP4_NAMES, _ICMP4_ERRORS) if version == 4 else \
+            (_ICMP6_NAMES, _ICMP6_ERRORS)
+        quoted = _quoted(bytes(body[8:])) if icmp_type in errors else None
+        return Datagram(version, "icmp", src, dst, ttl, length, icmp_type=icmp_type,
+                        icmp_code=code, icmp_name=names.get(icmp_type), quoted=quoted,
+                        payload=b"" if quoted else bytes(body[8:8 + 64]))
+    return None

@@ -2,8 +2,8 @@
 (function () {
   "use strict";
 
-  const KINDS = ["syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp", "summary"];
-  const PROTOS = ["tcp", "udp", "mixed"];
+  const KINDS = ["syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp", "icmp", "summary"];
+  const PROTOS = ["tcp", "udp", "icmp", "mixed"];
   const MAX_EVENTS = 60000;       // kept in the browser
   const BACKLOG = 50000;          // asked for when the page opens
   const LIST_ROWS = 250;          // rows in the live list
@@ -451,9 +451,9 @@
   // bright head and a fading tail, coloured by what the record is. The antenna rings when it
   // arrives. Drawn on one canvas over the map, redrawn every frame from the map's projection.
   const CATEGORY_COLORS = { exploit: "#e5484d", shell: "#c084fc", login: "#f08c3a",
-    probe: "#5aa9e6", tarpit: "#3cc6b0", research: "#8b98a6", scan: "#f2c14e" };
+    probe: "#5aa9e6", tarpit: "#3cc6b0", backscatter: "#ff7eb6", research: "#8b98a6", scan: "#f2c14e" };
   const CATEGORY_NAMES = { exploit: "exploit or malware", shell: "shell commands", login: "logins",
-    probe: "probes and data", tarpit: "tarpit", research: "research scanners", scan: "scans" };
+    probe: "probes and data", tarpit: "tarpit", backscatter: "backscatter", research: "research scanners", scan: "scans" };
   const ARC_MS = 1400, RING_MS = 700, MAX_ARCS = 150;
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const arcCanvas = document.createElement("canvas");
@@ -645,6 +645,14 @@
     return 65535;
   }
 
+  const WL_NAMES = { resolver: "public DNS resolver", sinkhole: "sinkhole", service: "well-known service", vpn: "VPN/relay", hosting: "data centre", other: "warninglist" };
+  const WL_ABOUT = {
+    resolver: "A public DNS resolver does not scan: a SYN from it is forged, a DNS answer from it is reflection (MISP warninglists).",
+    sinkhole: "A sinkhole run by researchers or law enforcement: it does not scan (MISP warninglists).",
+    service: "A well-known service: traffic from it is unexpected (MISP warninglists).",
+    vpn: "A VPN exit or iCloud Private Relay: many people share this address (MISP warninglists).",
+    hosting: "A data-centre network: a rented server (MISP warninglists).",
+  };
   const DECOY_VOLATILE = /challenge|response|session|nonce|salt|^time|timestamp|^id$/i;
 
   function sizeCanvases() {
@@ -822,7 +830,7 @@
   }
   const FAMILY_NAMES = { mirai: "Mirai", gafgyt: "Gafgyt / Bashlite", mozi: "Mozi", hajime: "Hajime", kaiten: "Kaiten / Tsunami", miner: "cryptominer" };
   const WHY_ICON = { watched: "🚨", family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
-    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠" };
+    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠", backscatter: "↩" };
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
   function whyText(code) {
@@ -846,6 +854,9 @@
       case "family": return `bot family: ${(FAMILY_NAMES[v] || v)}`;
       case "watched": return "a watched address";
       case "noise": return "declared research scanner";
+      case "backscatter": return v === "reflection"
+        ? "a response nobody here asked for: your address is the target of a reflection attack (the source is a reflector)"
+        : "an error about a packet 'from' you that you never sent: your address is used as a forged source";
       default: return code;
     }
   }
@@ -1249,6 +1260,9 @@
     if (r.i) out.ioc_lists = r.i;
     if (r.rs) out.research_scanner = r.rs;
     if (r.ci) out.client = r.ci;
+    if (r.mw) out.misp_warninglists = r.mw;
+    if (r.bs) out.backscatter = r.bs;
+    if (r.att) out.attack_techniques = r.att;
     if (r.iv) out.interest_level = r.iv;
     const why = whySentence(r);
     if (why) out.why_interesting = why;
@@ -1274,6 +1288,7 @@
       research_scanner: p.research, ports: (p.ports || []).slice(0, 30), services: p.services,
       tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, source_ports: p.source_ports,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
+      mitre_attack: (p.attack || []).map((t) => `${t.id} ${t.name} (${t.tactic})`),
       patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.sources} sources)`),
       credentials_tried: p.credentials ? p.credentials.slice(0, 40).map(([u, pw, n]) => (opts.passwords ? [u, pw, n] : [u, n])) : undefined,
       other_sources_in_same_network: p.same_network,
@@ -1696,8 +1711,20 @@
       badges.prepend(vb);
     }
     $("profile-tags").replaceChildren(...((p.tags || []).length ? [tagChips(p.tags)] : []));
+    $("profile-attack-box").hidden = !(p.attack || []).length;
+    $("profile-attack").replaceChildren(...(p.attack || []).map((t) => Object.assign(document.createElement("a"), {
+      className: "chip attack", href: t.url, target: "_blank", rel: "noopener noreferrer",
+      textContent: `${t.id} ${t.name}`, title: `${t.tactic} · opens attack.mitre.org`,
+    })));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
+    const wlRec = [...records].reverse().find((r) => r.mw);
+    for (const [group, label] of Object.entries((wlRec && wlRec.mw) || {})) {
+      if (group === "scanner") continue;  // shown as research scanner
+      const b = badge(`${WL_NAMES[group] || group}: ${label}`, "cloud");
+      b.title = WL_ABOUT[group] || "";
+      badges.append(b);
+    }
     if (records.some((r) => r.tor)) badges.append(badge("Tor exit", "tor"));
     explainSource(p, records, last, feeds, cloud ? cloud.cl : null);
     for (const a of p.antennas || []) {
@@ -3147,7 +3174,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -4154,6 +4181,24 @@
         ["Tor exits", tor.enabled ? `${(tor.exits || 0).toLocaleString()}, ${age(tor.updated)}` : "switched off", tor.error ? "bad" : ""],
         ...(tor.error ? [["  error", tor.error, "bad"]] : []),
         ["URLhaus", st.urlhaus ? "on, from the source profile" : "off (needs lookup.urlhaus_key_file)"],
+        ...(() => {
+          const m = st.misp || {};
+          if (!m.enabled) return [["MISP sightings", "off (misp.enabled)"]];
+          return [["MISP sightings", `${(m.sent || 0).toLocaleString()} sent${m.last ? ", last " + age(m.last) : ""}, ${m.pending} waiting`, m.error ? "bad" : ""],
+            ...(m.error ? [["  error", m.error, "bad"]] : [])];
+        })(),
+        ...(() => {
+          const wl = st.warninglists || {};
+          if (!wl.enabled) return [["MISP warninglists", "switched off"]];
+          const groups = Object.entries(wl.groups || {}).map(([g, n]) => `${g} ${n.toLocaleString()}`).join(", ");
+          const errs = Object.keys(wl.errors || {});
+          return [
+            ["MISP warninglists", wl.updated ? `${wl.lists} of ${wl.wanted} lists, ${age(wl.updated)}` : "not yet", errs.length ? "bad" : ""],
+            ...(groups ? [["  entries", groups]] : []),
+            ...(errs.length ? [["  failed", errs.slice(0, 6).join(", ") + (errs.length > 6 ? "…" : ""), "bad"]] : []),
+            ["  terms", wl.license || ""],
+          ];
+        })(),
       ]);
       const kev = st.kev || {};
       fillKv($("st-kev"), kev.enabled ? [
