@@ -830,7 +830,7 @@
   }
   const FAMILY_NAMES = { mirai: "Mirai", gafgyt: "Gafgyt / Bashlite", mozi: "Mozi", hajime: "Hajime", kaiten: "Kaiten / Tsunami", miner: "cryptominer" };
   const WHY_ICON = { watched: "🚨", family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
-    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠", backscatter: "↩" };
+    dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠", backscatter: "↩", actor: "⚑" };
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
   function whyText(code) {
@@ -854,6 +854,7 @@
       case "family": return `bot family: ${(FAMILY_NAMES[v] || v)}`;
       case "watched": return "a watched address";
       case "noise": return "declared research scanner";
+      case "actor": return v === "new" ? "a new address of a tracked actor" : "a tracked actor";
       case "backscatter": return v === "reflection"
         ? "a response nobody here asked for: your address is the target of a reflection attack (the source is a reflector)"
         : "an error about a packet 'from' you that you never sent: your address is used as a forged source";
@@ -882,8 +883,13 @@
     return c;
   }
 
-  // What tells this record apart, most telling first.
+  // What tells this record apart, most telling first; a tracked actor's name before it.
   function detailText(e) {
+    const base = detailTextBase(e);
+    return e.ac ? `⚑ ${e.ac[1]}${base ? " · " + base : ""}` : base;
+  }
+
+  function detailTextBase(e) {
     if (e.k === "session" || e.k === "payload" || e.k === "decoy") return e.x || "";
     const tool = (e.tg || []).find((t) => t.startsWith("tool:") && !COMMON_TOOL_NAMES.has(t.slice(5)));
     const parts = [];
@@ -1261,6 +1267,7 @@
     if (r.rs) out.research_scanner = r.rs;
     if (r.ci) out.client = r.ci;
     if (r.mw) out.misp_warninglists = r.mw;
+    if (r.ac) out.tracked_actor = r.ac[1];
     if (r.bs) out.backscatter = r.bs;
     if (r.att) out.attack_techniques = r.att;
     if (r.iv) out.interest_level = r.iv;
@@ -1718,6 +1725,17 @@
     })));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
+    const acRec = [...records].reverse().find((r) => r.ac);
+    if (acRec) {
+      const b = badge(`actor: ${acRec.ac[1]}`, "listed");
+      b.style.cursor = "pointer";
+      b.title = "A tracked actor: open it";
+      b.addEventListener("click", async () => {
+        if (!trackedRows.length) { try { trackedRows = (await (await fetch("/api/tracked")).json()).rows; } catch (err) { /* ignore */ } }
+        $("detail").close(); openTracked(acRec.ac[0]);
+      });
+      badges.prepend(b);
+    }
     const wlRec = [...records].reverse().find((r) => r.mw);
     for (const [group, label] of Object.entries((wlRec && wlRec.mw) || {})) {
       if (group === "scanner") continue;  // shown as research scanner
@@ -3687,6 +3705,8 @@
   const VERDICT_CLS = { malicious: "verdict malicious", suspicious: "verdict suspicious", benign: "verdict benign", unknown: "verdict unknown" };
 
   async function loadActors() {
+    $("actors-verdict").parentElement.hidden = actorsBy === "tracked";
+    if (actorsBy === "tracked") return loadTracked();
     const list = $("actors");
     $("actors-hint").textContent = "working…";
     let d;
@@ -3780,12 +3800,23 @@
     ctx.fillText(end, w - ctx.measureText(end).width - 2, h - 2);
   }
 
-  async function openActor(a) {
-    currentActor = { row: a, d: null };
+  async function openActor(a, tracked) {
+    currentActor = { row: a, d: null, tracked: tracked || null };
+    $("actor-track-form").hidden = true;
+    $("actor-track").hidden = !!tracked;
+    $("actor-tracked").hidden = !tracked;
+    $("actor-main").hidden = false;
     $("actor-title").textContent = a.kind === "ip" ? a.name : `${a.name}`;
     $("actor-badges").replaceChildren(badge("loading…", "dim"));
     $("actor-state").textContent = "";
     if (!$("actor").open) $("actor").showModal();
+    if (tracked) renderTracked(tracked);  // after opening: its chart needs a width
+    if (!a.members.length) {
+      // A tracked actor none of whose addresses is in the console's window right now.
+      $("actor-badges").replaceChildren(badge("not seen in the console's memory window", "dim"));
+      for (const id of ["actor-kv", "actor-attack", "actor-score", "actor-tags", "actor-ports", "actor-members", "actor-patterns", "actor-where"]) $(id).replaceChildren();
+      return;
+    }
     let d;
     try {
       const r = await fetch(`/api/actors/dossier?w=${windowSeconds()}&ips=${encodeURIComponent(a.members.join(","))}`);
@@ -3793,7 +3824,7 @@
       d = await r.json();
     } catch (err) { $("actor-badges").replaceChildren(badge("the console did not answer", "dim")); return; }
     currentActor.d = d;
-    const kindName = { ip: "single address", campaign: "campaign", org: a.research ? "research scanner" : "network" }[a.kind];
+    const kindName = { ip: "single address", campaign: "campaign", tracked: "tracked actor", org: a.research ? "research scanner" : "network" }[a.kind];
     $("actor-badges").replaceChildren(
       badge(`verdict: ${d.verdict}`, VERDICT_CLS[d.verdict] || ""),
       badge(kindName), badge(`score ${d.score.toFixed(0)}`),
@@ -3872,6 +3903,8 @@
       link.addEventListener("click", () => { $("actor").close(); openProfile(m.ip); });
       ipTd.append(link);
       if (m.listed.length) ipTd.append(" ", badge("listed", "listed"));
+      const tm = currentActor.tracked && currentActor.tracked.members.find((x) => x.ip === m.ip);
+      if (tm && tm.how !== "saved") ipTd.append(" ", Object.assign(badge(tm.how, "new"), { title: tm.via ? "through " + tm.via : "" }));
       const fmt = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
       tr.append(ipTd,
         Object.assign(document.createElement("td"), { textContent: `${m.cc || ""} ${m.asn ? "AS" + m.asn : ""} ${m.org || ""}`.trim() }),
@@ -3892,6 +3925,184 @@
       ...d.countries.map(([c, n]) => li(c, n)),
       ...d.networks.map(([asn, org, n]) => li(`AS${asn} ${org}`, n, () => { $("actor").close(); openNetwork({ asn }); })));
   }
+
+  /* -------------------------------------------------------- tracked actors */
+
+  let trackedRows = [];
+
+  async function loadTracked() {
+    const list = $("actors");
+    $("actors-hint").textContent = "working…";
+    let d;
+    try {
+      const r = await fetch("/api/tracked");
+      if (!r.ok) { $("actors-hint").textContent = await r.text(); list.replaceChildren(); return; }
+      d = await r.json();
+    } catch (err) { $("actors-hint").textContent = "the console did not answer"; return; }
+    trackedRows = d.rows;
+    $("actors-hint").textContent = trackedRows.length
+      ? `${trackedRows.length} tracked actors, most recently seen first.`
+      : "No tracked actor yet: open an actor and use “Track as…” to give it a name.";
+    list.replaceChildren(...trackedRows.map((t) => {
+      const item = document.createElement("li");
+      item.className = "actor tracked";
+      const head = document.createElement("div");
+      head.className = "actor-head";
+      const icon = Object.assign(document.createElement("span"), { className: "rank", textContent: t.alert === "critical" ? "🚨" : t.alert === "off" ? "·" : "⚑", title: `alerts: ${t.alert}` });
+      const name = Object.assign(document.createElement("span"), { className: "label", textContent: t.name });
+      const extra = t.new_24h ? badge(`${t.new_24h} new in 24 h`, "new") : document.createTextNode("");
+      const n = Object.assign(document.createElement("span"), { className: "n", textContent: `${t.ips}`, title: "addresses" });
+      head.append(icon, name, extra, n);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const bits = [`${t.ips} addresses${t.auto ? ` (${t.auto} found on their own)` : ""}`,
+        t.last_seen ? `last ${age(t.last_seen)}` : "not seen since saved",
+        `seen on ${t.days} days`, `${t.today.toLocaleString()} records today`,
+        `${t.alive.length} in the window`];
+      meta.textContent = bits.join(" · ");
+      const spark = document.createElement("div");
+      spark.className = "week";
+      const max = Math.max(1, ...t.week);
+      for (const v of t.week) {
+        const b = document.createElement("span");
+        b.style.height = `${Math.max(v ? 2 : 0, Math.round(v / max * 14))}px`;
+        b.title = `${v} records`;
+        spark.append(b);
+      }
+      spark.title = "records per day, last 7 days";
+      item.append(head, meta, spark);
+      if (t.note) item.append(Object.assign(document.createElement("div"), { className: "meta note", textContent: t.note }));
+      item.addEventListener("click", () => openTracked(t.id));
+      return item;
+    }));
+  }
+
+  async function openTracked(id) {
+    let t;
+    try {
+      const r = await fetch(`/api/tracked/${id}`);
+      if (!r.ok) { toast({ type: "info", title: "Tracked actor", detail: await r.text() }); return; }
+      t = await r.json();
+    } catch (err) { return; }
+    const row = trackedRows.find((x) => x.id === id);
+    const alive = row ? row.alive : t.members.map((m) => m.ip).slice(0, 200);
+    openActor({ kind: "tracked", id: `tracked:${id}`, name: t.name, members: alive, ips: t.ips, research: null }, t);
+  }
+
+  function renderTracked(t) {
+    $("actor-title").textContent = t.name;
+    $("tracked-name").value = t.name;
+    $("tracked-note").value = t.note || "";
+    $("tracked-alert").value = t.alert;
+    $("tracked-add").value = "";
+    $("tracked-state").textContent = "";
+    $("tracked-meta").textContent = `saved ${new Date(t.created * 1000).toLocaleDateString()}, ${t.ips} addresses, ${t.anchors} fingerprints and networks`;
+    const today = Math.floor(Date.now() / 86400000) * 86400;
+    const hist = t.history.map(([day, n]) => [day, n]);
+    drawBars($("tracked-days"), hist, Math.min(hist.length ? hist[0][0] : today, today - 13 * 86400), today, 86400, COLORS.listed);
+    $("tracked-anchors").replaceChildren(...t.anchors_list.map((a) => {
+      const item = li(`${a.kind === "pattern" ? "" : a.kind + ": "}${a.label}`, "");
+      const x = Object.assign(document.createElement("button"), { className: "link", type: "button", textContent: "remove", title: "Stop recognising the actor by this" });
+      x.addEventListener("click", (ev) => { ev.stopPropagation(); patchTracked({ remove_anchors: [[a.kind, a.value]] }); });
+      item.querySelector(".n").replaceWith(x);
+      return item;
+    }));
+    if (!t.anchors_list.length) $("tracked-anchors").append(li("its addresses only", ""));
+    $("tracked-members").replaceChildren(...t.members.slice(0, 300).map((m) => {
+      const label = `${m.ip}${m.how !== "saved" ? ` · ${m.how}` : ""}${m.via ? ` (${m.via})` : ""}`;
+      const item = li(label, "", () => { $("actor").close(); openProfile(m.ip); }, m.how === "auto" || m.how === "network" ? "listed" : "");
+      const x = Object.assign(document.createElement("button"), { className: "link", type: "button", textContent: "remove", title: `last ${age(m.last)}, ${m.n} records` });
+      x.addEventListener("click", (ev) => { ev.stopPropagation(); patchTracked({ remove_ips: [m.ip] }); });
+      item.querySelector(".n").replaceWith(x);
+      return item;
+    }));
+    const merge = $("tracked-merge");
+    merge.replaceChildren(new Option("…", ""), ...trackedRows.filter((x) => x.id !== t.id).map((x) => new Option(x.name, x.id)));
+  }
+
+  async function patchTracked(body) {
+    const t = currentActor && currentActor.tracked;
+    if (!t) return null;
+    $("tracked-state").textContent = "saving…";
+    const r = await fetch(`/api/tracked/${t.id}`, { method: "PATCH", headers: HEADERS, body: JSON.stringify(body) });
+    if (!r.ok) { $("tracked-state").textContent = await r.text(); return null; }
+    const res = await r.json();
+    currentActor.tracked = res;
+    renderTracked(res);
+    $("tracked-state").textContent = "saved";
+    if (actorsBy === "tracked") loadTracked();
+    return res;
+  }
+
+  $("tracked-save").addEventListener("click", () => {
+    const add = $("tracked-add").value.trim();
+    const body = { name: $("tracked-name").value, note: $("tracked-note").value, alert: $("tracked-alert").value };
+    if (add) body[add.includes("/") ? "add_nets" : "add_ips"] = add.split(/[\s,;]+/).filter(Boolean);
+    patchTracked(body);
+  });
+  $("tracked-merge-go").addEventListener("click", async () => {
+    const into = $("tracked-merge").value;
+    const t = currentActor && currentActor.tracked;
+    if (!into || !t) return;
+    const res = await patchTracked({ merge_into: Number(into) });
+    if (res) { await loadTracked(); openTracked(res.id); }
+  });
+  $("tracked-delete").addEventListener("click", async () => {
+    const t = currentActor && currentActor.tracked;
+    if (!t) return;
+    if ($("tracked-delete").dataset.sure !== "1") {
+      $("tracked-delete").dataset.sure = "1";
+      $("tracked-delete").textContent = "Click again to stop tracking";
+      setTimeout(() => { $("tracked-delete").dataset.sure = ""; $("tracked-delete").textContent = "Stop tracking"; }, 4000);
+      return;
+    }
+    const r = await fetch(`/api/tracked/${t.id}`, { method: "DELETE", headers: HEADERS });
+    $("tracked-delete").dataset.sure = "";
+    $("tracked-delete").textContent = "Stop tracking";
+    if (r.ok) { $("actor").close(); if (actorsBy === "tracked") loadTracked(); }
+  });
+
+  $("actor-track").addEventListener("click", () => {
+    const d = currentActor && currentActor.d;
+    if (!d) return;
+    $("track-name").value = currentActor.row.name.replace(/[^\w .:/+#()-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+    $("track-nets").value = "";
+    $("track-state").textContent = "";
+    const anchors = d.patterns.filter((p) => p.anchor);
+    $("track-anchors").replaceChildren(...anchors.map((p) => {
+      const item = document.createElement("li");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: p.suggested, value: p.id });
+      const label = document.createElement("label");
+      label.append(box, ` ${KIND_LABELS[p.kind] || p.kind}: ${p.label} `,
+        Object.assign(document.createElement("span"), { className: "hint", textContent: `${p.members} of these addresses, ${p.sources} sources in all${p.suggested ? "" : " (shared with others)"}` }));
+      item.append(label);
+      return item;
+    }));
+    if (!anchors.length) $("track-anchors").append(Object.assign(document.createElement("li"), { className: "hint", textContent: "No fingerprint can anchor it: it will be recognised by its addresses (and the networks you give)." }));
+    $("actor-track-form").hidden = false;
+    $("track-name").focus();
+  });
+  $("track-cancel").addEventListener("click", () => { $("actor-track-form").hidden = true; });
+  $("actor-track-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = currentActor && currentActor.d;
+    if (!d) return;
+    const body = {
+      name: $("track-name").value, alert: $("track-alert").value,
+      ips: d.members.map((m) => m.ip),
+      nets: $("track-nets").value.split(/[\s,;]+/).filter(Boolean),
+      patterns: [...$("track-anchors").querySelectorAll("input:checked")].map((b) => b.value),
+    };
+    $("track-state").textContent = "saving…";
+    const r = await fetch("/api/tracked", { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+    if (!r.ok) { $("track-state").textContent = await r.text(); return; }
+    const t = await r.json();
+    $("track-state").textContent = "";
+    $("actor-track-form").hidden = true;
+    trackedRows = (await (await fetch("/api/tracked")).json()).rows;
+    openTracked(t.id);
+    toast({ type: "info", title: `Tracking ${t.name}`, detail: `${t.ips} addresses, ${t.anchors} fingerprints and networks` });
+  });
 
   function actorIndicators() {
     const d = currentActor && currentActor.d;

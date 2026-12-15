@@ -534,7 +534,8 @@ a.chip.attack:hover { color: var(--text); border-color: var(--text-3); }
 .actor .meta { margin-left: 2.2em; font-size: 11px; color: var(--text-2); }
 .actor-chips { margin: 4px 0 0 2.2em; display: flex; flex-wrap: wrap; gap: 3px; }
 .actor-chips .chip { cursor: inherit; font-size: 10.5px; }
-canvas.actor-hours { width: 100%; display: block; border-radius: 3px; }
+canvas.actor-hours { width: 100%; height: 56px; display: block; border-radius: 3px; }
+#actor-hours { height: 70px; }
 .tactic { display: grid; grid-template-columns: 9.5em 1fr; gap: 6px; margin: 0 0 4px; align-items: start; }
 .tactic-name { font-size: 11px; color: var(--text-3); padding-top: 2px; }
 .table-wrap.tall { max-height: 320px; }
@@ -546,3 +547,18 @@ table.actor-members td.mono { font: 11px var(--mono); color: var(--text-2); }
 table.actor-members td.v-malicious { color: var(--listed); }
 table.actor-members td.v-suspicious { color: var(--unlisted); }
 table.actor-members td.v-benign { color: var(--text-3); }
+
+/* Tracked actors */
+.track-form, .tracked-box { border: 1px solid var(--line-2); border-radius: 4px; padding: 6px 12px 10px; margin: 6px 0 10px; background: var(--bg-2); }
+.track-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 12px; margin: 6px 0; }
+.track-row input, .track-row select, .tracked-box textarea { background: var(--panel); border: 1px solid var(--line-2); border-radius: 3px; color: var(--text); padding: 3px 6px; font: 12px var(--mono); }
+.tracked-box label.block { display: block; font-size: 12px; }
+.tracked-box textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+ol.anchors { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; max-height: 200px; overflow: auto; }
+ol.anchors li { padding: 2px 0; }
+ol.anchors label { cursor: pointer; font-family: var(--mono); font-size: 11.5px; }
+.btn.danger { border-color: var(--listed); color: var(--listed); }
+.actor.tracked .rank { font-size: 13px; }
+.actor .meta.note { font-style: italic; }
+.week { display: flex; gap: 2px; align-items: flex-end; height: 14px; margin: 4px 0 0 2.2em; }
+.week span { width: 8px; background: var(--listed); opacity: .8; border-radius: 1px; }

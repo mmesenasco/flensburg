@@ -43,6 +43,8 @@ from .sql import QueryError, SqlConsole
 from .store import Store, check_note
 from .tags import VERDICTS, describe
 from .tarpit import analyse as analyse_tarpit
+from .tracked import ANCHOR_KINDS as TRACK_ANCHOR_KINDS
+from .tracked import TrackedError
 from .watch import normalise as watch_normalise
 
 BATCH_S = 0.25
@@ -179,6 +181,11 @@ class ConsoleWeb:
         app.router.add_get("/api/analysis/campaigns", self.campaigns)
         app.router.add_get("/api/actors", self.actors)
         app.router.add_get("/api/actors/dossier", self.actor_dossier)
+        app.router.add_get("/api/tracked", self.tracked_list)
+        app.router.add_post("/api/tracked", self.tracked_create)
+        app.router.add_get("/api/tracked/{id:\\d+}", self.tracked_detail)
+        app.router.add_patch("/api/tracked/{id:\\d+}", self.tracked_update)
+        app.router.add_delete("/api/tracked/{id:\\d+}", self.tracked_delete)
         app.router.add_get("/api/analysis/ports", self.port_matrix)
         app.router.add_get("/api/analysis/scanners", self.undeclared)
         app.router.add_get("/api/analysis/rhythm", self.rhythm)
@@ -490,6 +497,112 @@ class ConsoleWeb:
             result["history"] = [[day, n, k] for day, (n, k) in sorted(by_day.items())]
             result["memory_since"] = self.memory.status()["since"]
         return web.json_response(result)
+
+    # -- tracked actors -------------------------------------------------------------------
+
+    def _need_tracked(self) -> Any:
+        tracked = getattr(self.hub, "tracked", None)
+        if tracked is None:
+            raise web.HTTPNotFound(text="tracked actors are not available")
+        return tracked
+
+    def _tracked_id(self, request: web.Request) -> int:
+        aid = int(request.match_info["id"])
+        if aid not in self._need_tracked().actors:
+            raise web.HTTPNotFound(text="no such actor")
+        return aid
+
+    async def _json_body(self, request: web.Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="the body is JSON") from None
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="the body is a JSON object")
+        return body
+
+    @staticmethod
+    def _strings(body: dict[str, Any], key: str, limit: int = 20_000) -> list[str]:
+        value = body.get(key) or []
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            raise web.HTTPBadRequest(text=f"{key} is a list of strings")
+        return value[:limit]
+
+    async def tracked_list(self, request: web.Request) -> web.Response:
+        tracked = self._need_tracked()
+        rows = tracked.list()
+        corr = self.correlator
+        for row in rows:
+            a = tracked.actors[row["id"]]
+            alive = [ip for ip in a.members if corr is not None and ip in corr.sources]
+            row["alive"] = alive[:200]
+        return web.json_response({"rows": rows})
+
+    async def tracked_detail(self, request: web.Request) -> web.Response:
+        tracked = self._need_tracked()
+        return web.json_response(tracked.detail(self._tracked_id(request)))
+
+    async def tracked_create(self, request: web.Request) -> web.Response:
+        tracked = self._need_tracked()
+        body = await self._json_body(request)
+        ips = self._strings(body, "ips")
+        nets = self._strings(body, "nets", 100)
+        pids = self._strings(body, "patterns", 200)
+        corr = self.correlator
+        patterns = []
+        for pid in pids:
+            p = corr.patterns.get(pid) if corr is not None else None
+            if p is None:
+                raise web.HTTPBadRequest(text=f"unknown pattern {pid[:20]}")
+            if p.kind not in TRACK_ANCHOR_KINDS:
+                raise web.HTTPBadRequest(text=f"{p.kind} patterns cannot anchor an actor")
+            patterns.append((pid, f"{p.kind}: {p.label}"))
+        first_last = {}
+        if corr is not None:
+            for ip in ips:
+                s = corr.sources.get(ip)
+                if s is not None:
+                    first_last[ip] = (s.first, s.last, s.n)
+        try:
+            a = tracked.create(str(body.get("name", "")), str(body.get("note", "")),
+                               str(body.get("alert", "normal")), ips, nets, patterns,
+                               first_last)
+        except TrackedError as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+        return web.json_response(tracked.detail(a.id))
+
+    async def tracked_update(self, request: web.Request) -> web.Response:
+        tracked = self._need_tracked()
+        aid = self._tracked_id(request)
+        body = await self._json_body(request)
+        try:
+            if body.get("merge_into") is not None:
+                into = int(body["merge_into"])
+                if into not in tracked.actors:
+                    raise web.HTTPBadRequest(text="no such actor to merge into")
+                a = tracked.merge(aid, into)
+            else:
+                remove = body.get("remove_anchors") or []
+                if not isinstance(remove, list) or not all(
+                        isinstance(x, list) and len(x) == 2 for x in remove):
+                    raise web.HTTPBadRequest(text="remove_anchors is a list of [kind, value]")
+                a = tracked.update(
+                    aid,
+                    name=body.get("name") if isinstance(body.get("name"), str) else None,
+                    note=body.get("note") if isinstance(body.get("note"), str) else None,
+                    alert=body.get("alert") if isinstance(body.get("alert"), str) else None,
+                    add_ips=self._strings(body, "add_ips"),
+                    remove_ips=self._strings(body, "remove_ips"),
+                    add_nets=self._strings(body, "add_nets", 100),
+                    remove_anchors=[(str(k), str(v)) for k, v in remove])
+        except (TrackedError, ValueError, TypeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
+        return web.json_response(tracked.detail(a.id))
+
+    async def tracked_delete(self, request: web.Request) -> web.Response:
+        tracked = self._need_tracked()
+        tracked.delete(self._tracked_id(request))
+        return web.json_response({"deleted": True})
 
     async def port_matrix(self, request: web.Request) -> web.Response:
         analysis = Analysis(self._need_correlator())

@@ -266,6 +266,7 @@
         <button data-actors="ip" aria-pressed="true" title="Each address on its own">Addresses</button>
         <button data-actors="campaign" aria-pressed="false" title="Addresses tied by the distinctive patterns they share: same exploit, download server, wordlist, commands">Campaigns</button>
         <button data-actors="org" aria-pressed="false" title="The network (AS) that sends, or the research scanner that declares itself">Organisations</button>
+        <button data-actors="tracked" aria-pressed="false" title="Actors you named: recognised again by their addresses, networks and fingerprints">Tracked</button>
       </div>
       <div class="live-bar">
         <label class="hint">Show <select id="actors-verdict">
@@ -498,10 +499,50 @@
       <button id="actor-iocs" class="btn" title="Addresses, servers named in payloads and techniques, as text">Copy indicators</button>
       <button id="actor-prompt" class="btn" title="The dossier as JSON for an AI assistant">Copy AI prompt</button>
       <button id="actor-json" class="btn" title="The whole dossier as JSON">Download JSON</button>
+      <button id="actor-track" class="btn" title="Give this actor a name and recognise it again on the days after">Track as…</button>
       <span class="hint" id="actor-state"></span>
     </div>
   </header>
-  <div class="profile-grid">
+  <form id="actor-track-form" class="track-form" hidden>
+    <h3>Track this actor</h3>
+    <p class="hint">Its addresses are saved with the name. A new address that shows one of the fingerprints below joins it on its own, marked "auto", and you can take it out again. Only fingerprints that say who sent something can be chosen; the suggested ones are mostly this actor's.</p>
+    <div class="track-row">
+      <label>Name <input id="track-name" maxlength="60" required spellcheck="false"></label>
+      <label>Alerts <select id="track-alert">
+        <option value="normal" selected>normal: back after a day, new addresses</option>
+        <option value="critical">critical: the same, with sound and webhooks</option>
+        <option value="off">off</option>
+      </select></label>
+      <label>Networks too <input id="track-nets" placeholder="198.51.100.0/24" spellcheck="false"></label>
+    </div>
+    <ol id="track-anchors" class="anchors"></ol>
+    <p><button class="btn" type="submit">Save</button> <button class="btn" type="button" id="track-cancel">Cancel</button> <span class="hint" id="track-state"></span></p>
+  </form>
+  <section id="actor-tracked" class="tracked-box" hidden>
+    <h3>Tracked actor <span class="hint" id="tracked-meta"></span></h3>
+    <div class="track-row">
+      <label>Name <input id="tracked-name" maxlength="60" spellcheck="false"></label>
+      <label>Alerts <select id="tracked-alert">
+        <option value="normal">normal</option><option value="critical">critical</option><option value="off">off</option>
+      </select></label>
+      <label>Add <input id="tracked-add" placeholder="address or network" spellcheck="false"></label>
+      <button class="btn small" type="button" id="tracked-save">Save</button>
+      <span class="hint" id="tracked-state"></span>
+    </div>
+    <label class="block">Note <textarea id="tracked-note" rows="2" maxlength="2000"></textarea></label>
+    <h3>Day by day <span class="hint">records; kept as long as the actor</span></h3>
+    <canvas id="tracked-days" class="actor-hours" height="56"></canvas>
+    <div class="profile-grid">
+      <section><h3>What recognises it</h3><ol id="tracked-anchors" class="tops"></ol></section>
+      <section><h3>Addresses <span class="hint">saved, added by you, or found (auto, network)</span></h3><ol id="tracked-members" class="tops"></ol></section>
+    </div>
+    <p class="track-row">
+      <label>Merge into <select id="tracked-merge"><option value="">…</option></select></label>
+      <button class="btn small" type="button" id="tracked-merge-go">Merge</button>
+      <button class="btn small danger" type="button" id="tracked-delete">Stop tracking</button>
+    </p>
+  </section>
+  <div class="profile-grid" id="actor-main">
     <section>
       <h3>At a glance</h3>
       <dl id="actor-kv" class="kv"></dl>
