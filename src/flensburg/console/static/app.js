@@ -4945,6 +4945,16 @@
             ...(m.error ? [["  error", m.error, "bad"]] : [])];
         })(),
         ...(() => {
+          const v = st.vnc || {};
+          const rows = [];
+          if (v.recovered_inline || v.recovered_wordlist || v.wordlist || v.skipped) {
+            rows.push(["VNC passwords recovered", `${(v.recovered_inline || 0).toLocaleString()} from known, ${(v.recovered_wordlist || 0).toLocaleString()} from the wordlist`]);
+          }
+          if (v.wordlist) rows.push(["  wordlist", `${v.wordlist.toLocaleString()} words${v.pending ? `, ${v.pending} to try` : ""}`]);
+          else if (v.skipped) rows.push(["  wordlist", `${v.skipped.toLocaleString()} words skipped (needs the cryptography package)`, "bad"]);
+          return rows;
+        })(),
+        ...(() => {
           const wl = st.warninglists || {};
           if (!wl.enabled) return [["MISP warninglists", "switched off"]];
           const groups = Object.entries(wl.groups || {}).map(([g, n]) => `${g} ${n.toLocaleString()}`).join(", ");

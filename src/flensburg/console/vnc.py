@@ -14,7 +14,24 @@ with what a client sent, never to protect anything.
 
 from __future__ import annotations
 
+import logging
 from collections import OrderedDict
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+try:
+    # The optional wordlist pass uses OpenSSL's DES (single DES as TripleDES with the key
+    # repeated three times), which is hundreds of times faster than the pure-Python DES below
+    # and makes a dictionary of tens of thousands of words practical even on a Raspberry Pi.
+    from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES as _TripleDES
+    from cryptography.hazmat.primitives.ciphers import Cipher as _Cipher
+    from cryptography.hazmat.primitives.ciphers import modes as _modes
+    HAVE_FAST_DES = True
+except ImportError:  # pragma: no cover - cryptography is an optional dependency
+    HAVE_FAST_DES = False
 
 # --- DES tables (FIPS 46-3) ---------------------------------------------------------------
 
@@ -167,7 +184,48 @@ class VncCracker:
         self.max_candidates = max_candidates
         self.candidates: OrderedDict[str, None] = OrderedDict((p, None) for p in VNC_DEFAULTS)
         self.schedules: dict[str, list[int]] = {}
-        self.cracked = 0
+        self.cracked = 0            # recovered inline from learned/default candidates
+        self.cracked_dict = 0       # recovered from the operator's wordlist, in the background
+        # The operator's wordlist, as (password, prepared OpenSSL cipher), tried after the
+        # candidates. Static once loaded; built only when cryptography is available.
+        self.dictionary: list[tuple[str, Any]] = []
+        self.dictionary_skipped = 0  # words dropped because cryptography is not installed
+
+    def load_dictionary(self, words: Iterable[str], max_n: int) -> int:
+        """Prepare a wordlist, deduplicated on the 8-character VNC key.
+
+        VNC reads only the first eight characters, so longer passwords collapse; this keeps the
+        list small whatever file is given. Returns how many distinct keys were loaded; 0 (with
+        ``dictionary_skipped`` set) when cryptography is missing, since the pure-Python DES is
+        too slow for a dictionary.
+        """
+        self.dictionary = []
+        self.dictionary_skipped = 0
+        if max_n <= 0:
+            return 0
+        seen: set[str] = set()
+        for word in words:
+            key = str(word).rstrip("\r\n")[:8]
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if not HAVE_FAST_DES:
+                self.dictionary_skipped += 1
+            else:
+                # VNC authentication is DES-ECB; this matches the protocol, it protects nothing.
+                enc = _Cipher(_TripleDES(vnc_key(key) * 3), _modes.ECB()).encryptor()  # noqa: S305
+                self.dictionary.append((key, enc))
+            if len(seen) >= max_n:
+                break
+        return len(self.dictionary)
+
+    def load_file(self, path: Path, max_n: int) -> int:
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                return self.load_dictionary((line.rstrip("\n") for line in fh), max_n)
+        except OSError as exc:
+            log.warning("VNC wordlist %s: %s", path, exc)
+            return 0
 
     def learn(self, password: str | None) -> None:
         """Remember a password a bot used elsewhere; the newest are kept."""
@@ -180,7 +238,8 @@ class VncCracker:
             old, _ = self.candidates.popitem(last=False)
             self.schedules.pop(old, None)
 
-    def crack(self, challenge_hex: str, response_hex: str) -> str | None:
+    @staticmethod
+    def _pair(challenge_hex: str, response_hex: str) -> tuple[bytes, bytes, bytes, bytes] | None:
         try:
             challenge = bytes.fromhex(challenge_hex)
             response = bytes.fromhex(response_hex)
@@ -188,13 +247,37 @@ class VncCracker:
             return None
         if len(challenge) != 16 or len(response) != 16:
             return None
-        first, wanted = challenge[:8], response[:8]
+        return challenge[:8], challenge[8:], response[:8], response[8:]
+
+    def crack(self, challenge_hex: str, response_hex: str) -> str | None:
+        """Try the learned passwords and the VNC defaults (fast; safe on the event loop)."""
+        pair = self._pair(challenge_hex, response_hex)
+        if pair is None:
+            return None
+        first, second, wanted, wanted2 = pair
         for password in reversed(self.candidates):
             keys = self.schedules.get(password)
             if keys is None:
                 keys = self.schedules[password] = subkeys(vnc_key(password))
-            if encrypt_block(first, keys) == wanted and \
-                    encrypt_block(challenge[8:], keys) == response[8:]:
+            if encrypt_block(first, keys) == wanted and encrypt_block(second, keys) == wanted2:
                 self.cracked += 1
+                return password
+        return None
+
+    def crack_dictionary(self, challenge_hex: str, response_hex: str) -> str | None:
+        """Try the operator's wordlist. Heavier, so run it off the event loop (a thread).
+
+        Not re-entrant: the OpenSSL cipher objects are reused, so one dictionary crack must
+        finish before the next starts (the console runs them from a single worker)."""
+        try:
+            challenge = bytes.fromhex(challenge_hex)
+            response = bytes.fromhex(response_hex)
+        except ValueError:
+            return None
+        if len(challenge) != 16 or len(response) != 16 or not self.dictionary:
+            return None
+        for password, enc in self.dictionary:
+            if enc.update(challenge) == response:
+                self.cracked_dict += 1
                 return password
         return None

@@ -29,6 +29,10 @@ dependencies = [
 [project.optional-dependencies]
 console = [
     "maxminddb>=2.5,<4",
+    # Optional: the fast DES for the VNC wordlist pass (vnc.wordlist_file). Without it the
+    # built-in VNC cracking (learned and default passwords) still works; only the extra
+    # wordlist is skipped.
+    "cryptography>=42",
 ]
 dev = [
     "pytest>=8",

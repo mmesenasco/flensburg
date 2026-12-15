@@ -80,6 +80,15 @@ class Console:
             self.hub.misp = self.misp
         self.tracked = TrackedActors(self.store.db, self.store.lock)
         self.hub.tracked = self.tracked
+        self.vnc_wordlist = 0
+        self.vnc_queue: asyncio.Queue | None = None
+        if cfg.vnc.wordlist_file is not None and cfg.vnc.cracks_per_source_hour:
+            self.vnc_wordlist = self.hub.vnc.load_file(cfg.vnc.wordlist_file,
+                                                       cfg.vnc.wordlist_max)
+            if self.vnc_wordlist:
+                self.vnc_queue = asyncio.Queue(maxsize=10_000)
+                self.hub.vnc_queue = self.vnc_queue
+                self.hub.vnc_dict_cap = cfg.vnc.cracks_per_source_hour
         self.hub.kev = self.kev
         self.watchlist = Watchlist(cfg.alerts.watch_repeat_min * 60)
         entries = [Entry(normalise(w.address), w.note, 0.0, fixed=True) for w in cfg.watch]
@@ -173,6 +182,11 @@ class Console:
             "tor": self.tor.status(),
             "warninglists": self.warninglists.status(),
             "misp": self.misp.status(),
+            "vnc": {"wordlist": self.vnc_wordlist,
+                    "skipped": self.hub.vnc.dictionary_skipped,
+                    "recovered_inline": self.hub.vnc.cracked,
+                    "recovered_wordlist": self.hub.vnc.cracked_dict,
+                    "pending": self.vnc_queue.qsize() if self.vnc_queue is not None else 0},
             "tracked": self.tracked.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
@@ -288,6 +302,19 @@ class Console:
         finally:
             self.tracked.flush()
 
+    async def _vnc_loop(self) -> None:
+        """Crack queued VNC challenge/response pairs against the wordlist, one at a time and off
+        the event loop. A recovered password is attached to its source and learned."""
+        assert self.vnc_queue is not None
+        while True:
+            ip, challenge, response, t = await self.vnc_queue.get()
+            found = await asyncio.to_thread(self.hub.vnc.crack_dictionary, challenge, response)
+            if found is None:
+                continue
+            self.hub.vnc.learn(found)
+            if self.correlator is not None:
+                self.correlator.record_vnc_password(ip, found, t)
+
     async def _misp_loop(self, session: aiohttp.ClientSession) -> None:
         """Send the queued sightings to MISP every ``misp.interval_s``."""
         while True:
@@ -368,6 +395,8 @@ class Console:
             if self.misp.enabled:
                 tasks.append(asyncio.create_task(self._misp_loop(outside)))
             tasks.append(asyncio.create_task(self._tracked_loop()))
+            if self.vnc_queue is not None:
+                tasks.append(asyncio.create_task(self._vnc_loop()))
             try:
                 await stop.wait()
             finally:

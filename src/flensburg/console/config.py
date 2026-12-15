@@ -301,6 +301,23 @@ class IntelConfig(_Strict):
         return value
 
 
+class VncConfig(_Strict):
+    """Recovering VNC passwords that bots tried against the decoy, from the challenge and the
+    response OpenCanary logs. The built-in pass (passwords seen elsewhere, VNC defaults) is
+    always on; this adds an optional wordlist, cracked in the background.
+    """
+
+    # A password list, one per line, tried after the built-in candidates. Needs the optional
+    # ``cryptography`` dependency; without it the wordlist is skipped.
+    wordlist_file: Path | None = None
+    # At most this many distinct 8-character keys from the file (it is deduplicated on the first
+    # 8 characters, since VNC ignores the rest). About 0.3 KB each in memory; 20000 is light on
+    # a Raspberry Pi, and larger lists give little more because VNC passwords are short.
+    wordlist_max: int = Field(20_000, ge=0, le=5_000_000)
+    # Per source, at most this many wordlist cracks an hour (each tries the whole list once).
+    cracks_per_source_hour: int = Field(60, ge=0, le=100_000)
+
+
 class MispConfig(_Strict):
     """Sightings sent to your own MISP instance: "this address was seen attacking a sensor".
 
@@ -397,6 +414,7 @@ class ConsoleConfig(_Strict):
     research: ResearchConfig = ResearchConfig()
     lookup: LookupConfig = LookupConfig()
     misp: MispConfig = MispConfig()
+    vnc: VncConfig = VncConfig()
     history: HistoryConfig = HistoryConfig()
     alerts: AlertConfig = AlertConfig()
     correlation: CorrelationConfig = CorrelationConfig()

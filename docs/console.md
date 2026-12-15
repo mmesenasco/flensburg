@@ -168,6 +168,19 @@ those fields before counting them as logins:
   characters, so a recovered password is those eight. At most 30 attempts per source and hour
   are tried; the rest count as logins with the password not recorded. Either way a VNC
   authentication is a login: the source gets `activity:login` and its verdict.
+
+  **An optional wordlist** recovers more. Point `vnc.wordlist_file` at a password list (one per
+  line) and the console tries it, in the background and off the event loop, on every VNC attempt
+  whose built-in crack missed. A recovered password is attached to the source (so it shows in
+  its credentials and groups it with others that tried the same one) and learned, so the next
+  time it is found inline. The list is deduplicated on the first eight characters (VNC ignores
+  the rest), capped at `vnc.wordlist_max` (20000 by default — about 15 MB and well within a
+  Raspberry Pi's budget; larger lists give little more, since VNC passwords are short), and each
+  source gets at most `vnc.cracks_per_source_hour` (60) wordlist cracks an hour. It needs the
+  optional `cryptography` package, which the console image includes; without it the wordlist is
+  skipped and *Status* says so. Recovering the words a bot tried is a stronger way to group its
+  sources than the TCP fingerprint alone. Nothing is sent anywhere: the challenge and response
+  are what the bot sent to the decoy.
 - **OpenCanary log types** show by name (*login attempt*, *connection*) instead of their
   numbers (4002, 14001).
 - **Missing values** stay missing: an MSSQL Windows login, which sends no user name, is not
@@ -1069,6 +1082,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `intel.epss` | true | FIRST EPSS scores for the known exploits' CVEs, daily |
 | `intel.warninglists` | true | MISP warninglists, daily; `intel.warninglists_extra` adds lists by name |
 | `misp.enabled` | false | sightings to your MISP; also `url`, `key_file`, `ca_file`, `verify_tls`, `source`, `min_level` (2), `skip_research`, `interval_s` (300), `repeat_h` (6), `max_per_batch` |
+| `vnc.wordlist_file` | | a password list tried in the background to recover VNC passwords; also `vnc.wordlist_max` (20000), `vnc.cracks_per_source_hour` (60) |
 | `lookup.pwned_passwords` | true | breach counts for the most tried passwords (k-anonymity, hash prefixes only) |
 | `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
