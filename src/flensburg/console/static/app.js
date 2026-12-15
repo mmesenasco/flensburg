@@ -355,7 +355,7 @@
   const map = L.map("map", { preferCanvas: true, worldCopyJump: true, zoomControl: true,
                              minZoom: 1, maxZoom: 9, attributionControl: true }).setView([25, 10], 2);
   map.attributionControl.setPrefix(false);
-  // Land at the bottom, the night side over it, then sources, arcs and the antennas.
+  // Land at the bottom, the night side over it, then the sources and the antennas.
   map.createPane("land");
   map.getPane("land").style.zIndex = 200;
   map.createPane("night");
@@ -399,7 +399,8 @@
     if (g.lat === 0 && g.lon === 0) return;  // "null island": a missing geolocation
     let s = sources.get(e.ip);
     if (!s) {
-      s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null, antennas: new Set() };
+      s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null, line: null,
+            antennas: new Set() };
       sources.set(e.ip, s);
     }
     s.n += weight;
@@ -411,6 +412,21 @@
     s.antennas.add(e.a);
     const color = sourceColor(s);
     const opacity = fade(now - s.last, windowMs);
+    // A quiet static line from the source to the antenna that heard it — a real map layer, so
+    // it pans and clears with the map and leaves nothing behind (the old animated arc did not).
+    if (!s.line) {
+      const a = state.antennas.find((x) => x.name === e.a);
+      if (a && Number.isFinite(a.lat) && Number.isFinite(a.lon)) {
+        let lon = g.lon;  // cross the date line the short way
+        if (lon - a.lon > 180) lon -= 360;
+        if (a.lon - lon > 180) lon += 360;
+        s.line = L.polyline([[g.lat, lon], [a.lat, a.lon]],
+          { color, weight: 1, opacity: opacity * 0.5, interactive: false });
+        sourceLayer.addLayer(s.line);
+      }
+    } else {
+      s.line.setStyle({ color, opacity: opacity * 0.5 });
+    }
     if (!s.marker) {
       s.marker = L.circleMarker([g.lat, g.lon], { radius: radius(s.n), color, weight: 1,
         fillColor: color, fillOpacity: opacity * 0.55, opacity });
@@ -448,144 +464,28 @@
       // full rebuild. Remove it here so it does not stay as a stale dot.
       if (windowMs && now - s.last > windowMs) {
         if (s.marker) sourceLayer.removeLayer(s.marker);
+        if (s.line) sourceLayer.removeLayer(s.line);
         sources.delete(ip);
         continue;
       }
       const o = fade(now - s.last, windowMs);
       if (s.marker) s.marker.setStyle({ opacity: o, fillOpacity: o * 0.55 });
+      if (s.line) s.line.setStyle({ opacity: o * 0.5 });
     }
   }
 
-  /* ---------------------------------------------------- arcs to the antenna */
+  /* ---------------------------------------------------- record categories */
 
-  // Every record travels from its source to the antenna that heard it, as a curved arc with a
-  // bright head and a fading tail, coloured by what the record is. The antenna rings when it
-  // arrives. Drawn on one canvas over the map, redrawn every frame from the map's projection.
+  // Colours and names for the eight record categories, used by the map legend and the totals.
   const CATEGORY_COLORS = { exploit: "#e5484d", shell: "#c084fc", login: "#f08c3a",
     probe: "#5aa9e6", tarpit: "#3cc6b0", backscatter: "#ff7eb6", research: "#8b98a6", scan: "#f2c14e" };
   const CATEGORY_NAMES = { exploit: "exploit or malware", shell: "shell commands", login: "logins",
     probe: "probes and data", tarpit: "tarpit", backscatter: "backscatter", research: "research scanners", scan: "scans" };
-  const ARC_MS = 1400, RING_MS = 700, MAX_ARCS = 150;
-  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const arcCanvas = document.createElement("canvas");
-  arcCanvas.className = "arcs";
-  map.getContainer().append(arcCanvas);
-  const arcCtx = arcCanvas.getContext("2d");
-  const arcs = [];
-  let arcFrame = null;
 
-  function sizeArcs() {
-    const box = map.getContainer();
-    const dpr = window.devicePixelRatio || 1;
-    arcCanvas.width = box.clientWidth * dpr;
-    arcCanvas.height = box.clientHeight * dpr;
-    arcCanvas.style.width = box.clientWidth + "px";
-    arcCanvas.style.height = box.clientHeight + "px";
-    arcCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  sizeArcs();
-  map.on("resize", sizeArcs);
-  // When the map pans or zooms the arc canvas is not transformed with it, so clear it; if arcs
-  // are in flight, restart the loop to redraw them at the new positions. Without this a frame
-  // drawn just before a move stays on screen as detached dots.
-  map.on("move zoom viewreset zoomend moveend", () => {
-    arcCtx.clearRect(0, 0, arcCanvas.width, arcCanvas.height);
-    if (arcs.length && !arcFrame) arcFrame = requestAnimationFrame(drawArcs);
-  });
-
-  function flash(e) {
-    const a = state.antennas.find((x) => x.name === e.a);
-    if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lon) || !e.g) return;
-    if (!Number.isFinite(e.g.lat) || !Number.isFinite(e.g.lon)) return;
-    if (e.g.lat === 0 && e.g.lon === 0) return;  // "null island": a missing geolocation
-    const ct = e.ct || (e.i ? "probe" : e.rs ? "research" : "scan");
-    if (arcs.length >= MAX_ARCS) {
-      // Under a flood, keep what stands out: drop the oldest plain scan, else skip this one.
-      if (ct === "scan" || ct === "research") return;
-      const i = arcs.findIndex((x) => x.ct === "scan" || x.ct === "research");
-      if (i < 0) return;
-      arcs.splice(i, 1);
-    }
-    // The short way round: a source across the date line goes the other way.
-    let lon = e.g.lon;
-    if (lon - a.lon > 180) lon -= 360;
-    if (a.lon - lon > 180) lon += 360;
-    arcs.push({ from: [e.g.lat, lon], to: [a.lat, a.lon], ct, start: performance.now(),
-      strong: (e.iv || 0) >= 2 || !!e.wl });
-    if (!arcFrame) arcFrame = requestAnimationFrame(drawArcs);
-  }
-
-  function arcPoint(p0, c, p1, t) {
-    const u = 1 - t;
-    return [u * u * p0.x + 2 * u * t * c.x + t * t * p1.x, u * u * p0.y + 2 * u * t * c.y + t * t * p1.y];
-  }
-
-  function drawArcs(now) {
-    arcFrame = null;
-    arcCtx.clearRect(0, 0, arcCanvas.width, arcCanvas.height);
-    try {
-      drawArcsBody(now);
-    } finally {
-      if (arcs.length && !arcFrame) arcFrame = requestAnimationFrame(drawArcs);
-    }
-  }
-
-  function drawArcsBody(now) {
-    for (let i = arcs.length - 1; i >= 0; i--) {
-      const arc = arcs[i];
-      const age = now - arc.start;
-      if (age > ARC_MS + RING_MS) { arcs.splice(i, 1); continue; }
-      const p0 = map.latLngToContainerPoint(arc.from);
-      const p1 = map.latLngToContainerPoint(arc.to);
-      const dx = p1.x - p0.x, dy = p1.y - p0.y;
-      const dist = Math.hypot(dx, dy);
-      // Bend the arc upwards by a quarter of its length.
-      const c = { x: (p0.x + p1.x) / 2 + dy * 0.25 * (dx > 0 ? 1 : -1), y: (p0.y + p1.y) / 2 - Math.abs(dx) * 0.25 };
-      const color = CATEGORY_COLORS[arc.ct] || CATEGORY_COLORS.scan;
-      const head = Math.min(1, age / ARC_MS);
-      if (reducedMotion) {
-        arcCtx.globalAlpha = 0.5 * (1 - age / (ARC_MS + RING_MS));
-        arcCtx.strokeStyle = color;
-        arcCtx.lineWidth = 1;
-        arcCtx.beginPath();
-        arcCtx.moveTo(p0.x, p0.y);
-        arcCtx.quadraticCurveTo(c.x, c.y, p1.x, p1.y);
-        arcCtx.stroke();
-        continue;
-      }
-      if (head < 1 && dist > 2) {
-        const tail = Math.max(0, head - 0.3);
-        const steps = 14;
-        for (let k = 0; k < steps; k++) {
-          const t0 = tail + (head - tail) * (k / steps), t1 = tail + (head - tail) * ((k + 1) / steps);
-          const [x0, y0] = arcPoint(p0, c, p1, t0), [x1, y1] = arcPoint(p0, c, p1, t1);
-          arcCtx.globalAlpha = 0.15 + 0.85 * ((k + 1) / steps);
-          arcCtx.strokeStyle = color;
-          arcCtx.lineWidth = (arc.strong ? 2.2 : 1.3) * ((k + 1) / steps) + 0.3;
-          arcCtx.beginPath();
-          arcCtx.moveTo(x0, y0);
-          arcCtx.lineTo(x1, y1);
-          arcCtx.stroke();
-        }
-        const [hx, hy] = arcPoint(p0, c, p1, head);
-        arcCtx.globalAlpha = 1;
-        arcCtx.fillStyle = color;
-        arcCtx.beginPath();
-        arcCtx.arc(hx, hy, arc.strong ? 2.6 : 1.8, 0, Math.PI * 2);
-        arcCtx.fill();
-      } else {
-        // Arrived: a ring spreads around the antenna.
-        const r = (age - ARC_MS) / RING_MS;
-        arcCtx.globalAlpha = Math.max(0, 0.8 * (1 - r));
-        arcCtx.strokeStyle = color;
-        arcCtx.lineWidth = arc.strong ? 2 : 1.2;
-        arcCtx.beginPath();
-        arcCtx.arc(p1.x, p1.y, 6 + r * (arc.strong ? 22 : 12), 0, Math.PI * 2);
-        arcCtx.stroke();
-      }
-    }
-    arcCtx.globalAlpha = 1;
-  }
+  // A new record used to fly from its source to the antenna as an animated arc. That canvas
+  // overlay left stray marks on the map when it was panned or zoomed, so it was removed: the
+  // source dots (which fade as they age) already show where the traffic comes from.
+  function flash() {}
 
   /* --------------------------------------------------------- day and night */
 
