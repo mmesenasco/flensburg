@@ -26,6 +26,7 @@ from .ioc import IocStore
 from .lookup import Lookups
 from .memory import LongMemory
 from .mirror import resolve
+from .misp import MispSightings
 from .networks import CloudRanges, TorExits
 from .passwords import PwnedPasswords, antenna_tokens
 from .practice import Practice
@@ -62,6 +63,7 @@ class Console:
         self.warninglists = WarningLists(cfg.data_dir, cfg.intel.warninglists,
                                          cfg.intel.warninglists_extra)
         self.warninglists.load_cache()
+        self.misp = MispSightings(cfg.misp)
         self.trend_alerted: set[tuple[str, int]] = set()
         self.alerting = Alerts(cfg.alerts, cfg.history.hours * 3600)
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
@@ -73,6 +75,8 @@ class Console:
                        memory=self.memory if cfg.memory.enabled else None,
                        cloud=self.cloud, tor=self.tor if cfg.intel.tor else None,
                        warninglists=self.warninglists)
+        if self.misp.enabled:
+            self.hub.misp = self.misp
         self.hub.kev = self.kev
         self.watchlist = Watchlist(cfg.alerts.watch_repeat_min * 60)
         entries = [Entry(normalise(w.address), w.note, 0.0, fixed=True) for w in cfg.watch]
@@ -165,6 +169,7 @@ class Console:
             "cloud": self.cloud.status(),
             "tor": self.tor.status(),
             "warninglists": self.warninglists.status(),
+            "misp": self.misp.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "reset": self.store.reset_reason or self.memory.reset_reason,
@@ -269,6 +274,12 @@ class Console:
         with contextlib.suppress(asyncio.QueueFull):
             self.critical.put_nowait(alert)
 
+    async def _misp_loop(self, session: aiohttp.ClientSession) -> None:
+        """Send the queued sightings to MISP every ``misp.interval_s``."""
+        while True:
+            await asyncio.sleep(self.cfg.misp.interval_s)
+            await self.misp.send(session)
+
     async def _webhook_loop(self, session: aiohttp.ClientSession) -> None:
         """Post critical alerts to the configured webhooks, one at a time."""
         while True:
@@ -340,6 +351,8 @@ class Console:
                 tasks.append(asyncio.create_task(self._practice_loop()))
             if self.cfg.alerts.webhooks:
                 tasks.append(asyncio.create_task(self._webhook_loop(outside)))
+            if self.misp.enabled:
+                tasks.append(asyncio.create_task(self._misp_loop(outside)))
             try:
                 await stop.wait()
             finally:

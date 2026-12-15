@@ -32,6 +32,7 @@ from .interest import assess
 from .ioc import IocStore
 from .malware import identify as malware_identify
 from .memory import LongMemory
+from .misp import MispSightings
 from .networks import CloudRanges, TorExits
 from .passwords import targeted
 from .scanners import ResearchScanners
@@ -181,6 +182,7 @@ class Hub:
         self.cloud = cloud
         self.tor = tor
         self.warninglists = warninglists
+        self.misp: MispSightings | None = None
         # Strings that would only appear in a password made for one of our antennas (their
         # names, addresses, host names); filled in by the console now and then.
         self.cred_tokens: list[str] = []
@@ -407,6 +409,8 @@ class Hub:
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
+        if self.misp is not None:
+            self.misp.observe(event)
 
     VNC_TRIES_PER_HOUR = 30
 

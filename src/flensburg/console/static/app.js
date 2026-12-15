@@ -4182,6 +4182,12 @@
         ...(tor.error ? [["  error", tor.error, "bad"]] : []),
         ["URLhaus", st.urlhaus ? "on, from the source profile" : "off (needs lookup.urlhaus_key_file)"],
         ...(() => {
+          const m = st.misp || {};
+          if (!m.enabled) return [["MISP sightings", "off (misp.enabled)"]];
+          return [["MISP sightings", `${(m.sent || 0).toLocaleString()} sent${m.last ? ", last " + age(m.last) : ""}, ${m.pending} waiting`, m.error ? "bad" : ""],
+            ...(m.error ? [["  error", m.error, "bad"]] : [])];
+        })(),
+        ...(() => {
           const wl = st.warninglists || {};
           if (!wl.enabled) return [["MISP warninglists", "switched off"]];
           const groups = Object.entries(wl.groups || {}).map(([g, n]) => `${g} ${n.toLocaleString()}`).join(", ");
