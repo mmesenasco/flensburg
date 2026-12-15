@@ -17,6 +17,7 @@ record.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import secrets
 import socket
@@ -32,7 +33,20 @@ from .records import Record
 #: Bytes of client data read (and discarded) per connection before reading stops.
 DISCARD_LIMIT = 64 * 1024
 WRITE_TIMEOUT_S = 30.0
+#: What is kept of the client's opening: an SSH client's version line and key-exchange offer
+#: (a fingerprint of the tool), or the first line of anything else (an SMTP greeting).
+KEEP_SSH = 2048
+KEEP_LINE = 200
 _ALNUM = string.ascii_letters + string.digits
+
+
+def client_opening(data: bytes) -> bytes:
+    """What is worth keeping of what a client sent: an SSH version line with the key-exchange
+    packet after it, a TLS hello, or only the first line of anything else (never what follows,
+    which could be a login)."""
+    if data.startswith((b"SSH-", b"\x16\x03")):  # SSH, or a TLS hello (its JA4)
+        return data[:KEEP_SSH]
+    return data.split(b"\n", 1)[0].rstrip(b"\r")[:KEEP_LINE]
 
 
 class TarpitError(Exception):
@@ -113,13 +127,15 @@ class Tarpits:
     # -- connections --------------------------------------------------------------------------
 
     async def _discard(self, reader: asyncio.StreamReader, gone: asyncio.Event,
-                       received: list[int]) -> None:
+                       received: list[int], opening_data: bytearray) -> None:
         try:
             while received[0] < DISCARD_LIMIT:
                 data = await reader.read(4096)
                 if not data:
                     break
                 received[0] += len(data)
+                if len(opening_data) < KEEP_SSH:
+                    opening_data += data[:KEEP_SSH - len(opening_data)]
             if received[0] >= DISCARD_LIMIT:
                 await asyncio.Event().wait()  # stop reading, keep the connection
         except (ConnectionError, OSError):
@@ -145,9 +161,10 @@ class Tarpits:
         started = time.monotonic()
         sent = 0
         received = [0]
+        opening_data = bytearray()
         reason = "client_closed"
         gone = asyncio.Event()
-        discard = asyncio.create_task(self._discard(reader, gone, received))
+        discard = asyncio.create_task(self._discard(reader, gone, received, opening_data))
         self._record("tarpit_enter", src_ip, src_port, port,
                      {"handler": "tarpit", "style": style.value})
         try:
@@ -191,11 +208,15 @@ class Tarpits:
                 self._tasks.discard(task)
             duration = time.monotonic() - started
             counters["tarpit_seconds"] += int(duration)
-            self._record("tarpit_exit", src_ip, src_port, port, {
+            detail = {
                 "handler": "tarpit", "style": style.value, "reason": reason,
                 "duration_s": round(duration, 1), "bytes_sent": sent,
                 "bytes_received": received[0],
-            })
+            }
+            kept = client_opening(bytes(opening_data))
+            if kept:
+                detail["data_b64"] = base64.b64encode(kept).decode()
+            self._record("tarpit_exit", src_ip, src_port, port, detail)
 
     # -- servers ------------------------------------------------------------------------------
 

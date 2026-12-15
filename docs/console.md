@@ -69,6 +69,29 @@ four level 2, five or more level 3. The levels are a reading aid, not a verdict.
 - The **Highlights** tab lists only the records at or above a chosen level, newest first, each
   with a sentence of reasons. Click one to open the source.
 
+## Client fingerprints
+
+Besides the payload dissection, the console keeps what a client reveals about the tool behind
+it, as *Client* patterns and "Client says" in a profile:
+
+- **SSH:** the version line (`SSH-2.0-Go`, `libssh2`, `paramiko`...) and **HASSH**, the
+  fingerprint of the client's key-exchange offer. HASSH changes less than the version line, which
+  a tool can set to anything. The tarpit keeps the client's opening (the version line and the
+  key-exchange packet, up to 2 KB) so even a source that only knocks on the SSH tarpit is
+  fingerprinted; nothing after it is kept, as that could be a password.
+- **TLS (JA4):** the JA4 fingerprint, from a listener payload or from a TLS hello sent into a
+  tarpit. Fingerprints of common libraries (Go's default, curl, Python) are marked *common
+  client*: they say the language, not which program, so they do not raise the interest level or
+  link sources the way a rare fingerprint does.
+- **RDP and MSSQL:** the requested protocols and the client's application and host names (see
+  "Reading decoy records right").
+- **VNC:** the protocol version the client asked for.
+
+**Protocol on the wrong port.** When a listener receives a protocol its port does not expect
+(Modbus on 8443, HTTP on 502...), the record is marked `proto@port` and tagged
+`probe:wrong-port-…`. It is the mark of a scanner that tries every protocol on every port, as
+Modat and Driftnet do.
+
 ## Reading decoy records right
 
 Decoys log what a client sends where they expect a user name and a password. The console reads

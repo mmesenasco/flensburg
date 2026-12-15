@@ -167,6 +167,24 @@ def ja4(hello: dict[str, Any]) -> str:
     return f"{a}_{b}_{c}"
 
 
+# JA4 fingerprints of common libraries and languages, from the FoxIO JA4 database (BSD-3) and
+# our own traffic: they say "a Go/curl/Python program", not which one, so they must not link
+# sources to each other the way a rare fingerprint does. The "_" part (the ALPN and version
+# prefix) is dropped so a fingerprint matches whatever ports and SNIs it is seen with.
+COMMON_JA4 = frozenset({
+    "t13d190900",  # Go crypto/tls default
+    "t13d1715h1",  # curl / OpenSSL
+    "t13d1516h2",  # Python requests / urllib3
+    "t13d1517h2",  # Python aiohttp
+    "t12d190800",  # older Go
+    "q13d0312h3",  # generic QUIC
+})
+
+
+def ja4_is_common(fp: str) -> bool:
+    return fp[:10] in COMMON_JA4
+
+
 def _tls(data: bytes) -> dict[str, Any] | None:
     hello = client_hello(data)
     if hello is None:
@@ -185,7 +203,10 @@ def _tls(data: bytes) -> dict[str, Any] | None:
                 "do; a browser always sends one.")
     if best < 0x0303:
         hint = "Only TLS 1.1 or older: an old library or an old tool."
-    return {"protocol": "TLS ClientHello", "fields": fields, "hint": hint, "ja4": fp}
+    out = {"protocol": "TLS ClientHello", "fields": fields, "hint": hint, "ja4": fp}
+    if ja4_is_common(fp):
+        out["ja4_common"] = True
+    return out
 
 
 # -- RDP ------------------------------------------------------------------------------------------
@@ -398,10 +419,46 @@ def _docker(data: bytes, port: int | None = None) -> dict[str, Any] | None:
 def _ssh(data: bytes) -> dict[str, Any] | None:
     if not data.startswith(b"SSH-"):
         return None
-    line = data.split(b"\n", 1)[0].rstrip(b"\r")
-    return {"protocol": "SSH client", "fields": [["version", _cut(line)]],
-            "hint": "The software name after the version usually tells the library or tool "
-                    "(Go, libssh, paramiko, OpenSSH...)."}
+    line, _, rest = data.partition(b"\n")
+    line = line.rstrip(b"\r")
+    out: dict[str, Any] = {
+        "protocol": "SSH client", "fields": [["version", _cut(line)]],
+        "ident": _cut(line)[:80],
+        "hint": "The software name after the version usually tells the library or tool "
+                "(Go, libssh, paramiko, OpenSSH...)."}
+    kex = ssh_kexinit(rest)
+    if kex is not None:
+        out["hassh"] = kex["hassh"]
+        out["fields"] += [["HASSH", kex["hassh"]], ["key exchange", kex["kex"][:120]],
+                          ["ciphers", kex["enc"][:120]], ["MACs", kex["mac"][:120]]]
+        out["hint"] += (" HASSH fingerprints the key-exchange offer, which changes less than "
+                        "the version line.")
+    return out
+
+
+def ssh_kexinit(data: bytes) -> dict[str, str] | None:
+    """The client's algorithm lists from its first SSH packet (KEXINIT), and its HASSH: the
+    MD5 of key exchange;ciphers;MACs;compression, client to server."""
+    if len(data) < 6 + 17:
+        return None
+    length = struct.unpack(">I", data[:4])[0]
+    if not 16 <= length <= 35000 or data[5] != 20:  # SSH_MSG_KEXINIT
+        return None
+    pos = 6 + 16
+    lists = []
+    for _ in range(8):
+        if pos + 4 > len(data):
+            return None
+        n = struct.unpack(">I", data[pos:pos + 4])[0]
+        pos += 4
+        if n > 4096 or pos + n > len(data):
+            return None
+        lists.append(data[pos:pos + n].decode("ascii", "replace"))
+        pos += n
+    kex, _hostkey, enc, _enc_sc, mac, _mac_sc, comp, _comp_sc = lists
+    text = f"{kex};{enc};{mac};{comp}"
+    return {"hassh": hashlib.md5(text.encode(), usedforsecurity=False).hexdigest(),
+            "kex": kex, "enc": enc, "mac": mac}
 
 
 DISSECTORS: list[tuple[str, Callable[..., dict[str, Any] | None]]] = [

@@ -30,7 +30,7 @@ and bytes are given as escaped text plus base64, never interpreted.
 | `decoy` | `handler` (`opencanary`), `module`, `logtype`, `logdata` (OpenCanary's fields, truncated and escaped), `redacted`, `decoy_time` |
 | `session` | `handler` (`shell`), `protocol` (`telnet`), `logins` (`[user, password]` pairs; passwords `[redacted]` unless `shell.capture_credentials`), `logged_in`, `commands`, `downloads` (addresses named by `wget`/`curl`/`tftp`/`ftpget`, never fetched), `echo_bytes`, `times_ms` (when each command came, from the start), `replies` (what the shell answered, first 240 bytes each), `ended` (`closed`, `idle`, `timeout`, `limit`), `duration_ms`, `bytes`, `text`, `data_b64` (what the client sent after the login) |
 | `tarpit_enter` | `handler` (`tarpit`), `style` |
-| `tarpit_exit` | `handler`, `style`, `reason` (`client_closed`, `max_duration`, `write_timeout`, `shutdown`), `duration_s`, `bytes_sent`, `bytes_received` |
+| `tarpit_exit` | `handler`, `style`, `reason` (`client_closed`, `max_duration`, `write_timeout`, `shutdown`), `duration_s`, `bytes_sent`, `bytes_received`, `data_b64` (what the client opened with: an SSH version line and key-exchange offer or a TLS hello, up to 2 KB, otherwise only its first line, up to 200 bytes; absent when it sent nothing) |
 | `udp` | `length`, `bytes_b64` (truncated) |
 | `summary` | one per source per window: `window_start`, `window_end`, `first_seen`, `last_seen`, `counts` (records by kind), `ports` (most hit first, at most `summary.max_ports`), `ports_truncated`, `ports_other_hits`, `protocols` (listener guesses), `decoy_modules`, `tarpit_s` (seconds held in tarpits). No `src_port`/`dst_port`; `proto` is `tcp`, `udp` or `mixed`. |
 
