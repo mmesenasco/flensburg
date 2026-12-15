@@ -69,15 +69,24 @@ far enough for the bot to show what it came to install:
    - `third` (default): the listed passwords, and anyone on the third try, so that bots which
      test a wrong password first, to spot honeypots, see a real refusal;
    - `any`: everyone.
+
+   Telnet negotiation the bot sends before typing is kept out of the user name even when it
+   arrives in pieces, and a user name made of another protocol's bytes never gets in.
 2. A BusyBox prompt (`shell.hostname`, `shell.busybox_version`). It gives believable answers to
    what these bots check:
    - `/bin/busybox ECCHI` answers `ECCHI: applet not found`;
    - `echo -e` with octal and hex escapes;
    - `cat /proc/cpuinfo` shows an ARMv7 board;
-   - `cat /bin/echo` gives the start of an ARM ELF binary;
+   - `cat /bin/echo` and `cat /proc/self/exe` give a whole ARM ELF header;
+   - `cat /proc/self/cmdline` and other `/proc` reads, with relative paths;
+   - `&&` and `||` behave as in a shell (`cat x || cat y` answers once);
+   - `wget` prints BusyBox's progress and "saved" (hidden by `2>/dev/null`, like the real
+     one), and the file then shows in `ls`; `touch`, `rm`, `ls`, `ping`, `printf`;
    - `uname`, `ps`, `free`, `enable`, `system`, `shell`, `sh`.
 3. **Nothing is executed and nothing is fetched.** `wget`, `curl`, `tftp` and `ftpget` only
    pretend. The addresses they name are recorded.
+4. After three lines of another protocol's bytes (an RPC or TLS probe sent to Telnet), the shell
+   hangs up (`ended: garbage`) instead of answering "not found" a hundred times.
 
 When the connection ends, one `session` record carries:
 - the logins tried;

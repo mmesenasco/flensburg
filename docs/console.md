@@ -98,6 +98,11 @@ keeps playing along:
 - **`cat /proc/self/cmdline`** and the other `/proc` reads a loader uses (relative paths are
   resolved against the current directory, so `cd /proc/; cat self/cmdline` works).
 - **`/bin/busybox <WORD>`** answers `<WORD>: applet not found`, as a real BusyBox does.
+- **`&&` and `||`** behave as in a shell: `cat /proc/self/exe || cat /proc/self/exe` answers
+  once, and `wget … -O .y && ls .y && echo __UP1__` reaches the marker the bot waits for.
+- **Logins split by telnet negotiation.** Bots that send `IAC` and `DONT ECHO` in separate
+  pieces used to leave `\xfe\x01` at the start of the user name, so right factory passwords
+  were refused; they now get in.
 - **Binaries written with `echo -ne`.** When a bot writes an ELF byte by byte (for devices with
   no `wget` or `tftp`), the console reconstructs the file and shows its size and **SHA-256**,
   with a VirusTotal link — even though nothing was downloaded and nothing is ever run. The hash

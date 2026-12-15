@@ -49,19 +49,36 @@ APPLETS = frozenset((
     "df", "dmesg", "echo", "env", "false", "free", "ftpget", "grep", "head", "hostname", "id",
     "ifconfig", "kill", "killall", "ln", "ls", "mkdir", "mount", "mv", "netstat", "nproc", "ps",
     "pwd", "reboot", "rm", "rmdir", "route", "sed", "sh", "sleep", "tail", "tar", "telnetd",
+    "ping", "printf", "nc", "xargs", "md5sum", "seq", "udhcpc", "iptables", "crontab",
     "test", "tftp", "top", "touch", "true", "uname", "uptime", "wc", "wget", "which",
 ))
 
 UNKNOWN_APPLET = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 URL = re.compile(r"(?i)\b(?:https?|ftp|tftp)://[^\s\"'<>;|`)]{3,200}")
 HOST_TOKEN = re.compile(r"(?<![\w.-])((?:\d{1,3}\.){3}\d{1,3})(?::\d{1,5})?\b")
-SPLIT = re.compile(r"\s*(?:;|&&|\|\||\||\n)\s*")
+SEPARATED = re.compile(r"\s*(;|&&|\|\||\||\n)\s*")
+SEPARATORS = frozenset({";", "&&", "||", "|", "\n"})
+STDERR_NULL = re.compile(r"2>\s*/dev/null|&>\s*/dev/null|>\s*/dev/null\s+2>&1")
+STDERR_APPLETS = frozenset({"wget", "tftp", "ftpget", "curl"})  # their progress is on stderr
+# What a failed command says (the shell has no real exit codes).
+FAILED = re.compile(rb"not found|can't open|No such file|Permission denied|can't create|"
+                    rb"Connection refused|bad address|Usage:")
 MAX_WRITTEN = 512 * 1024  # bytes kept of a file a bot writes byte by byte
 REDIRECT = re.compile(r"\s*(?:\d?>>?|<)\s*(?:&\d|\S+)")
 
 
 def strip_telnet(data: bytes) -> bytes:
     """Remove telnet commands (IAC sequences) from client data."""
+    return split_telnet(data)[0]
+
+
+def split_telnet(data: bytes) -> tuple[bytes, bytes]:
+    """Client data without telnet commands, and an unfinished command at the end, if any.
+
+    Many bots write a negotiation one piece at a time (``IAC``, then ``DONT ECHO``): a command
+    cut between two reads must wait for the rest, or its tail ends up in the user name
+    (``\xfe\x01root``) and a right password is refused.
+    """
     out = bytearray()
     i = 0
     while i < len(data):
@@ -71,19 +88,28 @@ def strip_telnet(data: bytes) -> bytes:
             i += 1
             continue
         if i + 1 >= len(data):
-            break
+            return bytes(out), data[i:]
         cmd = data[i + 1]
         if cmd == IAC:
             out.append(IAC)
             i += 2
         elif cmd in (DO, DONT, WILL, WONT):
+            if i + 2 >= len(data):
+                return bytes(out), data[i:]
             i += 3
         elif cmd == SB:
             end = data.find(bytes([IAC, SE]), i + 2)
-            i = len(data) if end < 0 else end + 2
+            if end < 0:
+                return bytes(out), data[i:] if len(data) - i < 512 else b""
+            i = end + 2
         else:
             i += 2
-    return bytes(out)
+    return bytes(out), b""
+
+
+# What is left at the start of a line when the IAC byte itself was lost: WILL/WONT/DO/DONT and
+# an option number.
+ORPHAN_NEGOTIATION = re.compile(r"\A(?:[\xfb-\xfe][\x00-\x2f])+")
 
 
 def unescape_echo(text: str) -> bytes:
@@ -127,6 +153,8 @@ class Session:
         self.downloads: list[str] = []
         self.echo_bytes = 0
         self.files: set[str] = set()
+        self.failed = False  # whether the last command failed (for && and ||)
+        self.last_name = ""
         self.written: dict[str, bytearray] = {}  # files built with echo -ne, for reconstruction
         self.elf: list[dict] = []  # ELF binaries written byte by byte, with their SHA-256
 
@@ -170,19 +198,42 @@ class Session:
             if at_ms is not None:
                 self.times_ms.append(at_ms)
         out = bytearray()
-        for part in SPLIT.split(line.strip()):
-            if part:
-                out += self.run(part)
+        # Like a real shell: "a && b" runs b only if a worked, "a || b" only if it failed.
+        # Bots rely on it ("cat /proc/self/exe || cat /bin/echo"), and a second answer where
+        # a device gives one is a tell.
+        ok, sep = True, ";"
+        for part in SEPARATED.split(line.strip()):
+            if part in SEPARATORS:
+                sep = part
+                continue
+            if not part:
+                continue
+            if (sep == "&&" and not ok) or (sep == "||" and ok):
+                continue
+            out += self.run(part)
+            ok = not self.failed
         if keep and at_ms is not None:
             self.replies.append(out[:REPLY_TEXT].decode("utf-8", "replace"))
         return bytes(out)
 
     def run(self, command: str) -> bytes:
+        """One simple command; ``self.failed`` tells whether it failed, for ``&&`` and ``||``."""
+        no_errors = bool(STDERR_NULL.search(command))
+        output = self._run(command)
+        self.failed = bool(FAILED.search(output))
+        # 2>/dev/null hides what goes to stderr: error messages, and all of wget's progress.
+        if no_errors and (self.failed or self.last_name in STDERR_APPLETS):
+            return b""
+        return output
+
+    def _run(self, command: str) -> bytes:
+        self.last_name = ""
         redirect = REDIRECT.search(command)
         target = None
         append = False
         if redirect:
-            m = re.search(r"(>>?)\s*(\S+)", command)
+            # Only stdout redirections take the output away; 2>/dev/null hides errors only.
+            m = re.search(r"(?<![0-9&])(>>?)\s*(\S+)", command)
             if m:
                 target, append = m.group(2), m.group(1) == ">>"
             command = REDIRECT.sub("", command)
@@ -200,6 +251,7 @@ class Session:
             if applet not in APPLETS and UNKNOWN_APPLET.match(applet):
                 return f"{applet}: applet not found\r\n".encode()
             argv, name = argv[1:], applet
+        self.last_name = name
         output = self._applet(name, argv, command)
         if target is not None:
             self.files.add(target)
@@ -250,10 +302,27 @@ class Session:
             return f"{self.cwd}\r\n".encode()
         if name in ("wget", "curl", "tftp", "ftpget", "tftpd"):
             self.note_download(command)
-            if name == "wget" and URL.search(command):
-                host = URL.search(command).group(0).split("/")[2]
-                return (f"Connecting to {host}\r\n"
-                        f"saving to '{argv[-1].rsplit('/', 1)[-1][:40]}'\r\n").encode()
+            url = URL.search(command)
+            # Where the file would land: wget -O x, tftp -l x / -r x, or the URL's file name.
+            out_file = None
+            for flag in ("-O", "-l", "-r"):
+                if flag in argv[:-1]:
+                    out_file = argv[argv.index(flag) + 1]
+                    break
+            if out_file is None and url:
+                out_file = url.group(0).rstrip("/").rsplit("/", 1)[-1] or "index.html"
+            if out_file and out_file not in ("-", "/dev/null"):
+                self.files.add(self._resolve(out_file))
+            if name == "wget" and url:
+                host = url.group(0).split("/")[2]
+                shown = (out_file or "index.html").rsplit("/", 1)[-1][:40]
+                # What BusyBox's wget prints: the bot sees a download that worked (nothing is
+                # fetched; the address is only recorded).
+                return (f"Connecting to {host} ({host.split(':')[0]}:"
+                        f"{host.split(':')[1] if ':' in host else 80})\r\n"
+                        f"saving to '{shown}'\r\n"
+                        f"{shown:<20} 100% |*******************************| 68240  0:00:00 ETA\r\n"
+                        f"'{shown}' saved\r\n").encode()
             return b""
         if name == "cat":
             raw_path = argv[1] if len(argv) > 1 else ""
@@ -290,8 +359,53 @@ class Session:
         if name == "ps":
             return PS.encode()
         if name == "ls":
-            return (b"bin   dev   etc   home  lib   mnt   proc  root  sbin  sys   tmp"
-                    b"   usr   var\r\n")
+            args = [a for a in argv[1:] if not a.startswith("-")]
+            if args:
+                out = bytearray()
+                for a in args:
+                    path = self._resolve(a)
+                    if path in self.files:
+                        out += a.encode("latin-1", "replace") + b"\r\n"
+                    elif path in DIRS:
+                        out += DIRS[path]
+                    else:
+                        out += f"ls: {a}: No such file or directory\r\n".encode()
+                return bytes(out)
+            if self.cwd in DIRS and self.cwd != "/tmp":  # noqa: S108 - the fake device's path
+                return DIRS[self.cwd]
+            here = sorted(p.rsplit("/", 1)[-1] for p in self.files
+                          if p.rsplit("/", 1)[0] == self.cwd.rstrip("/"))
+            return ("   ".join(here) + "\r\n").encode() if here else DIRS.get(self.cwd, b"")
+        if name == "touch":
+            for a in argv[1:]:
+                if not a.startswith("-"):
+                    self.files.add(self._resolve(a))
+            return b""
+        if name == "rm":
+            for a in argv[1:]:
+                self.files.discard(self._resolve(a))
+            return b""
+        if name == "printf":
+            text = " ".join(argv[1:2])
+            return unescape_echo(text.strip("'\""))
+        if name == "ping":
+            # The host is the last word that is not an option or an option's value.
+            words = argv[1:]
+            host = ""
+            i = 0
+            while i < len(words):
+                if words[i].startswith("-"):
+                    i += 2 if words[i] in ("-c", "-s", "-W", "-w", "-I", "-i") else 1
+                    continue
+                host = words[i]
+                i += 1
+            if not host:
+                return (f"BusyBox v{cfg.busybox_version} multi-call binary.\r\n\r\n"
+                        f"Usage: ping [OPTIONS] HOST\r\n").encode()
+            return (f"PING {host} ({host}): 56 data bytes\r\n"
+                    f"64 bytes from {host}: seq=0 ttl=52 time=38.412 ms\r\n\r\n"
+                    f"--- {host} ping statistics ---\r\n"
+                    f"1 packets transmitted, 1 packets received, 0% packet loss\r\n").encode()
         if name in ("id", "whoami"):
             return b"uid=0(root) gid=0(root)\r\n" if name == "id" else b"root\r\n"
         if name == "help":
@@ -307,6 +421,18 @@ class Session:
                 "Usage: busybox [function] [arguments]...\r\n\r\n").encode()
 
 
+# What ls shows in the usual places of a small DVR firmware.
+DIRS: dict[str, bytes] = {
+    "/": b"bin   dev   etc   home  lib   mnt   proc  root  sbin  sys   tmp   usr   var\r\n",
+    "/tmp": b"",  # noqa: S108 - the fake device's path
+    "/var": b"lock  log   run   tmp\r\n",
+    "/proc": b"1     2     3     412   cmdline  cpuinfo  meminfo  mounts  net  self  version\r\n",
+    "/bin": b"ash       busybox   cat       chmod     cp        echo      ls        mkdir\r\n"
+            b"mount     mv        ping      ps        rm        sh        sleep     wget\r\n",
+    "/dev": b"console  mtd0  mtd1  mtdblock0  null  ptmx  tty  urandom  watchdog  zero\r\n",
+    "/etc": b"group  hosts  init.d  inittab  passwd  profile  resolv.conf  shadow\r\n",
+}
+
 CPUINFO = ("processor\t: 0\r\nmodel name\t: ARMv7 Processor rev 5 (v7l)\r\nBogoMIPS\t: 1196.03\r\n"
            "Features\t: half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva idivt\r\n"
            "CPU implementer\t: 0x41\r\nCPU architecture: 7\r\nHardware\t: Generic DVR\r\n")
@@ -316,8 +442,13 @@ MOUNTS = ("rootfs / rootfs rw 0 0\r\n/dev/root / squashfs ro,relatime 0 0\r\n"
 PS = ("  PID USER       VSZ STAT COMMAND\r\n    1 root      1536 S    init\r\n"
       "  412 root      1540 S    telnetd\r\n  520 root     28392 S    /usr/bin/dvrapp\r\n")
 # The first bytes of a 32-bit little-endian ARM ELF executable.
-ELF_HEADER = (b"\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00"
-              b"\x01\x00\x00\x00")
+# A whole ELF32 header of a little-endian ARM executable, as ``cat /bin/busybox`` or
+# ``cat /proc/self/exe`` starts: loaders read e_machine (offset 18) and the flags (offset 36,
+# EABI5 hard-float here, matching the ARMv7 cpuinfo) to pick the binary to send.
+ELF_HEADER = (b"\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+              b"\x02\x00\x28\x00\x01\x00\x00\x00\x8c\x82\x00\x00\x34\x00\x00\x00"
+              b"\x5c\x2b\x0a\x00\x00\x04\x00\x05\x34\x00\x20\x00\x07\x00\x28\x00"
+              b"\x1a\x00\x19\x00")
 
 
 class Shells:
@@ -347,7 +478,7 @@ class Shells:
                     elif b == 13 and skip == len(pending):
                         state["after_cr"] = True
                     del pending[:skip]
-                    return line[:MAX_LINE].decode("latin-1")
+                    return ORPHAN_NEGOTIATION.sub("", line[:MAX_LINE].decode("latin-1"))
             remaining = min(deadline - time.monotonic(), self.cfg.idle_timeout_s)
             if remaining <= 0:
                 raise TimeoutError
@@ -357,7 +488,7 @@ class Shells:
             raw: bytearray = state["raw"]
             if len(raw) < self.cfg.max_input_bytes:
                 raw += chunk[: self.cfg.max_input_bytes - len(raw)]
-            clean = strip_telnet(chunk)
+            clean, state["iac"] = split_telnet(state.get("iac", b"") + chunk)
             if state.pop("after_cr", False) and clean[:1] in (b"\n", b"\x00"):
                 clean = clean[1:]
             pending += clean
@@ -406,10 +537,21 @@ class Shells:
                 state["raw"] = bytearray(state["pending"])  # keep only what happens in the shell
                 writer.write(session.banner() + session.prompt)
                 await writer.drain()
+                binary_lines = 0
                 while len(session.commands) < self.cfg.max_commands:
                     line = await self._readline(reader, state, deadline)
                     if line is None:
                         break
+                    # Another protocol's bytes sent to Telnet (an RPC or TLS probe) are not
+                    # someone typing: after a few lines of it, hang up instead of answering
+                    # "not found" a hundred times.
+                    if line and sum(1 for c in line if not c.isprintable()) * 3 > len(line):
+                        binary_lines += 1
+                        if binary_lines >= 3:
+                            ended = "garbage"
+                            break
+                    else:
+                        binary_lines = 0
                     if line.strip() in ("exit", "logout", "quit"):
                         break
                     if not line.strip():
@@ -437,6 +579,9 @@ class Shells:
                      time.monotonic() - started)
 
     def _accept(self, user: str, password: str, attempt: int) -> bool:
+        # Another protocol's bytes in place of a user name are a probe, not a visitor.
+        if not user or any(not c.isprintable() for c in user):
+            return False
         if self.cfg.login == "any":
             return True
         if (user, password) in self.accepted:

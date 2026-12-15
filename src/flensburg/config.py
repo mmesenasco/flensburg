@@ -203,6 +203,11 @@ DEFAULT_SHELL_LOGINS = [
     ("root", "realtek"), ("root", "00000000"), ("admin", "1111111"), ("admin", "1234"),
     ("admin", "12345"), ("admin", "54321"), ("admin", "123456"), ("admin", "7ujMko0admin"),
     ("admin", "pass"), ("admin", "meinsm"), ("tech", "tech"),
+    # Factory logins of ISP routers and DVRs that bots tried on the antenna (December 2026).
+    ("cuadmin", "cuadmin"), ("e8ehome", "e8ehome"), ("keomeo", "keomeo"),
+    ("root", "Fireitup"), ("root", "2010vesta"), ("root", "Admin"), ("support", "1234"),
+    ("guest", "123456"), ("admin", "v2mprt"), ("admin", "1234567890"), ("admin", "qwaszxpo"),
+    ("super", "PhrQjGzk"), ("telecomadmin", "admintelecom"), ("useradmin", "useradmin"),
 ]
 
 
