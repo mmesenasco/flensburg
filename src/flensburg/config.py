@@ -156,16 +156,39 @@ class PortsConfig(_Strict):
         return None
 
 
-class UdpConfig(_Strict):
-    """UDP is record-only: flensburg never answers a UDP packet."""
-
+class _DatagramConfig(_Strict):
     enabled: bool = False
+    # A flood (backscatter from a DDoS can be thousands of packets a second) must not fill the
+    # archive: beyond these limits packets are only counted.
+    max_per_s: int = Field(50, ge=1, le=10_000)
+    max_per_source_per_min: int = Field(20, ge=1, le=10_000)
+
+
+class UdpConfig(_DatagramConfig):
+    """UDP is record-only: flensburg never answers a UDP packet.
+
+    Replies to this host's own traffic (its DNS and NTP queries) are recognised from the
+    datagrams it sent and are not recorded.
+    """
+
+    #: Destination ports to record; empty means all of them.
     ports: list[int] = Field(default_factory=list)
+    #: Bytes of the payload kept (base64 in ``bytes_b64``).
+    payload_bytes: int = Field(256, ge=0, le=512)
 
     @field_validator("ports", mode="before")
     @classmethod
     def _ports(cls, v: Any) -> list[int]:
         return parse_port_spec(v) if v not in (None, []) else []
+
+
+class IcmpConfig(_DatagramConfig):
+    """ICMP and ICMPv6 addressed to this host, recorded and never answered by flensburg.
+
+    Errors (unreachable, time exceeded) quote the packet that caused them: when that packet
+    claims to come from this host but this host never sent it, someone used its address as a
+    forged source. Replies to this host's own traffic are not recorded.
+    """
 
 
 class TarpitConfig(_Strict):
@@ -369,6 +392,7 @@ class Config(_Strict):
     mode: Mode = Mode.BOTH
     ports: PortsConfig = Field(default_factory=PortsConfig)
     udp: UdpConfig = Field(default_factory=UdpConfig)
+    icmp: IcmpConfig = Field(default_factory=IcmpConfig)
     tarpit: TarpitConfig = Field(default_factory=TarpitConfig)
     listener: ListenerConfig = Field(default_factory=ListenerConfig)
     shell: ShellConfig = Field(default_factory=ShellConfig)

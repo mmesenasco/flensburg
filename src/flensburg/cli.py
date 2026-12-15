@@ -25,8 +25,9 @@ def _check_config(path: str) -> int:
     for label in sorted(by_kind):
         print(f"  {label:<20}{_fmt_ports(sorted(by_kind[label]))}")
     print("  other ports SYN only")
-    udp = _fmt_ports(cfg.udp.ports) if cfg.udp.enabled else "off"
+    udp = (_fmt_ports(cfg.udp.ports) or "all ports") if cfg.udp.enabled else "off"
     print(f"  udp         {udp}")
+    print(f"  icmp        {'recorded' if cfg.icmp.enabled else 'off'}")
     if cfg.feed.enabled:
         auth = []
         if cfg.feed.client_ca:
