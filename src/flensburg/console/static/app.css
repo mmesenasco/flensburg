@@ -489,3 +489,12 @@ pre.term { background: #050607; color: #d6f5d6; font-family: var(--mono); font-s
 .events tr.watched td:first-child { box-shadow: inset 3px 0 0 var(--listed); }
 .alert.watched b { color: var(--listed); }
 @media (prefers-reduced-motion: reduce) { .toast.critical { animation: none; } }
+/* --- arcs, night, legend --------------------------------------------------------------------- */
+canvas.arcs { position: absolute; inset: 0; z-index: 450; pointer-events: none; }
+.legend { flex-direction: column; align-items: flex-end; gap: 3px; }
+.legend .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.legend .arcs-row { gap: 4px 10px; max-width: 520px; }
+.legend .cat { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.legend .cat b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.legend .dash { width: 12px; height: 2px; border-radius: 1px; display: inline-block; }
+body.wall .ticker .totals { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; margin-bottom: 4px; }
