@@ -100,3 +100,32 @@ def test_endpoints(tmp_path):
             assert r.status == 400
     asyncio.run(run())
     json.dumps(Actors(corr).by_source(0, {}, 5, now=T))
+
+
+def test_actors_respect_filters():
+    from flensburg.console.actors import source_matches
+    from flensburg.console.filters import Filters
+    corr = world()
+    actors = Actors(corr)
+    # Only the botnet /24.
+    f = Filters.from_query({"src": "198.51.100.0/24", "w": "0"})
+    ips = {r["name"] for r in actors.by_source(0, {}, 20, now=T + 1000, filters=f)}
+    assert ips and all(ip.startswith("198.51.100.") for ip in ips)
+    # Research-only drops the botnet, keeps the scanner.
+    f = Filters.from_query({"rs": "only", "w": "0"})
+    rows = actors.by_source(0, {}, 20, now=T + 1000, filters=f)
+    assert [r["name"] for r in rows] == ["192.0.2.10"]
+    # Verdict filter.
+    f = Filters.from_query({"vd": "malicious", "w": "0"})
+    rows = actors.by_source(0, {}, 20, now=T + 1000, filters=f)
+    assert rows and all(r["verdict"] == "malicious" for r in rows)
+    # A country that matches nothing.
+    f = Filters.from_query({"cc": "JP", "w": "0"})
+    assert actors.by_source(0, {}, 20, now=T + 1000, filters=f) == []
+    # by_org honours it too.
+    f = Filters.from_query({"rs": "only", "w": "0"})
+    orgs = {r["name"] for r in actors.by_org(0, {}, now=T + 1000, filters=f)}
+    assert orgs == {"censys (research scanner)"}
+    # The helper directly.
+    assert source_matches(Filters.from_query({"minn": "100"}), corr.sources["192.0.2.10"])
+    assert not source_matches(Filters.from_query({"minn": "100"}), corr.sources["203.0.113.5"])

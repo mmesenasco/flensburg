@@ -451,20 +451,27 @@ class ConsoleWeb:
             raise web.HTTPBadRequest(text="by is ip, org or campaign")
         window = self._window(request)
         limit = self._int(request, "limit", 50, 1, 200)
+        try:
+            filters = Filters.from_query(request.query)
+        except FilterError as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
         actors = Actors(corr)
-        cutoff = time.time() - window if window else 0.0
-        alive = [s.ip for s in corr.sources.values() if s.last >= cutoff]
+        kept = {s.ip for s in actors._alive(window, filters=filters)}
         # Days seen matter for single addresses; groups use their busiest members' days.
-        days = await self._days(alive[:20_000])
+        days = await self._days(list(kept)[:20_000])
         if by == "ip":
-            rows = actors.by_source(window, days, limit)
+            rows = actors.by_source(window, days, limit, filters=filters)
         elif by == "org":
-            rows = actors.by_org(window, days, limit)
+            rows = actors.by_org(window, days, limit, filters=filters)
         else:
+            # Campaigns are built from all sources, then kept if any member passes the filters.
             memberships = actors.campaign_input(window)
             groups = await asyncio.to_thread(Analysis.group_campaigns, memberships, 2, 60, 2000)
+            if kept != {s.ip for s in actors._alive(window)}:
+                groups = [g for g in groups if any(ip in kept for ip in g["members"])]
             rows = actors.by_campaign(groups, days, limit)
         return web.json_response({"by": by, "rows": rows,
+                                  "filtered": bool(request.query.keys() - {"by", "w", "limit"}),
                                   "memory": self.memory is not None})
 
     async def actor_dossier(self, request: web.Request) -> web.Response:
