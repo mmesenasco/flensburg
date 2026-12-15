@@ -403,7 +403,7 @@ profile lists each CVE with the date CISA added it. Switch it off with `intel.ke
 
 **Logins.** Decoys and listeners see the usernames and passwords scanners try: dictionaries
 of default passwords, almost never anyone's real account. An antenna keeps them only with
-`capture_credentials: true` (under `listener` and under `opencanary`); otherwise they are
+`capture_credentials: true` (under `listener`, `opencanary` and `shell`); otherwise they are
 replaced by `[redacted]` before they leave the sensor and the console shows *(not recorded)*.
 The console reads them from decoy logs (SSH, Telnet, FTP, HTTP, MySQL and the other OpenCanary
 modules), HTTP Basic authentication, Redis `AUTH` and FTP `USER`/`PASS`. *Investigate → Logins* in the top
