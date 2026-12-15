@@ -419,10 +419,14 @@ class LongMemory:
             before = series[:-1]
             base = statistics.median(before) if before else None
             now_n = series[-1]
-            spike = (base is not None and len(before) >= 3 and now_n >= min_sources
-                     and now_n >= factor * max(1.0, base))
+            # A tag never seen on the days before is new (often a new feature of the console,
+            # or a scanner that just got a name), not a surge: it is shown as such and does not
+            # raise an alert.
+            new = bool(before) and not any(before)
+            spike = (not new and base is not None and len(before) >= 3
+                     and now_n >= min_sources and now_n >= factor * max(1.0, base))
             out.append({"tag": tag, "series": series, "today": now_n, "baseline": base,
-                        "spike": spike})
+                        "spike": spike, "new": new})
         out.sort(key=lambda r: (not r["spike"], -r["today"]))
         return out
 

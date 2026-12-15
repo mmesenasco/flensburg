@@ -319,6 +319,7 @@
     <button role="tab" data-ptab="network" aria-selected="false">Network</button>
     <button role="tab" data-ptab="intel" aria-selected="false">Look it up</button>
     <button role="tab" data-ptab="notes" aria-selected="false">Notes <span class="n" id="ptab-n-notes"></span></button>
+    <button role="tab" data-ptab="prompt" aria-selected="false" title="The record and its source as JSON, ready to paste into an AI assistant">AI prompt</button>
   </nav>
 
   <div class="ptab" id="ptab-overview">
@@ -384,6 +385,13 @@
       <h3>What the protocol says</h3>
       <ol id="profile-dx" class="dissect"></ol>
     </div>
+    <div id="profile-decoys-box" hidden>
+      <h3>What it did on the decoys</h3>
+      <div class="table-wrap"><table class="decoys">
+        <thead><tr><th>Decoy</th><th>Port</th><th>Details</th><th></th></tr></thead>
+        <tbody id="profile-decoys"></tbody>
+      </table></div>
+    </div>
     <h3>What it sent</h3>
     <ol id="profile-payloads" class="samples"></ol>
   </div>
@@ -420,6 +428,32 @@
       <h3>Shodan InternetDB</h3><dl id="lookup-kv" class="kv"></dl>
       <p class="hint" id="lookup-note"></p>
     </section>
+  </div>
+
+  <div class="ptab" id="ptab-prompt" hidden>
+    <p class="hint">The record you clicked and what the console knows about its source, as one JSON
+      to paste into an AI assistant. Nothing is sent from here: you choose where it goes.</p>
+    <div class="prompt-opts">
+      <label>Ask for <select id="prompt-goal">
+        <option value="explain">an explanation of this record</option>
+        <option value="actor">an assessment of the source</option>
+        <option value="defend">defences and detection rules</option>
+        <option value="iocs">indicators to share</option>
+      </select></label>
+      <label><input type="checkbox" id="prompt-records" checked> its last records (up to 25)</label>
+      <label><input type="checkbox" id="prompt-passwords" checked> passwords it tried</label>
+      <label><input type="checkbox" id="prompt-antenna" checked> hide antenna names</label>
+      <label>Answer in <select id="prompt-lang">
+        <option value="">the language of my question</option>
+        <option value="English">English</option>
+        <option value="Italian">Italian</option>
+        <option value="German">German</option>
+        <option value="French">French</option>
+        <option value="Spanish">Spanish</option>
+      </select></label>
+    </div>
+    <textarea id="prompt-body" class="prompt-body" rows="18" readonly spellcheck="false"></textarea>
+    <p><button id="prompt-copy" class="btn" type="button">Copy</button> <span class="hint" id="prompt-size"></span></p>
   </div>
 
   <div class="ptab" id="ptab-notes" hidden>

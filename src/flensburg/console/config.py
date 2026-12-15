@@ -247,13 +247,16 @@ class AlertConfig(_Strict):
     # With IPsum and the other big lists most scanners are listed, so an alert for each would
     # drown everything else: only those whose record reaches this interest level (0 = all) get
     # one, and the others are counted in one alert an hour.
-    new_listed_min_level: int = Field(2, ge=0, le=3)
+    new_listed_min_level: int = Field(3, ge=0, le=3)
     listed_digest: bool = True
     # A destination port with ``spike_factor`` times its usual 5-minute volume (and at least
     # ``spike_min`` records).
     port_spike: bool = True
     spike_factor: float = Field(5.0, ge=1.5, le=100)
     spike_min: int = Field(50, ge=5, le=1_000_000)
+    # A spike made by one source (or only by research scanners) for at least this share of
+    # its records is one actor's sweep, not a trend: no alert. 1.0 alerts on all of them.
+    spike_one_source_share: float = Field(0.8, ge=0.5, le=1.0)
     # Data (a listener payload or a decoy) on a port that never had any before.
     new_data_port: bool = True
     # No alerts during the first minutes, while the console learns what is normal.

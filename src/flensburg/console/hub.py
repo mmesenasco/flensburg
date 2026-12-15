@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import re
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from .passwords import targeted
 from .scanners import ResearchScanners
 from .store import Store
 from .tags import event_tags
+from .vnc import VncCracker
 
 # Records that belong to a connection (a SYN only knocks).
 CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
@@ -43,6 +45,30 @@ CONNECTION_S = 600
 MAX_CONNECTIONS = 50_000
 
 QUEUE_MAX = 20_000
+
+
+# OpenCanary's log types (opencanary/logger.py), by number.
+LOGTYPES = {
+    1000: "boot", 1001: "message", 1002: "debug", 1003: "error", 1004: "ping",
+    1005: "config saved", 1006: "example", 2000: "login attempt", 2001: "auth started",
+    3000: "GET", 3001: "login attempt", 3002: "unknown method", 3003: "redirect",
+    4000: "connection", 4001: "client version", 4002: "login attempt", 5000: "file open",
+    5001: "SYN", 5002: "nmap OS scan", 5003: "nmap NULL scan", 5004: "nmap XMAS scan",
+    5005: "nmap FIN scan", 6001: "login attempt", 6002: "connection", 7001: "login attempt",
+    8001: "login attempt", 9001: "SQL login attempt", 9002: "Windows login attempt",
+    9003: "connection", 10001: "request", 11001: "monlist", 12001: "login attempt",
+    13001: "command", 14001: "connection", 15001: "request", 16001: "clone request",
+    17001: "command", 18001: "connection", 18002: "keep-alive connection",
+    18003: "keep-alive secret", 18004: "keep-alive data", 18005: "data",
+    19001: "query response", 20001: "login attempt",
+}
+
+
+def logtype_name(code: Any) -> str:
+    try:
+        return LOGTYPES.get(int(code), str(code))
+    except (TypeError, ValueError):
+        return str(code or "")
 
 
 def short_detail(rec: dict[str, Any]) -> str:
@@ -54,7 +80,7 @@ def short_detail(rec: dict[str, Any]) -> str:
         extra = d.get("path") or d.get("sni") or d.get("banner") or d.get("request") or ""
         return f"{proto} {extra}".strip()[:120]
     if kind == "decoy":
-        return f"{d.get('module', '')} {d.get('logtype', '')}".strip()[:120]
+        return f"{d.get('module', '')} {logtype_name(d.get('logtype'))}".strip()[:120]
     if kind == "session":
         cmds = d.get("commands") or []
         state = "shell" if d.get("logged_in") else "login refused"
@@ -88,6 +114,21 @@ def category(e: dict[str, Any]) -> str:
     if e.get("rs"):
         return "research"
     return "scan"
+
+
+# Groups of the research-scanner collection that name no organisation: the network's owner
+# says more ("modat" rather than "scanners").
+GENERIC_SCANNER_GROUPS = frozenset({"scanners", "misc", "other", "others", "unknown",
+                                    "generic", "unsorted"})
+ORG_SUFFIX = re.compile(r"[^a-z0-9]+")
+
+
+def scanner_name(group: str, geo: dict[str, Any] | None) -> str:
+    if group.lower() not in GENERIC_SCANNER_GROUPS:
+        return group
+    org = str((geo or {}).get("org") or "")
+    words = [w for w in ORG_SUFFIX.split(org.lower()) if w]
+    return words[0] if words else "unnamed scanner"
 
 
 def epoch(ts: Any, default: float) -> float:
@@ -131,6 +172,8 @@ class Hub:
         self.today_day = -1
         self.today: dict[str, int] = dict.fromkeys(CATEGORIES, 0)  # records per category, UTC day
         self.connections: OrderedDict[tuple, float] = OrderedDict()
+        self.vnc = VncCracker()
+        self.vnc_tries: dict[tuple[str, int], int] = {}
         self.practice: Any = None  # set by the app
         self.watchlist: Any = None  # watch.Watchlist, set by the app
         self.on_critical: Any = None  # called with each critical alert (webhooks)
@@ -223,6 +266,11 @@ class Hub:
             if sigs:
                 event["ex"] = [sig.id for sig in sigs]
             creds = credentials(event["k"], event["d"])
+            if creds and event["k"] == "decoy" and event["d"].get("module") == "vnc":
+                self._vnc_password(event, creds)
+            for _service, _user, password in creds:
+                if _service != "vnc":
+                    self.vnc.learn(password)
             dx = dissect(event["d"], event.get("dp")) if event["k"] == "payload" else None
             if dx:
                 user = dx.pop("user", None)
@@ -260,7 +308,7 @@ class Hub:
         if self.research is not None:
             org = self.research.match(ip)
             if org:
-                event["rs"] = org
+                event["rs"] = scanner_name(org, geo)
         if self.cloud is not None:
             cloud = self.cloud.match(ip)
             if cloud:
@@ -328,6 +376,31 @@ class Hub:
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])
+
+    VNC_TRIES_PER_HOUR = 30
+
+    def _vnc_password(self, event: dict[str, Any], creds: list) -> None:
+        """Recover a VNC password from the challenge and the response, if a bot used it
+        elsewhere or it is a usual one; a few tries per source an hour keep it cheap."""
+        if creds[0][2] is not None:
+            return
+        logdata = {str(k).upper(): v for k, v in (event["d"].get("logdata") or {}).items()}
+        challenge = logdata.get("VNC SERVER CHALLENGE")
+        response = logdata.get("VNC CLIENT RESPONSE")
+        if not isinstance(challenge, str) or not isinstance(response, str):
+            return
+        hour = int(event["t"] // 3600)
+        key = (event["ip"], hour)
+        tries = self.vnc_tries.get(key, 0)
+        if tries >= self.VNC_TRIES_PER_HOUR:
+            return
+        self.vnc_tries[key] = tries + 1
+        if len(self.vnc_tries) > 20_000:
+            self.vnc_tries = {k: v for k, v in self.vnc_tries.items() if k[1] >= hour - 1}
+        found = self.vnc.crack(challenge, response)
+        if found is not None:
+            creds[0][2] = found
+            event.setdefault("vp", 1)  # the password was recovered, not logged
 
     def _repeat(self, event: dict[str, Any]) -> bool:
         """Whether an earlier record already stood for this connection (same antenna, source

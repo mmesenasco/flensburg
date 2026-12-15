@@ -158,7 +158,7 @@ def test_enrich_and_buffer(tmp_path):
 
 def test_short_detail():
     assert short_detail({"kind": "decoy", "detail": {"module": "ssh", "logtype": 4002}}) \
-        == "ssh 4002"
+        == "ssh login attempt"
     assert short_detail({"kind": "tarpit_exit", "detail": {"style": "ssh", "duration_s": 12}}) \
         == "ssh 12s"
     assert short_detail({"kind": "summary", "detail": {"counts": {"syn": 3, "payload": 1}}}) \
