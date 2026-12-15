@@ -394,7 +394,8 @@
 
   function upsertSource(e, weight, now, windowMs) {
     const g = e.g;
-    if (!g || g.lat === undefined) return;
+    if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lon)) return;
+    if (g.lat === 0 && g.lon === 0) return;  // "null island": a missing geolocation
     let s = sources.get(e.ip);
     if (!s) {
       s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null, antennas: new Set() };
@@ -483,10 +484,19 @@
   }
   sizeArcs();
   map.on("resize", sizeArcs);
+  // When the map pans or zooms the arc canvas is not transformed with it, so clear it; if arcs
+  // are in flight, restart the loop to redraw them at the new positions. Without this a frame
+  // drawn just before a move stays on screen as detached dots.
+  map.on("move zoom viewreset zoomend moveend", () => {
+    arcCtx.clearRect(0, 0, arcCanvas.width, arcCanvas.height);
+    if (arcs.length && !arcFrame) arcFrame = requestAnimationFrame(drawArcs);
+  });
 
   function flash(e) {
     const a = state.antennas.find((x) => x.name === e.a);
-    if (!a || a.lat === null || a.lat === undefined || !e.g || e.g.lat === undefined) return;
+    if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lon) || !e.g) return;
+    if (!Number.isFinite(e.g.lat) || !Number.isFinite(e.g.lon)) return;
+    if (e.g.lat === 0 && e.g.lon === 0) return;  // "null island": a missing geolocation
     const ct = e.ct || (e.i ? "probe" : e.rs ? "research" : "scan");
     if (arcs.length >= MAX_ARCS) {
       // Under a flood, keep what stands out: drop the oldest plain scan, else skip this one.
@@ -510,7 +520,16 @@
   }
 
   function drawArcs(now) {
+    arcFrame = null;
     arcCtx.clearRect(0, 0, arcCanvas.width, arcCanvas.height);
+    try {
+      drawArcsBody(now);
+    } finally {
+      if (arcs.length && !arcFrame) arcFrame = requestAnimationFrame(drawArcs);
+    }
+  }
+
+  function drawArcsBody(now) {
     for (let i = arcs.length - 1; i >= 0; i--) {
       const arc = arcs[i];
       const age = now - arc.start;
@@ -565,7 +584,6 @@
       }
     }
     arcCtx.globalAlpha = 1;
-    arcFrame = arcs.length ? requestAnimationFrame(drawArcs) : null;
   }
 
   /* --------------------------------------------------------- day and night */
