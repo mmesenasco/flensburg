@@ -476,6 +476,9 @@ pre.term { background: #050607; color: #d6f5d6; font-family: var(--mono); font-s
 #open-practice .badge { margin-left: 2px; }
 @media (max-width: 900px) { .pr-cases { grid-template-columns: 1fr; } }
 .logbook .facts li { border: 0; padding: 2px 0; }
+.elf { font-size: 12px; color: var(--text-2); margin: 4px 0; }
+.elf b { color: var(--unlisted); }
+.elf code { font-family: var(--mono); font-size: 11px; }
 /* --- watchlist and critical alerts -------------------------------------------------------- */
 .watch-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
 .watch-form input { background: var(--bg); border: 1px solid var(--line-2); color: var(--text); padding: 4px 6px; font-family: var(--mono); }

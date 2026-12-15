@@ -69,6 +69,31 @@ four level 2, five or more level 3. The levels are a reading aid, not a verdict.
 - The **Highlights** tab lists only the records at or above a chosen level, newest first, each
   with a sentence of reasons. Click one to open the source.
 
+## Malware families
+
+Some remote-access trojans have a protocol distinctive enough to name from the first packet,
+without contacting anything:
+
+- **Gh0st RAT** and its variants: a 5-byte variant tag, the lengths, then a zlib stream. The tag
+  is kept as the variant's signature and the body is decompressed (a short piece) to read the
+  login.
+- **njRAT / Bladabindi:** fields joined by `ll|'|'|`, several base64-encoded.
+
+A match is a `family:` tag with the evidence, like the families read from shell commands.
+
+## Shell: harder to tell from a real device
+
+The make-believe shell answers the checks a careful bot runs before it downloads anything, so it
+keeps playing along:
+
+- **`cat /proc/self/cmdline`** and the other `/proc` reads a loader uses (relative paths are
+  resolved against the current directory, so `cd /proc/; cat self/cmdline` works).
+- **`/bin/busybox <WORD>`** answers `<WORD>: applet not found`, as a real BusyBox does.
+- **Binaries written with `echo -ne`.** When a bot writes an ELF byte by byte (for devices with
+  no `wget` or `tftp`), the console reconstructs the file and shows its size and **SHA-256**,
+  with a VirusTotal link — even though nothing was downloaded and nothing is ever run. The hash
+  is in the `session` record (`elf`).
+
 ## Client fingerprints
 
 Besides the payload dissection, the console keeps what a client reveals about the tool behind
