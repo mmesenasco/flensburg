@@ -152,6 +152,7 @@ class Console:
             "geo": {"ready": self.geo.ready, "database": self.geo.database,
                     "attribution": self.geo.attribution},
             "gaps": self.hub.gaps,
+            "today": self.hub.today if self.hub.today_day == int(time.time() // 86400) else {},
             "research": self.research.status(),
             "correlation": self.correlator.status(),
             "kev": self.kev.status(),

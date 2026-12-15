@@ -353,8 +353,13 @@
   const map = L.map("map", { preferCanvas: true, worldCopyJump: true, zoomControl: true,
                              minZoom: 1, maxZoom: 9, attributionControl: true }).setView([25, 10], 2);
   map.attributionControl.setPrefix(false);
+  // Land at the bottom, the night side over it, then sources, arcs and the antennas.
+  map.createPane("land");
+  map.getPane("land").style.zIndex = 200;
+  map.createPane("night");
+  map.getPane("night").style.zIndex = 250;
+  map.getPane("night").style.pointerEvents = "none";
   const sourceLayer = L.layerGroup().addTo(map);
-  const flashLayer = L.layerGroup().addTo(map);
   const antennaLayer = L.layerGroup().addTo(map);
   const sources = new Map();  // ip -> {marker, n, last, listed, g, rs, antennas}
   let geoAttribution = null;
@@ -372,9 +377,9 @@
       if (g.type === "Polygon") g.coordinates = g.coordinates.map(unwrap);
       if (g.type === "MultiPolygon") g.coordinates = g.coordinates.map((poly) => poly.map(unwrap));
     }
-    L.geoJSON(land, { interactive: false,
+    L.geoJSON(land, { interactive: false, pane: "land", renderer: L.canvas({ pane: "land" }),
       style: { color: COLORS.border, weight: 0.7, fillColor: COLORS.land, fillOpacity: 1 } })
-      .addTo(map).bringToBack();
+      .addTo(map);
   }).catch(() => {});
   map.attributionControl.addAttribution("Borders: Natural Earth");
 
@@ -440,14 +445,172 @@
     }
   }
 
+  /* ---------------------------------------------------- arcs to the antenna */
+
+  // Every record travels from its source to the antenna that heard it, as a curved arc with a
+  // bright head and a fading tail, coloured by what the record is. The antenna rings when it
+  // arrives. Drawn on one canvas over the map, redrawn every frame from the map's projection.
+  const CATEGORY_COLORS = { exploit: "#e5484d", shell: "#c084fc", login: "#f08c3a",
+    probe: "#5aa9e6", tarpit: "#3cc6b0", research: "#8b98a6", scan: "#f2c14e" };
+  const CATEGORY_NAMES = { exploit: "exploit or malware", shell: "shell commands", login: "logins",
+    probe: "probes and data", tarpit: "tarpit", research: "research scanners", scan: "scans" };
+  const ARC_MS = 1400, RING_MS = 700, MAX_ARCS = 150;
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const arcCanvas = document.createElement("canvas");
+  arcCanvas.className = "arcs";
+  map.getContainer().append(arcCanvas);
+  const arcCtx = arcCanvas.getContext("2d");
+  const arcs = [];
+  let arcFrame = null;
+
+  function sizeArcs() {
+    const box = map.getContainer();
+    const dpr = window.devicePixelRatio || 1;
+    arcCanvas.width = box.clientWidth * dpr;
+    arcCanvas.height = box.clientHeight * dpr;
+    arcCanvas.style.width = box.clientWidth + "px";
+    arcCanvas.style.height = box.clientHeight + "px";
+    arcCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  sizeArcs();
+  map.on("resize", sizeArcs);
+
   function flash(e) {
     const a = state.antennas.find((x) => x.name === e.a);
-    if (!a || a.lat === null || !e.g || e.g.lat === undefined) return;
-    if (flashLayer.getLayers().length > 40) return;
-    const line = L.polyline([[e.g.lat, e.g.lon], [a.lat, a.lon]], { interactive: false,
-      color: e.i ? COLORS.listed : e.rs ? COLORS.research : COLORS.unlisted, weight: 1, opacity: 0.7 });
-    flashLayer.addLayer(line);
-    setTimeout(() => flashLayer.removeLayer(line), 1200);
+    if (!a || a.lat === null || a.lat === undefined || !e.g || e.g.lat === undefined) return;
+    const ct = e.ct || (e.i ? "probe" : e.rs ? "research" : "scan");
+    if (arcs.length >= MAX_ARCS) {
+      // Under a flood, keep what stands out: drop the oldest plain scan, else skip this one.
+      if (ct === "scan" || ct === "research") return;
+      const i = arcs.findIndex((x) => x.ct === "scan" || x.ct === "research");
+      if (i < 0) return;
+      arcs.splice(i, 1);
+    }
+    // The short way round: a source across the date line goes the other way.
+    let lon = e.g.lon;
+    if (lon - a.lon > 180) lon -= 360;
+    if (a.lon - lon > 180) lon += 360;
+    arcs.push({ from: [e.g.lat, lon], to: [a.lat, a.lon], ct, start: performance.now(),
+      strong: (e.iv || 0) >= 2 || !!e.wl });
+    if (!arcFrame) arcFrame = requestAnimationFrame(drawArcs);
+  }
+
+  function arcPoint(p0, c, p1, t) {
+    const u = 1 - t;
+    return [u * u * p0.x + 2 * u * t * c.x + t * t * p1.x, u * u * p0.y + 2 * u * t * c.y + t * t * p1.y];
+  }
+
+  function drawArcs(now) {
+    arcCtx.clearRect(0, 0, arcCanvas.width, arcCanvas.height);
+    for (let i = arcs.length - 1; i >= 0; i--) {
+      const arc = arcs[i];
+      const age = now - arc.start;
+      if (age > ARC_MS + RING_MS) { arcs.splice(i, 1); continue; }
+      const p0 = map.latLngToContainerPoint(arc.from);
+      const p1 = map.latLngToContainerPoint(arc.to);
+      const dx = p1.x - p0.x, dy = p1.y - p0.y;
+      const dist = Math.hypot(dx, dy);
+      // Bend the arc upwards by a quarter of its length.
+      const c = { x: (p0.x + p1.x) / 2 + dy * 0.25 * (dx > 0 ? 1 : -1), y: (p0.y + p1.y) / 2 - Math.abs(dx) * 0.25 };
+      const color = CATEGORY_COLORS[arc.ct] || CATEGORY_COLORS.scan;
+      const head = Math.min(1, age / ARC_MS);
+      if (reducedMotion) {
+        arcCtx.globalAlpha = 0.5 * (1 - age / (ARC_MS + RING_MS));
+        arcCtx.strokeStyle = color;
+        arcCtx.lineWidth = 1;
+        arcCtx.beginPath();
+        arcCtx.moveTo(p0.x, p0.y);
+        arcCtx.quadraticCurveTo(c.x, c.y, p1.x, p1.y);
+        arcCtx.stroke();
+        continue;
+      }
+      if (head < 1 && dist > 2) {
+        const tail = Math.max(0, head - 0.3);
+        const steps = 14;
+        for (let k = 0; k < steps; k++) {
+          const t0 = tail + (head - tail) * (k / steps), t1 = tail + (head - tail) * ((k + 1) / steps);
+          const [x0, y0] = arcPoint(p0, c, p1, t0), [x1, y1] = arcPoint(p0, c, p1, t1);
+          arcCtx.globalAlpha = 0.15 + 0.85 * ((k + 1) / steps);
+          arcCtx.strokeStyle = color;
+          arcCtx.lineWidth = (arc.strong ? 2.2 : 1.3) * ((k + 1) / steps) + 0.3;
+          arcCtx.beginPath();
+          arcCtx.moveTo(x0, y0);
+          arcCtx.lineTo(x1, y1);
+          arcCtx.stroke();
+        }
+        const [hx, hy] = arcPoint(p0, c, p1, head);
+        arcCtx.globalAlpha = 1;
+        arcCtx.fillStyle = color;
+        arcCtx.beginPath();
+        arcCtx.arc(hx, hy, arc.strong ? 2.6 : 1.8, 0, Math.PI * 2);
+        arcCtx.fill();
+      } else {
+        // Arrived: a ring spreads around the antenna.
+        const r = (age - ARC_MS) / RING_MS;
+        arcCtx.globalAlpha = Math.max(0, 0.8 * (1 - r));
+        arcCtx.strokeStyle = color;
+        arcCtx.lineWidth = arc.strong ? 2 : 1.2;
+        arcCtx.beginPath();
+        arcCtx.arc(p1.x, p1.y, 6 + r * (arc.strong ? 22 : 12), 0, Math.PI * 2);
+        arcCtx.stroke();
+      }
+    }
+    arcCtx.globalAlpha = 1;
+    arcFrame = arcs.length ? requestAnimationFrame(drawArcs) : null;
+  }
+
+  /* --------------------------------------------------------- day and night */
+
+  // The night side of the Earth, from the Sun's position (accurate to a fraction of a degree,
+  // plenty for a map). Redrawn every five minutes.
+  const nightLayer = L.layerGroup().addTo(map);
+
+  function sunPosition(date) {
+    const d = (date.getTime() / 86400000) - 10957.5;  // days since J2000.0
+    const g = (357.529 + 0.98560028 * d) * Math.PI / 180;
+    const q = 280.459 + 0.98564736 * d;
+    const lambda = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * Math.PI / 180;
+    const eps = (23.439 - 0.00000036 * d) * Math.PI / 180;
+    const dec = Math.asin(Math.sin(eps) * Math.sin(lambda));
+    const ra = Math.atan2(Math.cos(eps) * Math.sin(lambda), Math.cos(lambda));
+    const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+    let lon = (ra * 180 / Math.PI) - gmst * 15;
+    lon = ((lon + 540) % 360) - 180;
+    return { lat: dec * 180 / Math.PI, lon };
+  }
+
+  function drawNight() {
+    nightLayer.clearLayers();
+    const sun = sunPosition(new Date());
+    const dec = sun.lat * Math.PI / 180;
+    const ring = [];
+    for (let lon = -540; lon <= 540; lon += 2) {
+      const ha = (lon - sun.lon) * Math.PI / 180;
+      const lat = Math.atan(-Math.cos(ha) / Math.tan(dec || 1e-6)) * 180 / Math.PI;
+      ring.push([lat, lon]);
+    }
+    const pole = dec > 0 ? -90 : 90;
+    ring.push([pole, 540], [pole, -540]);
+    L.polygon(ring, { interactive: false, stroke: false, fillColor: "#000", fillOpacity: 0.38,
+      pane: "night", renderer: nightRenderer }).addTo(nightLayer);
+  }
+  const nightRenderer = L.canvas({ pane: "night" });
+  drawNight();
+  setInterval(drawNight, 300000);
+
+  function renderLegend() {
+    const today = (state.status && state.status.today) || {};
+    const box = $("legend-arcs");
+    box.replaceChildren(...Object.keys(CATEGORY_COLORS).map((ct) => {
+      const item = document.createElement("span");
+      item.className = "cat";
+      item.title = `${CATEGORY_NAMES[ct]}: ${(today[ct] || 0).toLocaleString()} records today (UTC)`;
+      const sw = document.createElement("span");
+      sw.className = "dash";
+      sw.style.background = CATEGORY_COLORS[ct];
+      item.append(sw, `${CATEGORY_NAMES[ct]} `, Object.assign(document.createElement("b"), { textContent: (today[ct] || 0).toLocaleString() }));
+      return item;
+    }));
   }
 
   function drawAntennas() {
@@ -3425,7 +3588,17 @@
     if (!document.body.classList.contains("wall")) return;
     const box = $("ticker");
     const last = matching.slice(-8).reverse();
-    box.replaceChildren(...last.map((e) => {
+    const today = (state.status && state.status.today) || {};
+    const totals = document.createElement("div");
+    totals.className = "totals";
+    for (const ct of Object.keys(CATEGORY_COLORS)) {
+      if (!today[ct]) continue;
+      const s = document.createElement("span");
+      s.style.color = CATEGORY_COLORS[ct];
+      s.textContent = `${CATEGORY_NAMES[ct]} ${today[ct].toLocaleString()}`;
+      totals.append(s);
+    }
+    box.replaceChildren(totals, ...last.map((e) => {
       const div = document.createElement("div");
       const ports = eventPorts(e);
       const where = e.g ? e.g.cc || "" : "";
@@ -3783,6 +3956,7 @@
       const st = await (await fetch("/api/status")).json();
       state.status = st;
       for (const a of st.antennas) knowAntenna(a.name, a.lat, a.lon);
+      renderLegend();
       if (!state.filters) { loadFromHash(); state.filters = readFilters(); }
       for (const f of st.ioc) addCheck($("f-iocfeeds"), f.name, false);
       drawAntennas();

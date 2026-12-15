@@ -16,8 +16,17 @@ antenna (VPS or DMZ) ── /v1/stream ──► console ── browser
 - **Map.** One point per source address, placed with a geolocation database. Red: the address
   is in at least one IoC list. Yellow: it is not. Grey: a known research scanner (Censys,
   Shodan, Shadowserver…) that no list names. Points grow with the number of events and fade as
-  they get older. When an antenna's position is set, each new event draws a short line from the
-  source to the antenna. Click a point to show only that source.
+  they get older. Click a point to show only that source.
+- **Arcs.** When an antenna's position is known, each new record travels from its source to the
+  antenna as a curved arc with a bright head and a fading tail, and the antenna rings when it
+  arrives. The colour says what the record is: exploit or malware (red), shell commands
+  (purple), logins (orange), probes and data (blue), tarpit (teal), research scanners (grey),
+  scans (yellow). Records at interest level 2 or more, and watched sources, draw thicker arcs.
+  Under a flood, plain scans give way to the rest. The legend in the corner counts the records
+  of each kind today (UTC), and so does the ticker of the wall display. With *reduce motion* set
+  in the system, arcs are drawn still and fade.
+- **Day and night.** The night side of the Earth is shaded, updated every five minutes: scans
+  that follow office hours or a botnet that wakes at night show up against it.
 - **Spectrum and waterfall.** Destination ports across, time downwards (one row every 2 seconds).
   Low ports get more room: 0–1023 take 45% of the width, 1024–9999 30%, the rest 25%. Click to
   filter on the ports around the pointer.

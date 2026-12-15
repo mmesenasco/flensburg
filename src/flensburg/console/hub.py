@@ -68,6 +68,28 @@ def short_detail(rec: dict[str, Any]) -> str:
     return ""
 
 
+# What a record is, in one word, for the map's arcs and the day's totals (most telling first).
+CATEGORIES = ("exploit", "shell", "login", "probe", "tarpit", "research", "scan")
+
+
+def category(e: dict[str, Any]) -> str:
+    kind = e.get("k")
+    if kind == "session" and (e.get("d") or {}).get("commands"):
+        return "shell"
+    if any(t.startswith("family:") for t, _ in e.get("fm") or ()) or any(
+            BY_ID.get(s) is not None and BY_ID[s].kind == "exploit" for s in e.get("ex") or ()):
+        return "exploit"
+    if e.get("cr") or kind == "session":
+        return "login"
+    if kind in ("payload", "decoy") or e.get("ex"):
+        return "probe"
+    if kind in ("tarpit_enter", "tarpit_exit"):
+        return "tarpit"
+    if e.get("rs"):
+        return "research"
+    return "scan"
+
+
 def epoch(ts: Any, default: float) -> float:
     if isinstance(ts, str):
         try:
@@ -106,6 +128,8 @@ class Hub:
         self.kev: Any = None  # the CISA catalogue, set by the app
         self.targeted_seen: set[tuple[str, str]] = set()
         self.tarpit_visits: dict[str, list[float]] = {}
+        self.today_day = -1
+        self.today: dict[str, int] = dict.fromkeys(CATEGORIES, 0)  # records per category, UTC day
         self.connections: OrderedDict[tuple, float] = OrderedDict()
         self.practice: Any = None  # set by the app
         self.watchlist: Any = None  # watch.Watchlist, set by the app
@@ -128,9 +152,14 @@ class Hub:
             # Rebuild what the alerts and the correlation know from all of the history, so a
             # restart does not raise the same alerts again or forget the patterns.
             now = time.time()
+            self.today_day = int(now // 86400)
+            self.today = dict.fromkeys(CATEGORIES, 0)
             for batch in self.store.since(now - self.store.cfg.hours * 3600):
                 for line in batch:
                     e = json.loads(line)
+                    if int(float(e.get("t", 0)) // 86400) == self.today_day:
+                        cat = e.get("ct") or category(e)
+                        self.today[cat] = self.today.get(cat, 0) + 1
                     if self.alerting is not None:
                         self.alerting.learn(e)
                     if self.correlator is not None:
@@ -275,6 +304,11 @@ class Hub:
                           tarpit_visits=visits)
         if event.get("wl"):
             lvl, why = 3, ["watched", *why]
+        event["ct"] = cat = category(event)
+        day = int(event["t"] // 86400)
+        if day != self.today_day:
+            self.today_day, self.today = day, dict.fromkeys(CATEGORIES, 0)
+        self.today[cat] += 1
         if lvl:
             event["iv"] = lvl
         if why:
