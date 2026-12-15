@@ -35,6 +35,7 @@ from .sql import SqlConsole
 from .store import Store, run_store
 from .tags import describe
 from .tarpit import antenna_counters
+from .tracked import TrackedActors
 from .warninglists import WarningLists
 from .watch import Entry, Watchlist, normalise
 from .web import ConsoleWeb, load_users
@@ -77,6 +78,8 @@ class Console:
                        warninglists=self.warninglists)
         if self.misp.enabled:
             self.hub.misp = self.misp
+        self.tracked = TrackedActors(self.store.db, self.store.lock)
+        self.hub.tracked = self.tracked
         self.hub.kev = self.kev
         self.watchlist = Watchlist(cfg.alerts.watch_repeat_min * 60)
         entries = [Entry(normalise(w.address), w.note, 0.0, fixed=True) for w in cfg.watch]
@@ -170,6 +173,7 @@ class Console:
             "tor": self.tor.status(),
             "warninglists": self.warninglists.status(),
             "misp": self.misp.status(),
+            "tracked": self.tracked.status(),
             "memory": self.memory.status(),
             "history": {"enabled": self.cfg.history.enabled, "hours": self.cfg.history.hours,
                         "reset": self.store.reset_reason or self.memory.reset_reason,
@@ -274,6 +278,16 @@ class Console:
         with contextlib.suppress(asyncio.QueueFull):
             self.critical.put_nowait(alert)
 
+    async def _tracked_loop(self) -> None:
+        """Write tracked actors' members and days every half minute."""
+        try:
+            while True:
+                await asyncio.sleep(30)
+                rows = self.tracked.collect()
+                await asyncio.to_thread(self.tracked.write, rows)
+        finally:
+            self.tracked.flush()
+
     async def _misp_loop(self, session: aiohttp.ClientSession) -> None:
         """Send the queued sightings to MISP every ``misp.interval_s``."""
         while True:
@@ -353,6 +367,7 @@ class Console:
                 tasks.append(asyncio.create_task(self._webhook_loop(outside)))
             if self.misp.enabled:
                 tasks.append(asyncio.create_task(self._misp_loop(outside)))
+            tasks.append(asyncio.create_task(self._tracked_loop()))
             try:
                 await stop.wait()
             finally:

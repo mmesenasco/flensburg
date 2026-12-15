@@ -329,6 +329,35 @@ Buttons: *Only these addresses* filters the map and lists to them; *Watch them* 
 *Copy AI prompt* gives the dossier as JSON for an AI assistant; *Download JSON* saves the whole
 dossier.
 
+### Tracked actors
+
+*Track as…* in a dossier gives the actor a name, so that the console recognises it again on the
+days after, across restarts and beyond `history.hours`. It saves:
+
+- its addresses, and the networks you add (up to /16 for IPv4, /32 for IPv6);
+- the **fingerprints** you tick among the patterns its addresses share. Only kinds that say who
+  sent something can anchor an actor: download servers, shell commands and bot variants,
+  wordlist openings, TLS (JA4) and HTTP clients, what clients say about themselves (SSH
+  version and HASSH, RDP cookie). TCP fingerprints, port sets, exploits and single logins are
+  shared by strangers and cannot. The suggested ones are mostly this actor's.
+
+From then on, a record from one of its addresses or networks, or that shows one of its
+fingerprints, carries the actor's name (⚑ in the live list, a badge in the profile, `ac` in the
+record). A new address joins on the spot, marked *auto* (or *network*), gets interest level 2,
+and can be removed in one click if the match was wrong. Records of a tracked actor always get
+at least one dot.
+
+**Alerts**, per actor: *normal* (the default) when it comes back after a day of silence or uses
+new addresses, at most one an hour; *critical*, the same with sound, desktop notification and
+webhooks; *off*.
+
+*Actors → Tracked* lists them, most recently seen first, with new addresses in the last 24
+hours and the last seven days. The dossier of a tracked actor adds its name, note and alert
+setting, its history day by day (kept as long as the actor), what recognises it and its
+addresses with how each joined; it can be renamed, merged into another, or no longer tracked.
+With MISP sightings on, the actor's name goes in the sighting's `source`. Everything is kept in
+`console.db`; nothing leaves the console.
+
 ## What this means
 
 The source profile opens with a short explanation of what the console found, so that a

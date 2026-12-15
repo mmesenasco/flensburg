@@ -26,6 +26,7 @@ from typing import Any
 from . import attack
 from .correlate import CAMPAIGN_KINDS, Analysis, Correlator, Source
 from .tags import describe, intent, verdict
+from .tracked import ANCHOR_KINDS
 
 VERDICT_RANK = {"malicious": 3, "suspicious": 2, "unknown": 1, "benign": 0}
 MAX_MEMBERS = 200  # addresses an actor row carries, for the dossier
@@ -245,9 +246,14 @@ class Actors:
             p = self.corr.patterns.get(pid)
             if p is None or p.kind not in CAMPAIGN_KINDS + ("tcp", "client"):
                 continue
+            in_all = len(p.members & self.corr.sources.keys())
+            common = self.corr.common(len(p.members))
+            # Could this pattern recognise the actor later? Only kinds that say who sent
+            # something, not shared by most of the Internet, and mostly this actor's.
+            anchor = p.kind in ANCHOR_KINDS and not common
             patterns.append({"id": pid, "kind": p.kind, "label": p.label, "members": n,
-                             "sources": len(p.members & self.corr.sources.keys()),
-                             "common": self.corr.common(len(p.members))})
+                             "sources": in_all, "common": common, "anchor": anchor,
+                             "suggested": anchor and n >= 1 and in_all <= 3 * len(members) + 5})
             if len(patterns) >= 40:
                 break
         by_kind = defaultdict(list)

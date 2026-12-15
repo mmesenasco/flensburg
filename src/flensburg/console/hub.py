@@ -38,6 +38,7 @@ from .passwords import targeted
 from .scanners import ResearchScanners
 from .store import Store
 from .tags import event_tags
+from .tracked import TrackedActors
 from .vnc import VncCracker
 from .warninglists import WarningLists
 
@@ -183,6 +184,7 @@ class Hub:
         self.tor = tor
         self.warninglists = warninglists
         self.misp: MispSightings | None = None
+        self.tracked: TrackedActors | None = None
         # Strings that would only appear in a password made for one of our antennas (their
         # names, addresses, host names); filled in by the console now and then.
         self.cred_tokens: list[str] = []
@@ -378,11 +380,16 @@ class Hub:
                 new_patterns = [(pid, kind) for pid, kind, _ in joined
                                 if pid not in self.memory.first_seen]
                 self.memory.observe(event, joined)
+        actor_alerts = self.tracked.observe(event, joined) if self.tracked is not None else []
         hit = bool(self.cred_tokens and event.get("cr") and self._targeted(event))
         visits = self._tarpit_visit(event) if event["k"] == "tarpit_enter" else 0
         lvl, why = assess(event, first_seen=first_seen, last_day=last_day, memory_since=since,
                           new_patterns=new_patterns, groups=groups, kev=self.kev, targeted=hit,
                           tarpit_visits=visits)
+        if event.get("ac"):
+            # A tracked actor: always worth a dot, two for a new address of it.
+            lvl = max(lvl, 2 if event.get("acn") else 1)
+            why = [f"actor:{'new' if event.get('acn') else 'known'}", *why]
         if event.get("wl"):
             lvl, why = 3, ["watched", *why]
         event["ct"] = cat = category(event)
@@ -404,6 +411,8 @@ class Hub:
         self._send("batch", line)
         if watched is not None:
             self.raise_alert(watched, event["t"])
+        for alert in actor_alerts:
+            self.raise_alert(alert, event["t"])
         if self.practice is not None:
             self.practice.observe(event, last_day=last_day)
         if self.alerting is not None:
