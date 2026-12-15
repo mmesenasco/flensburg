@@ -27,6 +27,7 @@ from .memory import LongMemory
 from .mirror import resolve
 from .networks import CloudRanges, TorExits
 from .passwords import PwnedPasswords, antenna_tokens
+from .practice import Practice
 from .scanners import ResearchScanners
 from .sql import SqlConsole
 from .store import Store, run_store
@@ -64,6 +65,11 @@ class Console:
                        memory=self.memory if cfg.memory.enabled else None,
                        cloud=self.cloud, tor=self.tor if cfg.intel.tor else None)
         self.hub.kev = self.kev
+        self.practice = Practice(cfg.practice, cfg.data_dir) if cfg.practice.enabled else None
+        if self.practice is not None:
+            self.practice.kev = self.kev
+            self.practice.memory = self.memory if cfg.memory.enabled else None
+            self.hub.practice = self.practice
         cursors = self.store.cursors()
         self.clients = [AntennaClient(src, self.hub.publish, self.hub.gap,
                                       resume=cursors.get(src.name))
@@ -85,7 +91,8 @@ class Console:
                               export_token=token, antennas=self.antenna_counters,
                               sources=self.antenna_sources,
                               cyberchef_url=cfg.web.cyberchef_url or None,
-                              pwned=PwnedPasswords(cfg.lookup.pwned_passwords))
+                              pwned=PwnedPasswords(cfg.lookup.pwned_passwords),
+                              practice=self.practice)
 
     async def _tokens_loop(self) -> None:
         """Learn our antennas' names, addresses and host names, to spot passwords made for
@@ -232,8 +239,24 @@ class Console:
             with contextlib.suppress(Exception):
                 self.memory.flush()
 
+    async def _practice_loop(self) -> None:
+        assert self.practice is not None
+        try:
+            while True:
+                await asyncio.sleep(60)
+                await asyncio.to_thread(self.practice.flush)
+        finally:
+            with contextlib.suppress(Exception):
+                self.practice.close()
+
     async def run(self) -> None:
         self.cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        if self.practice is not None:
+            try:
+                self.practice.open()
+            except sqlite3.DatabaseError as exc:
+                log.warning("practice.db is unreadable, practice is off: %s", exc)
+                self.practice = self.hub.practice = self.web.practice = None
         try:
             await asyncio.to_thread(self.hub.restore)
         except sqlite3.DatabaseError as exc:
@@ -263,6 +286,8 @@ class Console:
             if self.cfg.memory.enabled:
                 tasks.append(asyncio.create_task(self._memory_loop()))
             tasks.append(asyncio.create_task(self._tokens_loop()))
+            if self.practice is not None:
+                tasks.append(asyncio.create_task(self._practice_loop()))
             try:
                 await stop.wait()
             finally:

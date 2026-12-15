@@ -90,6 +90,7 @@ class Hub:
         self.kev: Any = None  # the CISA catalogue, set by the app
         self.targeted_seen: set[tuple[str, str]] = set()
         self.tarpit_visits: dict[str, list[float]] = {}
+        self.practice: Any = None  # set by the app
         self.buffer: deque[str] = deque(maxlen=buffer)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
@@ -232,6 +233,8 @@ class Hub:
             if isinstance(event.get("seq"), int):
                 self.store.cursor(antenna, event["seq"])
         self._send("batch", line)
+        if self.practice is not None:
+            self.practice.observe(event, last_day=last_day)
         if self.alerting is not None:
             for alert in self.alerting.observe(event):
                 self.raise_alert(alert, event["t"])

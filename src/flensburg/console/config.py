@@ -272,6 +272,17 @@ class MemoryConfig(_Strict):
     trend_alert: bool = True
 
 
+class PracticeConfig(_Strict):
+    """Triage cases, daily missions and a logbook made from the traffic (``practice.db``)."""
+
+    enabled: bool = True
+    # A record at this interest level or above opens a case (one per source per day).
+    case_level: int = Field(3, ge=1, le=3)
+    cases_per_day: int = Field(20, ge=1, le=500)
+    # Cases left unanswered for this many days are put away.
+    open_days: int = Field(7, ge=1, le=365)
+
+
 class CorrelationConfig(_Strict):
     """Source profiles and patterns (fingerprints, payloads, decoy actions, port sets).
 
@@ -313,6 +324,7 @@ class ConsoleConfig(_Strict):
     alerts: AlertConfig = AlertConfig()
     correlation: CorrelationConfig = CorrelationConfig()
     memory: MemoryConfig = MemoryConfig()
+    practice: PracticeConfig = PracticeConfig()
     intel: IntelConfig = IntelConfig()
     web: WebConfig = WebConfig()
     data_dir: Path = Path("/var/lib/flensburg-console")

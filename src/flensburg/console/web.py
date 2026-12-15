@@ -106,7 +106,8 @@ class ConsoleWeb:
                  antennas: Callable[[], dict[str, dict]] | None = None,
                  sources: Callable[[], list[dict]] | None = None,
                  cyberchef_url: str | None = None,
-                 pwned: PwnedPasswords | None = None) -> None:
+                 pwned: PwnedPasswords | None = None, practice: Any = None) -> None:
+        self.practice = practice
         self.hub = hub
         self.title = title
         self.max_clients = max_clients
@@ -148,6 +149,11 @@ class ConsoleWeb:
         app.router.add_get("/api/patterns/{id}/timing", self.timing)
         app.router.add_get("/api/compare/sources", self.compare_sources)
         app.router.add_get("/api/similar/{ip}", self.similar)
+        app.router.add_get("/api/practice", self.practice_summary)
+        app.router.add_get("/api/practice/cases/{id}", self.practice_case)
+        app.router.add_post("/api/practice/cases/{id}", self.practice_answer)
+        app.router.add_post("/api/practice/cases/{id}/skip", self.practice_skip)
+        app.router.add_post("/api/practice/missions/{id}", self.practice_mission)
         app.router.add_get("/api/infrastructure/{ip}", self.infrastructure)
         app.router.add_get("/api/compare/patterns", self.compare_patterns)
         app.router.add_get("/api/network", self.network)
@@ -661,6 +667,63 @@ class ConsoleWeb:
 
     def _investigations(self) -> Investigations:
         return Investigations(self._need_correlator())
+
+    # -- practice -------------------------------------------------------------------------
+
+    def _need_practice(self) -> Any:
+        if self.practice is None or self.practice.db is None:
+            raise web.HTTPNotFound(text="practice is switched off")
+        return self.practice
+
+    @staticmethod
+    def _case_id(request: web.Request) -> int:
+        try:
+            return int(request.match_info["id"])
+        except ValueError:
+            raise web.HTTPBadRequest(text="bad case id") from None
+
+    async def practice_summary(self, request: web.Request) -> web.Response:
+        p = self._need_practice()
+        return web.json_response(await asyncio.to_thread(p.summary))
+
+    async def practice_case(self, request: web.Request) -> web.Response:
+        found = self._need_practice().case(self._case_id(request))
+        if found is None:
+            raise web.HTTPNotFound(text="no such case")
+        return web.json_response(found)
+
+    async def practice_answer(self, request: web.Request) -> web.Response:
+        p = self._need_practice()
+        try:
+            body = await request.json()
+            answers = body.get("answers") or {}
+            if not isinstance(answers, dict) or not all(
+                    isinstance(k, str) and isinstance(v, str) for k, v in answers.items()):
+                raise TypeError
+            found = p.answer(self._case_id(request), answers, body.get("predict"))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc) or "expected {\"answers\": {...}}") from None
+        if found is None:
+            raise web.HTTPNotFound(text="no such case")
+        return web.json_response(found)
+
+    async def practice_skip(self, request: web.Request) -> web.Response:
+        if not self._need_practice().skip(self._case_id(request)):
+            raise web.HTTPNotFound(text="no open case with that id")
+        return web.json_response({"ok": True})
+
+    async def practice_mission(self, request: web.Request) -> web.Response:
+        p = self._need_practice()
+        try:
+            body = await request.json()
+            ip = body.get("ip") if isinstance(body, dict) else None
+            if not isinstance(ip, str) or len(ip) > 64:
+                raise TypeError
+            return web.json_response(p.submit_mission(request.match_info["id"], ip))
+        except KeyError:
+            raise web.HTTPNotFound(text="no such mission today") from None
+        except (ValueError, TypeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc) or "expected {\"ip\": \"...\"}") from None
 
     async def similar(self, request: web.Request) -> web.Response:
         found = self._investigations().similar(request.match_info["ip"])

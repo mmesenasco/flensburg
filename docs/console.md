@@ -441,6 +441,45 @@ in order, which tends to identify one dictionary, and so one family of bots.
 Days are UTC. The current day is still being counted, and the memory is written once a minute,
 so "today" is a partial picture. `/api/changes?ago=1` returns the same for yesterday.
 
+## Practice
+
+*Practice* in the top bar turns the traffic into exercises, with points, ranks and streaks.
+Everything is kept in `practice.db` in `data_dir`.
+
+**Cases.** A record at the top interest level (`practice.case_level`, 3) opens a case, one per
+source a day and at most `practice.cases_per_day` (20). A case shows the evidence only: when,
+which record and port, where from, the request or the commands. You can investigate as you like:
+the source profile is one click away. Then answer the questions an analyst asks during triage:
+
+- what the source is doing;
+- which bot family or which exploit;
+- whether the exploit's CVE is in CISA KEV;
+- whether the address is in your IoC lists;
+- whether the console had heard it on an earlier day;
+- what verdict you would give.
+
+The console then shows its own reading, question by question, with a short explanation. Each
+right answer is worth 10 points. An optional prediction (will it come back on another day
+within a week?) is settled from the long memory and counted apart. Cases left open for
+`practice.open_days` (7) are put away.
+
+**Missions.** Three a day, picked from templates (a source back after days away, a recognised
+bot family, a scanner held five minutes in a tarpit, an exploit in KEV, a password made for the
+antenna, a new pattern, a crowded pattern, a shell session that asked for a download, a rare
+tool, a third tarpit visit within the hour, a country never heard before). Two of the three
+come from those that happened in the past week, so they can usually be done. Give the address
+of a source that fits; the console checks it against the records that qualified. A mission is
+worth 20 points. Each has a hint.
+
+**Logbook.** One entry a day: records, sources and countries; the best catch; the longest tarpit
+hold and shell session; what was heard for the first time ever (countries, networks, families,
+techniques, exploits, tools); cases, points and missions. The *species of the week* is the
+family, technique or exploit heard from the most sources in the last seven days.
+
+**Ranks and streaks.** Trainee, analyst tier 1 (100 points), tier 2 (400), threat hunter (1000),
+lead hunter (2500). A streak counts the days in a row with at least one case solved or mission
+done.
+
 ## Analysis
 
 *Investigate → Analysis* opens five views over all sources at once.
@@ -686,6 +725,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `lookup.ripestat` | true | RIPEstat routing and abuse contact, from the profile |
 | `lookup.urlhaus_key_file` | | abuse.ch Auth-Key for URLhaus checks from the profile |
 | `correlation.max_sources` | 50000 | sources kept for profiles and patterns (about 1 kB each) |
+| `practice.enabled` | true | also `case_level` (3), `cases_per_day` (20), `open_days` (7) |
 | `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |
