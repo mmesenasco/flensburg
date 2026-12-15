@@ -41,6 +41,7 @@ BY_TAG: dict[str, tuple[str, ...]] = {
     "activity:login": ("T1110.001",),
     "activity:dropper": ("T1105",),
     "activity:shell": ("T1059.004",),
+    "activity:decoy": ("T1595.002",),
     "activity:udp-scan": ("T1595.001",),
     "activity:ping": ("T1595.001",),
     "activity:reflection": ("T1498.002",),

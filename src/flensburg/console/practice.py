@@ -225,7 +225,7 @@ def make_questions(e: dict[str, Any], seen_before: bool | None, kev: Any,
                    "options": ["Yes", "No"], "answer": "Yes" if seen_before else "No",
                    "explain": "The long memory keeps one line per source per day; the "
                               "profile's Activity tab shows the days."})
-    v = verdict(e.get("tg") or (), e.get("rs"))
+    v = verdict(e.get("tg") or (), e.get("rs"), bool(e.get("i")))
     qs.append({"id": "verdict", "prompt": "What verdict would you give it?",
                "options": list(VERDICT_TEXT.values()), "answer": VERDICT_TEXT[v],
                "explain": "Verdicts follow the tags: aggressive tags make a source malicious, "

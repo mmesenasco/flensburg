@@ -2046,10 +2046,19 @@
       ["Port order", p.sweep || ""],
       ["Held in tarpits", p.tarpit_s ? duration(p.tarpit_s) : ""],
       ["Same network", p.same_network ? `${p.same_network} other sources in this AS` : ""],
+      ["Registry check", p.rir_note ? `⚠ ${p.rir_note} — transferred space or a stale geo/ASN database` : ""],
     ]);
 
     const ports = p.ports || [];
-    $("profile-ports").replaceChildren(...ports.slice(0, 24).map(([port, n]) =>
+    const pb = p.port_bands;
+    const everyOnce = ports.length > 1 && ports.every(([, n]) => n === 1);
+    $("profile-ports").replaceChildren();
+    // When every port was hit once, the per-port list says nothing: lead with the spread.
+    if (pb && (pb.distinct > 12 || everyOnce)) {
+      $("profile-ports").append(li(`${pb.distinct} distinct ports`,
+        `sys ${pb.system} · reg ${pb.registered} · dyn ${pb.dynamic}`));
+    }
+    $("profile-ports").append(...ports.slice(0, 24).map(([port, n]) =>
       li(String(port), n, () => setField("f-ports", port, false))));
     if (p.ports_other) $("profile-ports").append(li(`${p.ports_other} more on other ports`, ""));
 
@@ -2212,7 +2221,8 @@
     $("profile-creds").replaceChildren(...creds.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
 
     $("profile-patterns").replaceChildren(...(p.patterns || []).map((pt) =>
-      li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}${pt.common ? " · common" : ""}`, pt.sources,
+      li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}${pt.common ? " · common" : ""}`,
+         pt.n ? `×${pt.n} · ${pt.sources} src` : `${pt.sources} src`,
          () => { $("detail").close(); showPattern(pt.kind, pt.id); }, pt.common ? "common" : "")));
     if (!(p.patterns || []).length) $("profile-patterns").append(li("none yet", ""));
 
