@@ -25,6 +25,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from typing import Any
 
+from . import attack
 from .dissect import source_port_habit
 from .intel import BY_ID
 from .tags import describe, verdict
@@ -674,6 +675,8 @@ class Correlator:
             "rhythm": rhythm(list(s.times)),
             "hops": [[h, n] for h, n in s.hops.most_common(5)],
             "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()],
+            "attack": [attack.describe(t) for t in attack.techniques(
+                (t for t, _ in s.tags.most_common()), "syn")],
             "verdict": verdict(s.tags, s.research),
             "source_ports": source_port_habit(list(s.sports)),
             "sweep": sweep(list(s.sequence)),

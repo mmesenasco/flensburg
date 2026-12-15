@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from . import backscatter
+from . import attack, backscatter
 from .alerts import Alerts
 from .correlate import Correlator, tcp_fingerprint
 from .dissect import dissect, hops
@@ -347,6 +347,9 @@ class Hub:
         tags = event_tags(event, tcp[1] if tcp else None)
         if tags:
             event["tg"] = tags
+            att = attack.techniques(tags)
+            if att:
+                event["att"] = att
         return event
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:

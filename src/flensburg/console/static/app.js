@@ -1288,6 +1288,7 @@
       research_scanner: p.research, ports: (p.ports || []).slice(0, 30), services: p.services,
       tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, source_ports: p.source_ports,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
+      mitre_attack: (p.attack || []).map((t) => `${t.id} ${t.name} (${t.tactic})`),
       patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.sources} sources)`),
       credentials_tried: p.credentials ? p.credentials.slice(0, 40).map(([u, pw, n]) => (opts.passwords ? [u, pw, n] : [u, n])) : undefined,
       other_sources_in_same_network: p.same_network,
@@ -1710,6 +1711,11 @@
       badges.prepend(vb);
     }
     $("profile-tags").replaceChildren(...((p.tags || []).length ? [tagChips(p.tags)] : []));
+    $("profile-attack-box").hidden = !(p.attack || []).length;
+    $("profile-attack").replaceChildren(...(p.attack || []).map((t) => Object.assign(document.createElement("a"), {
+      className: "chip attack", href: t.url, target: "_blank", rel: "noopener noreferrer",
+      textContent: `${t.id} ${t.name}`, title: `${t.tactic} · opens attack.mitre.org`,
+    })));
     const cloud = [...records].reverse().find((r) => r.cl);
     if (cloud) badges.append(badge(cloud.cl, "cloud"));
     const wlRec = [...records].reverse().find((r) => r.wl);
