@@ -25,6 +25,7 @@ from typing import Any
 
 from . import attack
 from .correlate import CAMPAIGN_KINDS, Analysis, Correlator, Source
+from .filters import Filters
 from .tags import describe, intent, verdict
 from .tracked import ANCHOR_KINDS
 
@@ -92,10 +93,14 @@ class Actors:
     def __init__(self, corr: Correlator) -> None:
         self.corr = corr
 
-    def _alive(self, window_s: float, now: float | None = None) -> list[Source]:
+    def _alive(self, window_s: float, now: float | None = None,
+               filters: Filters | None = None) -> list[Source]:
         now = time.time() if now is None else now
         cutoff = now - window_s if window_s else 0.0
-        return [s for s in self.corr.sources.values() if s.last >= cutoff]
+        alive = [s for s in self.corr.sources.values() if s.last >= cutoff]
+        if filters is not None:
+            alive = [s for s in alive if source_matches(filters, s)]
+        return alive
 
     def _row(self, kind: str, key: str, name: str, members: list[Source],
              days: dict[str, int], extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -131,8 +136,9 @@ class Actors:
         }
 
     def by_source(self, window_s: float, days: dict[str, int], limit: int = 100,
-                  now: float | None = None) -> list[dict[str, Any]]:
-        sources = self._alive(window_s, now)
+                  now: float | None = None, filters: Filters | None = None
+                  ) -> list[dict[str, Any]]:
+        sources = self._alive(window_s, now, filters)
         rows = []
         # Score everything (cheap), build rows only for the best.
         best = sorted(sources, key=lambda s: -score(s, days.get(s.ip, 0)))[:limit]
@@ -143,10 +149,11 @@ class Actors:
         return rows
 
     def by_org(self, window_s: float, days: dict[str, int], limit: int = 100,
-               now: float | None = None) -> list[dict[str, Any]]:
+               now: float | None = None, filters: Filters | None = None
+               ) -> list[dict[str, Any]]:
         groups: dict[str, list[Source]] = defaultdict(list)
         names: dict[str, str] = {}
-        for s in self._alive(window_s, now):
+        for s in self._alive(window_s, now, filters):
             if s.research:
                 key = f"rs-{s.research}"
                 names[key] = f"{s.research} (research scanner)"
@@ -299,3 +306,40 @@ class Actors:
             "hours": [[h * 3600, n] for h, n in sorted(hours.items())],
             "window_s": window_s, "now": now,
         }
+
+
+def source_matches(f: Filters, s: Source) -> bool:
+    """Whether a source passes the filters that make sense for a whole source (the ones the
+    Actors tab honours). Record-only filters (kind, protocol, free text, payload) are left out:
+    an actor is judged over all its traffic, not one record."""
+    if f.src and not f._in_nets(s.ip, f.src):
+        return False
+    if f.nosrc and f._in_nets(s.ip, f.nosrc):
+        return False
+    if f.cc and s.cc not in f.cc or f.nocc and s.cc in f.nocc:
+        return False
+    if f.asn and s.asn not in f.asn or f.noasn and s.asn in f.noasn:
+        return False
+    listed = bool(s.feeds)
+    if f.ioc == "yes" and not listed or f.ioc == "no" and listed:
+        return False
+    if f.ioc == "yes" and f.feeds and not set(s.feeds) & f.feeds:
+        return False
+    if f.min_score and (s.score or 0) < f.min_score:
+        return False
+    if f.research == "hide" and s.research or f.research == "only" and not s.research:
+        return False
+    if f.antennas is not None and not (s.antennas & f.antennas):
+        return False
+    if f.min_n and s.n < f.min_n or f.max_n and s.n > f.max_n:
+        return False
+    if f.ports or f.noports:
+        ports = set(s.ports)
+        if f.ports and not any(lo <= p <= hi for p in ports for lo, hi in f.ports):
+            return False
+        if f.noports and ports and all(
+                any(lo <= p <= hi for lo, hi in f.noports) for p in ports):
+            return False
+    if f.verdict and source_verdict(s) != f.verdict:
+        return False
+    return not (f.tag and not any(t == f.tag or t.startswith(f.tag + ":") for t in s.tags))

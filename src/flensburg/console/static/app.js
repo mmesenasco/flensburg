@@ -312,6 +312,7 @@
       state.filters = readFilters();
       saveToHash();
       rebuild();
+      if (!$("tab-actors").hidden) loadActors();
     }, 150);
   }
 
@@ -439,9 +440,17 @@
   function refreshFades() {
     const now = Date.now();
     const windowMs = state.filters.window * 1000;
-    for (const s of sources.values()) {
+    for (const [ip, s] of sources) {
+      // A source whose most recent record has aged out of the window must leave the map, or
+      // its marker lingers (the canvas renderer would otherwise keep showing it) until the next
+      // full rebuild. Remove it here so it does not stay as a stale dot.
+      if (windowMs && now - s.last > windowMs) {
+        if (s.marker) sourceLayer.removeLayer(s.marker);
+        sources.delete(ip);
+        continue;
+      }
       const o = fade(now - s.last, windowMs);
-      s.marker && s.marker.setStyle({ opacity: o, fillOpacity: o * 0.55 });
+      if (s.marker) s.marker.setStyle({ opacity: o, fillOpacity: o * 0.55 });
     }
   }
 
@@ -3966,7 +3975,11 @@
     $("actors-hint").textContent = "working…";
     let d;
     try {
-      const r = await fetch(`/api/actors?by=${actorsBy}&w=${windowSeconds()}&limit=100`);
+      const q = hashQuery();
+      q.set("w", windowSeconds());
+      q.set("by", actorsBy);
+      q.set("limit", "100");
+      const r = await fetch(`/api/actors?${q}`);
       if (!r.ok) { $("actors-hint").textContent = await r.text(); list.replaceChildren(); return; }
       d = await r.json();
     } catch (err) { $("actors-hint").textContent = "the console did not answer"; return; }
@@ -3974,9 +3987,10 @@
     actorRows = d.rows.filter((a) => !show
       || (show === "recurring" ? a.days >= 2 : a.verdict === "malicious" || a.verdict === "suspicious"));
     const what = { ip: "addresses", campaign: "campaigns", org: "organisations" }[actorsBy];
+    const scope = d.filtered ? "matching the filters" : "in this window";
     $("actors-hint").textContent = actorRows.length
-      ? `${actorRows.length} ${what}, ${$("f-window").selectedOptions[0].text.toLowerCase()}, by offender score.${d.memory ? "" : " Days seen need the long memory."}`
-      : `No ${what} to show in this window${show ? " with this choice" : ""}.`;
+      ? `${actorRows.length} ${what} ${scope}, by offender score.${d.memory ? "" : " Days seen need the long memory."}`
+      : `No ${what} ${scope}${show ? " with this choice" : ""}.`;
     const top = actorRows.length ? actorRows[0].score || 1 : 1;
     list.replaceChildren(...actorRows.map((a, i) => {
       const item = document.createElement("li");
