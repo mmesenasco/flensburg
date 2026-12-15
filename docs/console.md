@@ -146,6 +146,15 @@ those fields before counting them as logins:
   (`Administr`). It shows as what the client says about itself, with the protocols it requests,
   and makes *Client* patterns, not logins. The same goes for the client library, application
   and host names of an MSSQL login.
+- **VNC** sends no user name, and its password only as the answer to a random challenge.
+  OpenCanary names the password when it is in its short list; for the others the console tries
+  the passwords bots used on the other decoys and the shell (the last 400) and a few usual VNC
+  ones, and shows the one that matches as *recovered*. VNC reads only the first eight
+  characters, so a recovered password is those eight. At most 30 attempts per source and hour
+  are tried; the rest count as logins with the password not recorded. Either way a VNC
+  authentication is a login: the source gets `activity:login` and its verdict.
+- **OpenCanary log types** show by name (*login attempt*, *connection*) instead of their
+  numbers (4002, 14001).
 - **Missing values** stay missing: an MSSQL Windows login, which sends no user name, is not
   counted as an empty one.
 - **Connections, not lines.** A decoy writes a line for each step of a login and a tarpit one
@@ -166,11 +175,12 @@ The profile is split in tabs:
 |---|---|
 | Overview | the record you clicked and why it stands out, the bot family and techniques, the key facts, "What this means" |
 | Activity | timeline, the last weeks, ports, last records |
-| Content | shell sessions with a replay, exploits and where payloads point, logins, protocol dissection, payloads |
+| Content | shell sessions with a replay, exploits and where payloads point, logins, protocol dissection, what it did on the decoys (a table, alike exchanges counted once with ×N), payloads |
 | Relations | patterns, the most similar sources, the same /24, the shared-infrastructure graph |
 | Network | routing facts (RIPEstat), on request |
 | Look it up | links to other services, Shodan InternetDB |
 | Notes | your label and note |
+| AI prompt | the record and the source as JSON, ready to paste into an AI assistant |
 
 - **Bot family and techniques.** Rules written by hand from well-documented habits, matched on
   the commands of shell sessions and payloads: the Mirai, Gafgyt, Mozi, Hajime, Kaiten
@@ -181,6 +191,9 @@ The profile is split in tabs:
 - **Replay.** A shell session plays again in a small terminal, with the real pauses between
   commands (at most four seconds each, faster with ×4 and ×16) and what the shell answered.
   Older antennas do not send the timing; then each line takes half a second.
+- **Common patterns.** A pattern shared by at least 50 sources and 15% of all of them (the
+  stock Linux TCP stack, for example) describes the Internet rather than this source: it is
+  marked *common*, greyed and listed last.
 - **Most similar sources.** The ten sources closest to this one by ports, patterns, tags, TCP
   fingerprint and network, with the reasons. Useful when a source belongs to no pattern.
 - **Shared infrastructure.** A graph of the download servers (squares) and command scripts
@@ -342,7 +355,9 @@ tool, `tag=tool:zgrab` only ZGrab. *Top* lists the tags by number of sources.
 **Trends.** The long memory counts the sources per tag per day. *Analysis → Trends* shows the
 last days of each tag. A tag stands out when today it has at least 5 sources and three times its
 usual number (the median of the days before, counted only over days the memory has). That
-raises an alert, once a day per tag; switch it off with `memory.trend_alert: false`.
+raises an alert, once a day per tag; switch it off with `memory.trend_alert: false`. A tag with
+no sources on any of the days before is marked *new* instead (usually a new feature of the
+console, or a scanner that just got a name) and raises no alert.
 
 ## What the protocol says
 
@@ -384,6 +399,20 @@ is shared by three sources at most. It covers exploits, download servers, payloa
 clients, wordlists and decoy actions, rarest first. "First time" comes from the long memory,
 so the list gets better as the memory grows; nothing older than the memory is called new.
 
+## Asking an AI assistant
+
+The *AI prompt* tab of a profile holds one JSON with the record you clicked, what the console
+knows about the source (network, verdict, tags with their meaning, ports, patterns, logins,
+rhythm) and, if you want, its last 25 records. It opens with a task and the context an assistant
+needs to read the data right: the sensor exposes no real service, logins are what scanners
+tried, nothing named in a payload was fetched. Choose what to ask for (an explanation of the
+record, an assessment of the source, defences and detection rules, indicators to share) and the
+answer's language. Passwords can be left out, and antenna names are hidden by default. Patterns
+shared by most of the Internet are left out.
+
+Nothing is sent from the console: *Copy* puts the JSON on the clipboard and you choose where to
+paste it.
+
 ## Looking further
 
 **Elsewhere.** Under the profile's title are links to the same address in other services:
@@ -397,6 +426,9 @@ services, and opening one is the reader's choice.
 - since when it has been announced, and how many RIPE RIS peers see it;
 - RPKI validity;
 - the abuse contact.
+
+When part of RIPEstat's answer fails (its abuse-contact finder answers HTTP 500 at times), the
+rest is shown and the missing part is named; the partial answer is not cached.
 
 The profile points out four cases:
 - an address that is not announced at all: forged, or withdrawn space;
@@ -726,9 +758,9 @@ Simple and explainable, with no learning beyond a one-hour baseline:
 | Alert | When |
 |---|---|
 | New pattern | a pattern first seen in the last `memory.new_hours` reaches `memory.new_pattern_alert` sources |
-| New source in IoC lists | a listed address shows up for the first time in the last `history.hours`, and its record reaches interest level `alerts.new_listed_min_level` (2; 0 for all) |
+| New source in IoC lists | a listed address shows up for the first time in the last `history.hours`, and its record reaches interest level `alerts.new_listed_min_level` (3, the top level; 0 for all) |
 | New sources in IoC lists, hourly | how many listed sources came for the first time in the last hour without doing more than scanning (`alerts.listed_digest`) |
-| Spike on a port | a port gets `spike_factor` times (5) its usual 5-minute volume, and at least `spike_min` (50) records |
+| Spike on a port | a port gets `spike_factor` times (5) its usual 5-minute volume, and at least `spike_min` (50) records; no alert when one source, or research scanners alone, made `spike_one_source_share` (80%) of them. The alert names the busiest source |
 | First data on a port | a listener or decoy records data on a port that never had any before |
 
 The console stays quiet for `alerts.warmup_min` (60) minutes after it starts, and shows at most
@@ -745,7 +777,9 @@ customer's network, a scanner you want to follow. As soon as one shows up as a s
 
 - a **critical alert**: it stays on screen until clicked, sounds (even with the audio off; the
   browser needs one click on the page first), flashes the tab title and, if you allow it in the
-  Watchlist window, shows a desktop notification;
+  Watchlist window, shows a desktop notification. Browsers allow these only on HTTPS pages
+  (or localhost): on plain http the window says so, and an ntfy webhook is the way to get them
+  on a phone;
 - every record from it is marked (🚨) and gets the top interest level;
 - then at most one alert every `alerts.watch_repeat_min` minutes (10) while it keeps coming,
   saying how many records it sent in between.
@@ -808,6 +842,8 @@ last good copy of each list is kept in `data_dir` and used when the publisher do
 names the networks of about 75 organisations that scan the whole Internet for research or
 attack-surface products. It is downloaded once a day as a single archive. Scanners are not
 "bad" or "good": the filter lets you hide them to see what is left, or look only at them.
+Groups of the collection that name no organisation (such as `scanners`) are shown by the name
+of the network's owner instead.
 
 **Shodan InternetDB.** When you open a record, the console asks InternetDB what is known about
 the source: open ports, tags (for example `compromised`, `self-signed`), hostnames and known
@@ -856,7 +892,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `watch` | | addresses and networks always watched (`address`, `note`) |
 | `alerts.watch_repeat_min` | 10 | minutes between two alerts for one watched source |
 | `alerts.webhooks` | | where critical alerts go besides the page (`url`, `format`: `json` or `ntfy`) |
-| `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `warmup_min` |
+| `alerts.enabled` | true | also `new_listed_source`, `new_listed_min_level`, `listed_digest`, `port_spike`, `new_data_port`, `spike_factor`, `spike_min`, `spike_one_source_share`, `warmup_min` |
 | `web.port` | 8080 | |
 | `web.users_file` | | optional basic authentication |
 | `web.export_token_file` | | token that opens the address list for firewalls |

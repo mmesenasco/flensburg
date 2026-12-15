@@ -561,8 +561,17 @@ class Correlator:
                 if len(members) >= min_sources:
                     rows.append({"id": p.id, "kind": kind, "label": p.label, "records": p.n,
                                  **self._summary(members)})
+        for r in rows:
+            r["common"] = self.common(r["sources"])
         rows.sort(key=lambda r: (-r["sources"], -r["records"]))
         return rows[:limit]
+
+    COMMON_SHARE = 0.15
+    COMMON_MIN = 50
+
+    def common(self, sources: int) -> bool:
+        """Shared by so many sources that it describes the Internet rather than one actor."""
+        return sources >= self.COMMON_MIN and sources >= self.COMMON_SHARE * len(self.sources)
 
     def curiosities(self, window_s: float, first_seen: Callable[[str], float | None],
                     since: float | None, now: float | None = None,
@@ -634,15 +643,20 @@ class Correlator:
         for pid in s.patterns:
             p = self.patterns.get(pid)
             if p is not None:
-                patterns.append({"id": pid, "kind": p.kind, "label": p.label,
-                                 "sources": len(p.members & self.sources.keys())})
+                n = len(p.members & self.sources.keys())
+                patterns.append({"id": pid, "kind": p.kind, "label": p.label, "sources": n,
+                                 "common": self.common(n)})
         if 2 <= len(s.ports) <= 32 and not s.ports_other:
             key = ",".join(map(str, sorted(s.ports)))
             same = sum(1 for o in self.sources.values()
                        if o is not s and not o.ports_other and len(o.ports) == len(s.ports)
                        and o.ports.keys() == s.ports.keys())
             patterns.append({"id": pattern_id("ports", key), "kind": "ports",
-                             "label": f"{len(s.ports)} ports: {key}"[:160], "sources": same + 1})
+                             "label": f"{len(s.ports)} ports: {key}"[:160], "sources": same + 1,
+                             "common": self.common(same + 1)})
+        # Patterns most of the Internet shares (the stock Linux TCP stack) say little about
+        # this source: they go last.
+        patterns.sort(key=lambda p: (p["common"], -p["sources"]))
         patterns.sort(key=lambda p: -p["sources"])
         return {
             **self._brief(s),

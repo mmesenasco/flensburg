@@ -177,10 +177,20 @@ class Lookups:
             data = body.get("data") if isinstance(body, dict) else None
             return data if isinstance(data, dict) else {}
 
+        # One part failing (RIPEstat's abuse-contact finder answers 500 at times) must not
+        # hide the others: show what came, and say what did not.
         overview, abuse = await asyncio.gather(call("prefix-overview", resource=addr),
-                                               call("abuse-contact-finder", resource=addr))
-        result = parse_prefix_overview(overview)
-        result["abuse"] = [str(a)[:120] for a in abuse.get("abuse_contacts") or []][:5]
+                                               call("abuse-contact-finder", resource=addr),
+                                               return_exceptions=True)
+        if isinstance(overview, BaseException) and isinstance(abuse, BaseException):
+            raise overview if isinstance(overview, LookupError_) else LookupError_(
+                f"RIPEstat: {overview}")
+        missing = [str(x) for x in (overview, abuse) if isinstance(x, BaseException)]
+        result = parse_prefix_overview(overview if isinstance(overview, dict) else {})
+        result["abuse"] = ([str(a)[:120] for a in abuse.get("abuse_contacts") or []][:5]
+                           if isinstance(abuse, dict) else [])
+        if missing:
+            result["missing"] = missing
         prefix, asn = result.get("prefix"), result.get("asn")
         if prefix:
             extra = [call("routing-status", resource=prefix)]
@@ -197,7 +207,8 @@ class Lookups:
             if len(done) > 1 and isinstance(done[1], dict):
                 result["rpki"] = done[1].get("status")
         result["source"] = "RIPEstat"
-        self.ripe_cache[addr] = (now, result)
+        if not result.get("missing"):  # a partial answer is asked again next time
+            self.ripe_cache[addr] = (now, result)
         if len(self.ripe_cache) > self.cfg.cache_size:
             self.ripe_cache.popitem(last=False)
         return {**result, "cached": False}

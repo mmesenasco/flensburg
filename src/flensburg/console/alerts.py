@@ -21,6 +21,9 @@ class Alerts:
         self.listed_seen: dict[str, float] = {}
         self.port_buckets: dict[int, dict[int, int]] = defaultdict(dict)
         self.spiked: set[tuple[int, int]] = set()
+        # Who made the current bucket of each port: sources, and records from research scanners.
+        self.port_who: dict[int, tuple[int, Counter[str], int]] = {}
+        self.spikes_one_source = 0
         self.data_ports: set[int] = set()
         self.last_prune = 0.0
         self.minute = 0
@@ -86,16 +89,31 @@ class Alerts:
                 counts = self.port_buckets[port]
                 counts[bucket] = counts.get(bucket, 0) + 1
                 n = counts[bucket]
+                who = self.port_who.get(port)
+                if who is None or who[0] != bucket:
+                    who = (bucket, Counter(), 0)
+                who[1][ip] += 1
+                who = (bucket, who[1], who[2] + (1 if e.get("rs") else 0))
+                self.port_who[port] = who
                 if n < self.cfg.spike_min or (port, bucket) in self.spiked or not warm:
                     continue
                 baseline = sum(counts.get(bucket - k, 0)
                                for k in range(1, BASELINE_BUCKETS + 1)) / BASELINE_BUCKETS
                 if n >= self.cfg.spike_factor * max(baseline, 1.0):
                     self.spiked.add((port, bucket))
+                    top_ip, top_n = who[1].most_common(1)[0]
+                    share = self.cfg.spike_one_source_share
+                    if share < 1.0 and (top_n >= share * n or who[2] >= share * n):
+                        # One scanner's sweep: the record list shows it, an alert would not
+                        # say more.
+                        self.spikes_one_source += 1
+                        continue
                     out.append({"type": "port_spike", "port": port, "a": e.get("a"),
                                 "title": f"Spike on port {port}",
                                 "detail": f"{n} records in 5 minutes, usually "
-                                          f"{baseline:.0f}"})
+                                          f"{baseline:.0f} · {len(who[1])} sources, the "
+                                          f"busiest {top_ip} ({round(100 * top_n / n)}%)",
+                                "ip": top_ip})
         if now - self.last_prune > 60:
             self._prune(now)
         return self._limit(out, now)
@@ -131,5 +149,7 @@ class Alerts:
             if not counts:
                 del self.port_buckets[port]
         self.spiked = {(p, b) for p, b in self.spiked if b >= oldest}
+        current = int(now // BUCKET_S)
+        self.port_who = {p: w for p, w in self.port_who.items() if w[0] >= current - 1}
         limit = now - self.listed_memory_s
         self.listed_seen = {ip: t for ip, t in self.listed_seen.items() if t >= limit}

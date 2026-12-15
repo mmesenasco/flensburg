@@ -230,7 +230,7 @@ def test_alerts():
     assert alerts.observe(ev(4, k="payload", dp=9200), now=NOW) == []
     spikes = []
     for i in range(10):
-        spikes += alerts.observe(ev(10 + i, dp=5555), now=NOW)
+        spikes += alerts.observe(ev(10 + i, dp=5555, ip=f"192.0.2.{50 + i}"), now=NOW)
     assert [a["type"] for a in spikes] == ["port_spike"]  # once per port and window
     flood = Alerts(AlertConfig(new_listed_min_level=0, warmup_min=0), 86400)
     many = [a for i in range(30) for a in flood.observe(

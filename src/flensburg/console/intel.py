@@ -455,6 +455,15 @@ def decoy_login(detail: dict[str, Any]) -> list[str | None] | None:
     keys = _decoy_fields(detail)
     if module == "rdp" or not keys:
         return None
+    if module == "vnc":
+        # VNC sends no user name, and its password only as a response to a challenge: a login
+        # attempt all the same. OpenCanary names the password when it is in its short list;
+        # otherwise the hub may recover it (vnc.VncCracker).
+        if "VNC CLIENT RESPONSE" not in keys and "VNC PASSWORD" not in keys:
+            return None
+        pw = keys.get("VNC PASSWORD")
+        known = isinstance(pw, str) and pw and not pw.startswith(("<", "["))
+        return ["vnc", None, shown(restore(pw)) if known else None]
     user = next((keys[k] for k in USER_KEYS if k in keys), None)
     password = next((keys[k] for k in PASS_KEYS if k in keys), None)
     if user is None and password is None:

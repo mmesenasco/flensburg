@@ -501,3 +501,18 @@ canvas.arcs { position: absolute; inset: 0; z-index: 450; pointer-events: none; 
 .legend .cat b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .legend .dash { width: 12px; height: 2px; border-radius: 1px; display: inline-block; }
 body.wall .ticker .totals { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; margin-bottom: 4px; }
+
+/* Decoy exchanges in the profile, grouped */
+.table-wrap { max-height: 260px; overflow: auto; }
+table.decoys { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.decoys th { text-align: left; color: var(--text-3); font-weight: normal; position: sticky; top: 0; background: var(--bg-2, var(--bg)); }
+table.decoys td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.decoys td:nth-child(2), table.decoys td.n { font-family: var(--mono); color: var(--text-3); white-space: nowrap; }
+table.decoys .fk { color: var(--text-3); }
+table.decoys code { font: 11.5px/1.4 var(--mono); overflow-wrap: anywhere; }
+.tops li.common { opacity: .55; }
+
+/* AI prompt tab */
+.prompt-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 6px 0 8px; font-size: 12px; }
+.prompt-body { width: 100%; box-sizing: border-box; font: 11.5px/1.4 var(--mono); background: var(--bg-2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 8px; resize: vertical; }
+.prompt-opts select { background: var(--panel); border: 1px solid var(--line-2); border-radius: 3px; padding: 3px 6px; color: var(--text); }

@@ -645,6 +645,8 @@
     return 65535;
   }
 
+  const DECOY_VOLATILE = /challenge|response|session|nonce|salt|^time|timestamp|^id$/i;
+
   function sizeCanvases() {
     for (const c of [spectrum, waterfall]) {
       const w = Math.max(200, Math.floor(c.clientWidth));
@@ -653,13 +655,23 @@
     const scale = $("scale");
     scale.replaceChildren();
     const marks = [0, 80, 443, 1024, 3389, 5900, 8080, 10000, 20000, 40000, 65535];
+    // Labels closer than their own width would run into each other ("1000020000"): keep the
+    // ends and drop the inner ones that do not fit.
+    const width = Math.max(1, scale.clientWidth || spectrum.clientWidth || 1000);
+    const room = (p) => 8 * String(p).length + 10;  // about a monospace digit at 11 px, plus a gap
+    const at = (p) => portToX(p, 1000) / 1000 * width;
+    const last = marks[marks.length - 1];
+    let prev = null;
     for (const p of marks) {
+      if (prev !== null && p !== last && (at(p) - at(prev) < (room(prev) + room(p)) / 2
+          || at(last) - at(p) < (room(p) + room(last)) / 2)) continue;
       const s = document.createElement("span");
       s.textContent = p;
       if (p === marks[0]) s.className = "first";
-      if (p === marks[marks.length - 1]) s.className = "last";
+      if (p === last) s.className = "last";
       s.style.left = (portToX(p, 1000) / 10) + "%";
       scale.append(s);
+      prev = p;
     }
   }
 
@@ -1112,9 +1124,10 @@
       ["seen by", d.visibility !== undefined ? `${d.visibility}% of RIPE RIS peers` : ""],
       ["RPKI", d.rpki || ""],
       ["block", d.block || ""],
-      ["abuse contact", d.abuse.join(", ") || "none published"],
+      ["abuse contact", d.abuse.join(", ") || ((d.missing || []).some((m) => m.includes("abuse")) ? "RIPEstat did not answer, try again later" : "none published")],
     ]);
     const notes = [];
+    if ((d.missing || []).length) notes.push(`Part of the answer is missing (${d.missing.join("; ")}): it is asked again next time.`);
     if (!d.announced) notes.push("The address is not announced on the Internet right now: packets claiming to come from it are probably forged, or the space was withdrawn.");
     if (days !== null && days < 30) notes.push(`The prefix appeared only ${days} days ago: fresh address space is often used for short campaigns, and sometimes hijacked.`);
     if (d.rpki === "invalid" || d.rpki === "invalid_asn" || d.rpki === "invalid_length") notes.push("RPKI invalid: the announcing network is not authorised for this prefix. A misconfiguration, or a hijack.");
@@ -1190,6 +1203,7 @@
     }
     for (const div of document.querySelectorAll("#detail .ptab")) div.hidden = div.id !== "ptab-" + name;
     if (name === "relations" && currentProfile && detailEvent && currentProfile.ip === detailEvent.ip) loadRelations(currentProfile.ip);
+    if (name === "prompt") fillPrompt();
     if (name === "activity" && currentProfile) {
       // The canvas had no width while its tab was hidden.
       const p = currentProfile.p || {};
@@ -1199,6 +1213,105 @@
   for (const b of document.querySelectorAll(".ptabs [data-ptab]")) {
     b.addEventListener("click", () => showProfileTab(b.dataset.ptab));
   }
+
+  /* -------------------------------------------------------------- AI prompt */
+
+  const PROMPT_GOALS = {
+    explain: "Explain what this record shows: the protocol and what the client tried to do, the tool or bot family it most likely comes from, and whether it is ordinary Internet background noise or something targeted. Say which fields support each conclusion.",
+    actor: "Assess the source from all its records: what kind of actor it is (research scanner, botnet node, brute forcer, exploit kit, human operator), what it is after, how it behaves over time, and how much attention it deserves. Separate what the data shows from what you infer.",
+    defend: "Say what a defender exposed to the same traffic should do: which services or versions are at risk, configuration hardening, and detection rules (Suricata/Snort, Sigma, or firewall rules) matching what the source did. Keep the rules specific to the evidence.",
+    iocs: "List indicators worth sharing (addresses, URLs, hashes, user agents, credentials lists, fingerprints) with a confidence for each and the reason, and point out which ones are shared infrastructure that should not be blocked blindly.",
+  };
+
+  // Compact copies of records: the fields that carry meaning, none of the console's bookkeeping.
+  function promptRecord(r, opts) {
+    const out = { time: new Date((r.t || r._t / 1000) * 1000).toISOString(), kind: r.k,
+      destination_ports: eventPorts(r), source_port: r.sp };
+    if (!opts.hideAntenna && r.a) out.antenna = r.a;
+    if (r.p) out.transport = r.p;
+    if (r.x) out.summary = r.x;
+    if (r.d && Object.keys(r.d).length) {
+      const d = { ...r.d };
+      if (!opts.passwords) {
+        if (d.logdata) d.logdata = Object.fromEntries(Object.entries(d.logdata).map(([k, v]) => [k, /pass/i.test(k) ? "(hidden)" : v]));
+        if (d.logins) d.logins = d.logins.map(([u]) => [u, "(hidden)"]);
+      }
+      out.detail = d;
+    }
+    if (r.cr) out.logins = opts.passwords ? r.cr : r.cr.map(([s, u]) => [s, u, "(hidden)"]);
+    if (r.ex) out.known_exploits = r.ex.map((id) => {
+      const x = state.exploits[id];
+      return x ? { id, name: exploitName(id), cves: x.cves.map((c) => c.id + (c.kev ? " (CISA KEV)" : "")) } : { id, name: exploitName(id) };
+    });
+    if (r.ix) out.indicators_in_payload = r.ix;
+    if (r.fm) out.families = r.fm;
+    if (r.tg) out.tags = r.tg;
+    if (r.i) out.ioc_lists = r.i;
+    if (r.rs) out.research_scanner = r.rs;
+    if (r.ci) out.client = r.ci;
+    if (r.iv) out.interest_level = r.iv;
+    const why = whySentence(r);
+    if (why) out.why_interesting = why;
+    return out;
+  }
+
+  function buildPrompt() {
+    const e = detailEvent || {};
+    const cp = currentProfile && currentProfile.ip === e.ip ? currentProfile : null;
+    const opts = { passwords: $("prompt-passwords").checked, hideAntenna: $("prompt-antenna").checked };
+    const goal = $("prompt-goal").value;
+    const lang = $("prompt-lang").value;
+    const p = (cp && cp.p) || {};
+    const g = (cp && cp.last && cp.last.g) || e.g || {};
+    const source = {
+      address: e.ip,
+      network: { asn: (cp && cp.asn) || g.asn || null, organisation: (cp && cp.org) || g.org || null, country: g.country || g.cc || null, city: g.city || null },
+    };
+    for (const [k, v] of Object.entries({
+      first_seen: p.first ? new Date(p.first * 1000).toISOString() : null,
+      last_seen: p.last ? new Date(p.last * 1000).toISOString() : null,
+      records: p.n, connections: p.connections, verdict: p.verdict, ioc_lists: p.listed, ioc_score: p.score,
+      research_scanner: p.research, ports: (p.ports || []).slice(0, 30), services: p.services,
+      tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, source_ports: p.source_ports,
+      sweep: p.sweep, tarpit_seconds: p.tarpit_s,
+      patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.sources} sources)`),
+      credentials_tried: p.credentials ? p.credentials.slice(0, 40).map(([u, pw, n]) => (opts.passwords ? [u, pw, n] : [u, n])) : undefined,
+      other_sources_in_same_network: p.same_network,
+    })) if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length)) source[k] = v;
+    const out = {
+      task: PROMPT_GOALS[goal] + (lang ? ` Answer in ${lang}.` : ""),
+      context: "These records come from an Internet-facing sensor that exposes no real service: a tarpit, decoy services (OpenCanary), a listener that keeps the first bytes clients send, and a make-believe BusyBox shell. Every connection to it is unsolicited. Logins are what scanners tried against the decoys, not anyone's real credentials. The sensor never fetched anything the clients named, so URLs and hosts in payloads were not visited. Time is UTC.",
+      guidance: "Base the answer on these fields; say plainly when they are not enough to conclude something, and do not invent indicators that are not in the data.",
+    };
+    if (e.k) out.record_clicked = promptRecord(e, opts);
+    out.source = source;
+    if ($("prompt-records").checked && cp && cp.records) {
+      out.recent_records = cp.records.slice(-25).filter((r) => r !== e).map((r) => promptRecord(r, opts));
+    }
+    return JSON.stringify(out, null, 2);
+  }
+
+  function fillPrompt() {
+    const text = buildPrompt();
+    $("prompt-body").value = text;
+    $("prompt-size").textContent = `${text.length.toLocaleString()} characters, about ${Math.ceil(text.length / 4).toLocaleString()} tokens`;
+    $("prompt-copy").textContent = "Copy";
+  }
+  for (const id of ["prompt-goal", "prompt-records", "prompt-passwords", "prompt-antenna", "prompt-lang"]) {
+    $(id).addEventListener("change", fillPrompt);
+  }
+  $("prompt-copy").addEventListener("click", async () => {
+    const body = $("prompt-body");
+    try {
+      // The clipboard API needs HTTPS; on plain http the old way still works.
+      if (window.isSecureContext && navigator.clipboard) await navigator.clipboard.writeText(body.value);
+      else { body.select(); if (!document.execCommand("copy")) throw new Error("copy refused"); }
+      $("prompt-copy").textContent = "Copied";
+    } catch (err) {
+      body.select();
+      $("prompt-copy").textContent = "Press Ctrl+C";
+    }
+  });
 
   function setTabCount(id, n) {
     $(id).textContent = n ? String(n) : "";
@@ -1616,11 +1729,49 @@
 
     const samples = new Map();
     const raw = new Map();
+    // Decoy records read better as a table, one row per kind of exchange. Fields that change on
+    // every connection (a VNC challenge, a session id) are left out of the grouping, or a brute
+    // force would give a thousand rows.
+    const decoys = new Map();
     for (const r of records) {
-      if (r.k !== "payload" && r.k !== "decoy") continue;
+      if (r.k !== "decoy") continue;
+      const fields = Object.entries(r.d.logdata || {})
+        .filter(([k]) => !DECOY_VOLATILE.test(k))
+        .map(([k, v]) => [k.toLowerCase().replace(/_/g, " "), typeof v === "string" ? v : JSON.stringify(v)]);
+      if (r.cr && r.cr[0] && r.cr[0][0] === "vnc") {
+        // OpenCanary names only passwords from its short list; the console may have recovered
+        // the others from the challenge and the response.
+        const i = fields.findIndex(([k, v]) => k === "vnc password" && String(v).startsWith("<"));
+        if (i >= 0) fields.splice(i, 1, r.cr[0][2] ? ["password (recovered)", r.cr[0][2]] : ["password", "not recovered"]);
+      }
+      const what = r.x || r.d.module || "decoy";
+      const key = what + "\u0000" + JSON.stringify(fields);
+      const row = decoys.get(key) || { what, port: eventPorts(r).join(","), fields, n: 0, last: 0 };
+      row.n++;
+      row.last = Math.max(row.last, r.t);
+      decoys.set(key, row);
+    }
+    $("profile-decoys-box").hidden = !decoys.size;
+    const dtable = $("profile-decoys");
+    dtable.replaceChildren();
+    for (const row of [...decoys.values()].sort((a, b) => b.n - a.n).slice(0, 60)) {
+      const tr = document.createElement("tr");
+      const fields = document.createElement("td");
+      for (const [k, v] of row.fields) {
+        fields.append(Object.assign(document.createElement("span"), { className: "fk", textContent: k + " " }),
+          Object.assign(document.createElement("code"), { textContent: String(v).slice(0, 300) }), " ");
+      }
+      if (!row.fields.length) fields.append(Object.assign(document.createElement("span"), { className: "hint", textContent: "no details" }));
+      tr.append(Object.assign(document.createElement("td"), { textContent: row.what }),
+        Object.assign(document.createElement("td"), { textContent: row.port }),
+        fields,
+        Object.assign(document.createElement("td"), { className: "n", textContent: row.n > 1 ? `×${row.n}` : "" }));
+      dtable.append(tr);
+    }
+    for (const r of records) {
+      if (r.k !== "payload") continue;
       let text = r.x || "";
-      if (r.k === "payload" && r.d.text) text = r.d.text;
-      if (r.k === "decoy" && r.d.logdata) text = `${r.x} ${JSON.stringify(r.d.logdata)}`;
+      if (r.d.text) text = r.d.text;
       const key = `${r.k} → ${eventPorts(r).join(",")}: ${text}`.slice(0, 400);
       samples.set(key, (samples.get(key) || 0) + 1);
       if (r.d && r.d.data_b64 && !raw.has(key)) raw.set(key, r.d.data_b64);
@@ -1735,8 +1886,8 @@
     $("profile-creds").replaceChildren(...creds.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
 
     $("profile-patterns").replaceChildren(...(p.patterns || []).map((pt) =>
-      li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}`, pt.sources,
-         () => { $("detail").close(); showPattern(pt.kind, pt.id); })));
+      li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}${pt.common ? " · common" : ""}`, pt.sources,
+         () => { $("detail").close(); showPattern(pt.kind, pt.id); }, pt.common ? "common" : "")));
     if (!(p.patterns || []).length) $("profile-patterns").append(li("none yet", ""));
 
     $("profile-neighbours").replaceChildren(...(p.neighbours || []).slice(0, 20).map((n) =>
@@ -2398,7 +2549,7 @@
       [...spark.children].forEach((bar, i) => { bar.style.height = `${2 + 16 * t.series[i] / max}px`; });
       tr.append(Object.assign(document.createElement("td"), { textContent: `${t.family}: ${t.name}${t.spike ? "  ▲" : ""}`, title: t.about || t.tag }), spark,
         Object.assign(document.createElement("td"), { textContent: String(t.today) }),
-        Object.assign(document.createElement("td"), { textContent: t.baseline === null ? "" : String(t.baseline) }));
+        Object.assign(document.createElement("td"), { textContent: t.new ? "new" : t.baseline === null ? "" : String(t.baseline), title: t.new ? "not seen on the days before: a new tag, not a surge" : "" }));
       tr.addEventListener("click", () => { $("analysis").close(); setField("f-tag", t.tag, false); });
       return tr;
     });
@@ -3573,7 +3724,11 @@
     toast({ type: "info", title: res.error ? "Cannot watch" : `Watching ${detailEvent.ip}`, detail: res.error || "A critical alert as soon as it shows up again." });
   });
   function notifyState() {
-    const s = !("Notification" in window) ? "not available in this browser" : Notification.permission === "granted" ? "on" : Notification.permission === "denied" ? "blocked in the browser settings" : "";
+    // Browsers allow notifications only on HTTPS pages (or localhost).
+    const s = !window.isSecureContext ? "not available: browsers allow them only on HTTPS pages (put the console behind a reverse proxy with HTTPS, or use an ntfy webhook for your phone)"
+      : !("Notification" in window) ? "not available in this browser"
+      : Notification.permission === "granted" ? "on"
+      : Notification.permission === "denied" ? "blocked in the browser settings" : "";
     $("watch-notify-state").textContent = s;
     $("watch-notify").hidden = s === "on" || s.startsWith("not");
   }

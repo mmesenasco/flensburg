@@ -8,7 +8,7 @@ def test_quiet_listed_sources_go_to_the_hourly_digest():
     a = Alerts(AlertConfig(warmup_min=0), 86400)
     assert a.observe({"t": T, "ip": "192.0.2.1", "i": ["ipsum"], "k": "syn"}, T) == []
     loud = a.observe(
-        {"t": T + 1, "ip": "192.0.2.2", "i": ["feodo"], "k": "payload", "iv": 2}, T + 1
+        {"t": T + 1, "ip": "192.0.2.2", "i": ["feodo"], "k": "payload", "iv": 3}, T + 1
     )
     assert [x["type"] for x in loud] == ["new_listed_source"]
     a.observe({"t": T + 2, "ip": "192.0.2.3", "i": ["ipsum"], "k": "syn"}, T + 2)
