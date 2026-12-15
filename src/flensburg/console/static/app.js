@@ -398,8 +398,7 @@
     if (g.lat === 0 && g.lon === 0) return;  // "null island": a missing geolocation
     let s = sources.get(e.ip);
     if (!s) {
-      s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null, line: null,
-            antennas: new Set() };
+      s = { n: 0, last: 0, listed: false, g, ip: e.ip, marker: null, antennas: new Set() };
       sources.set(e.ip, s);
     }
     s.n += weight;
@@ -411,21 +410,6 @@
     s.antennas.add(e.a);
     const color = sourceColor(s);
     const opacity = fade(now - s.last, windowMs);
-    // A quiet static line from the source to the antenna that heard it — a real map layer, so
-    // it pans and clears with the map and leaves nothing behind (the old animated arc did not).
-    if (!s.line) {
-      const a = state.antennas.find((x) => x.name === e.a);
-      if (a && Number.isFinite(a.lat) && Number.isFinite(a.lon)) {
-        let lon = g.lon;  // cross the date line the short way
-        if (lon - a.lon > 180) lon -= 360;
-        if (a.lon - lon > 180) lon += 360;
-        s.line = L.polyline([[g.lat, lon], [a.lat, a.lon]],
-          { color, weight: 1, opacity: opacity * 0.5, interactive: false });
-        sourceLayer.addLayer(s.line);
-      }
-    } else {
-      s.line.setStyle({ color, opacity: opacity * 0.5 });
-    }
     if (!s.marker) {
       s.marker = L.circleMarker([g.lat, g.lon], { radius: radius(s.n), color, weight: 1,
         fillColor: color, fillOpacity: opacity * 0.55, opacity });
@@ -463,13 +447,11 @@
       // full rebuild. Remove it here so it does not stay as a stale dot.
       if (windowMs && now - s.last > windowMs) {
         if (s.marker) sourceLayer.removeLayer(s.marker);
-        if (s.line) sourceLayer.removeLayer(s.line);
         sources.delete(ip);
         continue;
       }
       const o = fade(now - s.last, windowMs);
       if (s.marker) s.marker.setStyle({ opacity: o, fillOpacity: o * 0.55 });
-      if (s.line) s.line.setStyle({ opacity: o * 0.5 });
     }
   }
 
@@ -481,10 +463,48 @@
   const CATEGORY_NAMES = { exploit: "exploit or malware", shell: "shell commands", login: "logins",
     probe: "probes and data", tarpit: "tarpit", backscatter: "backscatter", research: "research scanners", scan: "scans" };
 
-  // A new record used to fly from its source to the antenna as an animated arc. That canvas
-  // overlay left stray marks on the map when it was panned or zoomed, so it was removed: the
-  // source dots (which fade as they age) already show where the traffic comes from.
-  function flash() {}
+  // When a record arrives, a short line flashes from its source to the antenna that heard it
+  // and fades out in under a second. These are real Leaflet layers (not a raw canvas overlay),
+  // so they pan and clear with the map and leave nothing behind, and each one is removed once
+  // it has faded — nothing persists on the map.
+  const FLASH_MS = 850, MAX_FLASHES = 160;
+  const flashes = [];
+  let flashFrame = null;
+
+  function flash(e) {
+    const a = state.antennas.find((x) => x.name === e.a);
+    if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lon) || !e.g) return;
+    if (!Number.isFinite(e.g.lat) || !Number.isFinite(e.g.lon)) return;
+    if (e.g.lat === 0 && e.g.lon === 0) return;  // "null island": a missing geolocation
+    if (flashes.length >= MAX_FLASHES) {
+      const old = flashes.shift();
+      sourceLayer.removeLayer(old.line);
+    }
+    let lon = e.g.lon;  // cross the date line the short way
+    if (lon - a.lon > 180) lon -= 360;
+    if (a.lon - lon > 180) lon += 360;
+    const color = CATEGORY_COLORS[e.ct] || CATEGORY_COLORS.scan;
+    const line = L.polyline([[e.g.lat, lon], [a.lat, a.lon]],
+      { color, weight: (e.iv || 0) >= 2 || e.wl ? 1.6 : 1, opacity: 0.6, interactive: false });
+    sourceLayer.addLayer(line);
+    flashes.push({ line, start: performance.now() });
+    if (!flashFrame) flashFrame = requestAnimationFrame(stepFlashes);
+  }
+
+  function stepFlashes(now) {
+    flashFrame = null;
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      const f = flashes[i];
+      const age = now - f.start;
+      if (age >= FLASH_MS) {
+        sourceLayer.removeLayer(f.line);
+        flashes.splice(i, 1);
+      } else {
+        f.line.setStyle({ opacity: 0.6 * (1 - age / FLASH_MS) });
+      }
+    }
+    if (flashes.length) flashFrame = requestAnimationFrame(stepFlashes);
+  }
 
   /* --------------------------------------------------------- day and night */
 
@@ -3655,6 +3675,7 @@
     if (perSource(f)) matching = perSourceFilter(matching, f);
     sources.clear();
     sourceLayer.clearLayers();
+    flashes.length = 0;  // the flash lines lived on that layer; drop the stale references
     rows = [];
     spectrumBins = new Float32Array(spectrum.width);
     spectrumListed = new Float32Array(spectrum.width);
