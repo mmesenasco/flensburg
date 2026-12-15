@@ -32,7 +32,7 @@ class MispSightings:
         if cfg.enabled and cfg.key_file is not None:
             self.key = cfg.key_file.read_text(encoding="utf-8").strip() or None
         self.pending: dict[str, float] = {}  # address -> time of the latest record
-        self.sent_at: dict[str, float] = {}  # address -> when its last sighting went out
+        self.sent_at: dict[str, float] = {}  # address -> record time of its last sighting
         self.sent = 0
         self.batches = 0
         self.last: float | None = None
@@ -105,10 +105,11 @@ class MispSightings:
                 self.pending.setdefault(ip, t)
             return
         now = time.time()
-        for ip, _ in items:
-            self.sent_at[ip] = now
+        for ip, t in items:  # in record time, like the check in observe()
+            self.sent_at[ip] = t
         if len(self.sent_at) > 200_000:
-            cutoff = now - self.cfg.repeat_h * 3600
+            newest = max(self.sent_at.values())
+            cutoff = newest - self.cfg.repeat_h * 3600
             self.sent_at = {k: v for k, v in self.sent_at.items() if v >= cutoff}
         self.sent += len(items)
         self.batches += 1

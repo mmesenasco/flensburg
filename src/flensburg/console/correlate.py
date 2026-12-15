@@ -28,20 +28,23 @@ from typing import Any
 from . import attack
 from .dissect import source_port_habit
 from .intel import BY_ID
+from .shellcluster import ShellClusters
 from .tags import describe, verdict
 
 KINDS = ("tcp", "http", "tls", "client", "exploit", "host", "cred", "wordlist", "commands",
-         "payload", "decoy", "ports")
+         "variant", "payload", "decoy", "ports")
 CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_enter",
                               "tarpit_exit"})
 KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS client (JA4)",
               "client": "Client says",
               "commands": "Shell commands",
+              "variant": "Bot variant",
               "exploit": "Known exploit",
               "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
               "payload": "Payload", "decoy": "Decoy action", "ports": "Port set"}
 # Kinds where something never seen before is worth a look, most interesting first.
-CURIOUS_KINDS = ("exploit", "host", "commands", "payload", "tls", "http", "wordlist", "decoy")
+CURIOUS_KINDS = ("exploit", "host", "commands", "variant", "payload", "tls", "http", "wordlist",
+                 "decoy")
 MAX_CREDS = 64  # distinct username and password pairs kept per source
 WORDLIST_OPENING = 3  # the first pairs a source tries, in order, identify its list
 MAX_PORTS = 64
@@ -272,6 +275,7 @@ class Correlator:
         self.sources: dict[str, Source] = {}
         self.patterns: dict[str, Pattern] = {}
         self.last_prune = 0.0
+        self.shells = ShellClusters()
 
     # -- feeding --------------------------------------------------------------------------
 
@@ -344,6 +348,19 @@ class Correlator:
                 seq = command_sequence(detail.get("commands") or [])
                 if seq:
                     joined.append(self._join(s, "commands", seq[0], seq[1], t))
+                    placed = self.shells.add(ip, seq[0].split("\n"), t)
+                    if placed is not None:
+                        variant, members = placed
+                        label = f"{len(variant.sequences)} variants of: {variant.label}"
+                        for member, when in members:
+                            other = self.sources.get(member)
+                            if other is not None:
+                                got = self._join(other, "variant", variant.key, label, when)
+                                if member == ip:
+                                    joined.append(got)
+                        p = self.patterns.get(pattern_id("variant", variant.key))
+                        if p is not None:
+                            p.label = label
             if kind == "payload" and detail.get("protocol") == "http":
                 fp = http_fingerprint(detail)
                 if fp:
@@ -978,8 +995,8 @@ class Investigations:
 
 # Pattern kinds strong enough to tie two sources to one campaign. TCP fingerprints and port
 # sets are left out: thousands of unrelated sources share them.
-CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "commands", "http", "tls", "payload", "decoy",
-                  "cred")
+CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "commands", "variant", "http", "tls", "payload",
+                  "decoy", "cred")
 CAMPAIGN_MAX_MEMBERS = 150  # bigger patterns are background noise, not a campaign
 
 
