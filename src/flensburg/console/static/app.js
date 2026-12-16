@@ -2563,6 +2563,10 @@
     const rej = (p.rejected || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
     if (rej) add("Logins refused", rej + (p.login_policy && POLICY[p.login_policy] ? ` — shell ${POLICY[p.login_policy]}` : ""));
     if (p.targets && p.targets.length) add("Credentials target", p.targets.join(", "));
+    if (p.blocked) add("Blocked by the sensor", `${p.blocked.label} — ${p.blocked.count.toLocaleString()} times`);
+    if (p.tarpit_timeouts && p.tarpit_timeouts.timeouts && p.tarpit_timeouts.timeouts.length) {
+      add("Tarpit timeout", p.tarpit_timeouts.timeouts.map((s) => duration(s)).join(" and ") + " (disconnect time, a trait of the bot)");
+    }
     const daily = detailHistory && detailHistory.daily;
     if (daily && daily.regular) {
       add("Comes back on schedule", `On ${daily.days} days it started at about ${daily.time_utc} UTC (within ${daily.spread_min} minutes): a scheduled job, like a cron entry, rather than a person.`);
@@ -3415,7 +3419,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set", dropper: "Dropper" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set", dropper: "Dropper", cohort: "Started together" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -4896,6 +4900,9 @@
         span.append(led, sw, a.name);
         return span;
       }));
+      fillKv($("st-blocked"), (st.blocked || []).length
+        ? st.blocked.map((b) => [b.label, `${b.sources} source${b.sources > 1 ? "s" : ""}, ${b.repeats.toLocaleString()} times`])
+        : [["—", "nothing stuck right now"]]);
       fillKv($("st-antennas"), st.antennas.flatMap((a) => [
         [a.name, a.connected ? "connected" : "not connected", a.connected ? "" : "bad"],
         ["  records", `${a.records.toLocaleString()} (last #${a.last_seq ?? "-"})`],
