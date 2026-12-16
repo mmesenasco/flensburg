@@ -355,6 +355,12 @@ class MemoryConfig(_Strict):
 
     enabled: bool = True
     days: int = Field(30, ge=2, le=3650)
+    # Compact daily counts (records, sources, categories, verdicts, levels, top countries/ASNs)
+    # for long-term trends are kept this long — they cost a few MB a year, far less than the
+    # per-source rows above, which stay at ``days``.
+    trend_days: int = Field(730, ge=7, le=3650)
+    # Hourly counts are kept this long for medium-term detail, then only the daily rollup remains.
+    hour_days: int = Field(60, ge=2, le=3650)
     max_mb: int = Field(300, ge=16, le=100_000)
     # A pattern counts as new when first seen within these hours.
     new_hours: float = Field(24, ge=1, le=24 * 30)

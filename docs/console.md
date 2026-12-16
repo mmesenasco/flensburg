@@ -262,6 +262,15 @@ line per source per day and one per pattern per day for `memory.days` (30), in i
 what it did each day; a pattern shows how many sources it had each day and when it was first
 seen. Pattern members show on how many days they were seen.
 
+**Long-term trends.** Alongside those per-source rows, the console keeps compact daily counts —
+records and unique sources, broken down by category, verdict, interest level and the top
+countries and ASNs — for `memory.trend_days` (730). These are only counts, a few MB a year, so
+they outlive the heavier per-source rows, which stay at `memory.days`. Hourly counts are kept
+for `memory.hour_days` (60) for medium-term detail, then rolled into the daily figures. The
+**Trends** tab charts them over a chosen range (7 days to 2 years), hourly for the recent window
+and daily beyond it: volume by category, the verdict mix, interest levels, and the busiest
+countries and ASNs over time. The data is served at `/api/timeline`.
+
 **Your notes and labels.** Every source and every pattern can have a label (up to 40
 characters, for example "telnet botnet") and a note. Labels show in the live list, on the map
 and in patterns, and *Your labels* filters on them (any labelled source, none, or one label).
