@@ -2555,10 +2555,13 @@
     if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
     if (p.source_ports) add("Source ports (scanner)", p.source_ports.text);
     if (p.source_ports_kernel) add("Source ports (kernel)", p.source_ports_kernel.text);
+    const POLICY = { any: "accepts any login", listed: "accepts only listed factory passwords", third: "accepts on the third try" };
     if (p.logins) {
       const acc = (p.accepted || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
       add("Got into the shell", `${p.logins} time${p.logins > 1 ? "s" : ""}${acc ? " — accepted " + acc : ""}`);
     }
+    const rej = (p.rejected || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
+    if (rej) add("Logins refused", rej + (p.login_policy && POLICY[p.login_policy] ? ` — shell ${POLICY[p.login_policy]}` : ""));
     if (p.targets && p.targets.length) add("Credentials target", p.targets.join(", "));
     const daily = detailHistory && detailHistory.daily;
     if (daily && daily.regular) {

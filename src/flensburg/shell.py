@@ -677,6 +677,7 @@ class Shells:
                 "times_ms": session.times_ms, "replies": session.replies,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
+            detail["login_policy"] = self.cfg.login  # which rule the fake shell used to decide
             if logged_in and tries:
                 u, p = tries[-1]  # the pair that _accept let in
                 detail["accepted"] = [u[:64],
