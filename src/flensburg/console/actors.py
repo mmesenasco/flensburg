@@ -31,7 +31,7 @@ from .tracked import ANCHOR_KINDS
 
 VERDICT_RANK = {"malicious": 3, "suspicious": 2, "unknown": 1, "benign": 0}
 MAX_MEMBERS = 200  # addresses an actor row carries, for the dossier
-STRONG_KINDS = frozenset({"host", "commands", "variant", "wordlist"})
+STRONG_KINDS = frozenset({"host", "commands", "variant", "wordlist", "dropper"})
 
 
 def score_parts(s: Source, days: int = 0) -> dict[str, float]:

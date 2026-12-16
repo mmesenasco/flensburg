@@ -31,7 +31,7 @@ from .intel import BY_ID
 COMMON_TOOLS = frozenset({"tool:masscan-like", "tool:crafted", "tool:nmap-syn", "tool:zgrab",
                           "tool:go", "tool:python", "tool:curl"})
 DISTINCTIVE = frozenset({"exploit", "host", "commands", "variant", "marker", "multi",
-                         "wordlist", "http", "tls"})
+                         "wordlist", "http", "tls", "dropper"})
 NEW_PATTERN_KINDS = frozenset({"exploit", "host", "commands", "variant", "marker", "payload",
                                "tls", "http", "wordlist", "decoy"})
 NEW_SOURCE_S = 600

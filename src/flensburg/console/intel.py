@@ -533,6 +533,10 @@ def client_identity(kind: str, detail: dict[str, Any]) -> list[list[str]]:
       ``Administr`` is ``Administrator`` typed into the client) and the protocols requested.
     - MSSQL: the client library, application and host names of the login packet.
     """
+    if kind == "session":
+        neg = detail.get("telnet_neg")
+        # The telnet option negotiation (e.g. fe01 = IAC DONT ECHO) differs between bot families.
+        return [["telnet", "negotiation " + " ".join(neg[:12])]] if neg else []
     if kind != "decoy":
         return []
     module = str(detail.get("module", ""))
