@@ -435,10 +435,16 @@ class Hub:
         first_seen = last_day = since = None
         new_patterns: list[tuple[str, str]] = []
         groups: list[tuple[str, int]] = []
+        repeat = False
         if self.correlator is not None:
             joined = self.correlator.observe(event)
             ip = event.get("ip")
             src = self.correlator.sources.get(ip) if ip else None
+            if event["k"] == "session" and src is not None:
+                # An identical shell session we have already had from this source: the same
+                # dropper, commands or check marker seen before. Worth a look once, not 392 times.
+                repeat = any(src.pattern_hits.get(pid, 0) > 1 for pid, kind, _ in joined
+                             if kind in ("dropper", "commands", "marker"))
             if src is not None and event["k"] == "syn":
                 event["np"] = len(src.ports) + src.ports_other
                 self._maybe_scan_event(ip, src)
@@ -462,7 +468,7 @@ class Hub:
         visits = self._tarpit_visit(event) if event["k"] == "tarpit_enter" else 0
         lvl, why = assess(event, first_seen=first_seen, last_day=last_day, memory_since=since,
                           new_patterns=new_patterns, groups=groups, kev=self.kev, targeted=hit,
-                          tarpit_visits=visits)
+                          tarpit_visits=visits, repeat=repeat)
         if event.get("ac"):
             # A tracked actor: always worth a dot, two for a new address of it.
             lvl = max(lvl, 2 if event.get("acn") else 1)

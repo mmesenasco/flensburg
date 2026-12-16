@@ -684,3 +684,34 @@ class Epss:
     def status(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "cves": len(self.scores), "updated": self.updated,
                 "error": self.error, "license": "EPSS by FIRST, published openly"}
+
+
+# Credentials a Mirai-style wordlist tries, and the device family each one belongs to, so the
+# card can say what a campaign is hunting. Keyed on the password (where it is distinctive) or on
+# the user/password pair. Not exhaustive; it names the families that appear in the wild.
+_DEVICE_BY_PASSWORD = {
+    "xc3511": "XiongMai DVR / IP camera", "vizxv": "Dahua DVR", "7ujMko0vizxv": "Dahua DVR",
+    "7ujMko0admin": "Dahua DVR", "gpon": "GPON fibre ONT", "chtngpon": "GPON fibre ONT (CHT)",
+    "hg2x0": "Huawei HG router", "GM8182": "GM8182 IP camera", "hi3518": "HiSilicon DVR",
+    "jvbzd": "HiSilicon DVR", "cat1029": "HiSilicon DVR", "ttcn@77CN": "operator CPE",
+    "Cuc@YHfw": "operator CPE", "1001chin": "Zhone / DSL modem", "zlxx.": "Zyxel device",
+}
+_DEVICE_BY_USER = {
+    "e8telnet": "ZTE / China Telecom E8 modem", "8ehomeasb": "China Telecom E8 modem",
+    "draytek": "DrayTek router", "ruijie": "Ruijie network gear", "cht": "GPON fibre ONT (CHT)",
+    "yhtcAdmin": "operator CPE",
+}
+
+
+def device_families(creds: Any) -> list[str]:
+    """The device families a source's tried credentials point at (GPON, DrayTek, XiongMai DVR…),
+    most-tried first, from [user, password] pairs."""
+    from collections import Counter
+    hits: Counter = Counter()
+    for pair in creds or ():
+        user = str(pair[0]) if len(pair) > 0 else ""
+        password = str(pair[1]) if len(pair) > 1 else ""
+        fam = _DEVICE_BY_PASSWORD.get(password) or _DEVICE_BY_USER.get(user)
+        if fam:
+            hits[fam] += 1
+    return [fam for fam, _ in hits.most_common(8)]

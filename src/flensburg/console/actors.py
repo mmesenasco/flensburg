@@ -26,6 +26,7 @@ from typing import Any
 from . import attack
 from .correlate import CAMPAIGN_KINDS, TIMES, Analysis, Correlator, Source
 from .filters import Filters
+from .intel import device_families
 from .tags import describe, drop_generic_actor, intent, verdict
 from .tracked import ANCHOR_KINDS
 
@@ -303,6 +304,7 @@ class Actors:
                      if t in set(drop_generic_actor(tag_members))],
             "techniques": techniques,
             "credentials": [[u, p, n] for (u, p), n in creds.most_common(30)],
+            "targets": device_families(creds),
             "credentials_total": len(creds),
             # Credentials more than one member tried: when several addresses recover the same
             # password, that shared secret is the campaign's signature. [user, password,
