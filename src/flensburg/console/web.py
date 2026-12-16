@@ -276,6 +276,8 @@ class ConsoleWeb:
                      "ripestat": bool(self.lookups and self.lookups.cfg.ripestat),
                      "cyberchef": self.cyberchef_url,
                      "memory": self.memory is not None})
+        if self.hub.correlator is not None:
+            body["blocked"] = self.hub.correlator.blocked()
         return web.json_response(body)
 
     # -- live stream ----------------------------------------------------------------------

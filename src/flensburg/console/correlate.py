@@ -273,7 +273,8 @@ def echo_marker(commands: list) -> str | None:
 class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
-                 "times", "sequence", "tarpit_s", "summaries", "creds", "services",
+                 "times", "sequence", "tarpit_s", "tarpit_durations", "summaries", "creds",
+                 "services",
                  "hops", "sports_crafted", "sports_kernel", "tags", "conns", "clients",
                  "conn_times", "blind_creds",
                  "protocols", "pattern_hits", "logins", "accepted", "service_hits", "login_policy")
@@ -295,6 +296,7 @@ class Source:
         self.times: deque[float] = deque(maxlen=TIMES)
         self.sequence: deque[int] = deque(maxlen=TIMES)
         self.tarpit_s = 0.0
+        self.tarpit_durations: deque[float] = deque(maxlen=TIMES)  # each visit, for the histogram
         self.summaries = 0
         self.creds: dict[tuple[str | None, str | None], int] = {}
         self.services: Counter = Counter()
@@ -370,6 +372,33 @@ def port_bands(ports: Counter, other: int = 0) -> dict[str, int]:
     dynamic = sum(1 for p in ports if p > 49151)
     return {"distinct": len(ports) + other, "system": system, "registered": registered,
             "dynamic": dynamic + other, "untracked": other}
+
+
+_TARPIT_BUCKETS = ((0, 30), (30, 60), (60, 120), (120, 300), (300, 600), (600, 1200),
+                   (1200, 3600), (3600, None))
+
+
+def tarpit_timeouts(durations: list[float]) -> dict[str, Any] | None:
+    """A histogram of how long a source stayed in the tarpit, and the one or two characteristic
+    timeouts it comes back to. A fixed disconnect time is a trait of the bot's process, so it is
+    part of its fingerprint (120/130 s for some families, ~17 min for others)."""
+    if len(durations) < 3:
+        return None
+    hist = []
+    for lo, hi in _TARPIT_BUCKETS:
+        members = [d for d in durations if d >= lo and (hi is None or d < hi)]
+        if members:
+            hist.append({"lo": lo, "hi": hi, "n": len(members),
+                         "typical": round(statistics.median(members))})
+    # Characteristic timeouts: the typical value of each bucket holding at least a fifth of the
+    # visits (and at least three), most-populated first.
+    strong = sorted((b for b in hist if b["n"] >= max(3, 0.2 * len(durations))),
+                    key=lambda b: -b["n"])
+    return {"histogram": hist, "timeouts": [b["typical"] for b in strong[:2]],
+            "visits": len(durations)}
+
+
+STUCK_MIN = 30  # how many times a source must repeat a step before it counts as blocked
 
 
 def sweep(sequence: list[int]) -> str | None:
@@ -542,6 +571,7 @@ class Correlator:
             held = detail.get("duration_s")
             if isinstance(held, int | float):
                 s.tarpit_s += float(held)
+                s.tarpit_durations.append(float(held))
         for proto, label in e.get("ci") or ():
             key = f"{proto}: {label}"[:160]
             if key in s.clients or len(s.clients) < 16:
@@ -814,6 +844,69 @@ class Correlator:
                 "listed": list(s.feeds), "research": s.research, "first": s.first,
                 "last": s.last}
 
+    def stuck_step(self, s: Source) -> dict[str, Any] | None:
+        """When a source repeats the same incomplete step many times without getting past it:
+        the sensor is holding it there. Grouped across sources (see ``blocked``), these say
+        what in the sensor is worth improving."""
+        k = s.kinds
+        conns = sum(k.get(x, 0) for x in ("connect", "tarpit_enter", "decoy", "session"))
+        if conns < STUCK_MIN:
+            return None
+        got_shell = bool(k.get("session") and s.service_hits.get("telnet", 0) and s.logins)
+        if k.get("tarpit_enter", 0) >= 0.6 * conns and not got_shell:
+            return {"step": "tarpit-banner", "count": k["tarpit_enter"],
+                    "label": "held in the tarpit, waiting for the server banner"}
+        if s.service_hits.get("rdp", 0) >= 0.6 * conns:
+            return {"step": "rdp-handshake", "count": s.service_hits["rdp"],
+                    "label": "RDP handshake never completes (the decoy does not finish "
+                             "TLS + CredSSP)"}
+        dropper = any(hits >= 3 and (p := self.patterns.get(pid)) is not None and p.kind
+                      == "dropper" for pid, hits in s.pattern_hits.items())
+        if dropper and k.get("session", 0) >= STUCK_MIN:
+            return {"step": "dropper-loop", "count": k["session"],
+                    "label": "reaches the dropper, then starts over"}
+        return None
+
+    def blocked(self) -> list[dict[str, Any]]:
+        """The blocked-source steps across all sources, each with how many sources are stuck
+        there and how many times in all — a priority list for improving the sensor."""
+        by_step: dict[str, dict[str, Any]] = {}
+        for s in self.sources.values():
+            st = self.stuck_step(s)
+            if st is None:
+                continue
+            row = by_step.setdefault(st["step"], {"step": st["step"], "label": st["label"],
+                                                  "sources": 0, "repeats": 0})
+            row["sources"] += 1
+            row["repeats"] += st["count"]
+        return sorted(by_step.values(), key=lambda r: -r["repeats"])
+
+    def cohorts(self, window_s: float = 5.0) -> list[tuple[str, list[str]]]:
+        """Sources that share a TCP fingerprint and whose first-seen times are within a few
+        seconds of each other: a campaign launched on many addresses at once."""
+        by_fp: dict[str, list[Source]] = defaultdict(list)
+        for s in self.sources.values():
+            for pid in s.patterns:
+                p = self.patterns.get(pid)
+                if p is not None and p.kind == "tcp":
+                    by_fp[pid].append(s)
+        out: list[tuple[str, list[str]]] = []
+        for pid, group in by_fp.items():
+            if len(group) < 2:
+                continue
+            group.sort(key=lambda s: s.first)
+            run = [group[0]]
+            for s in group[1:]:
+                if s.first - run[-1].first <= window_s:
+                    run.append(s)
+                else:
+                    if len(run) >= 2:
+                        out.append((pid, [x.ip for x in run]))
+                    run = [s]
+            if len(run) >= 2:
+                out.append((pid, [x.ip for x in run]))
+        return out
+
     def profile(self, ip: str) -> dict[str, Any] | None:
         s = self.sources.get(ip)
         if s is None:
@@ -849,6 +942,8 @@ class Correlator:
             "antennas": sorted(s.antennas),
             "score": s.score,
             "tarpit_s": round(s.tarpit_s, 1),
+            "tarpit_timeouts": tarpit_timeouts(list(s.tarpit_durations)),
+            "blocked": self.stuck_step(s),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.service_hits),
             "rhythm": rhythm(list(s.times), list(s.conn_times)),
