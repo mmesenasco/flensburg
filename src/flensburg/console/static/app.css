@@ -407,7 +407,10 @@ h2.sub { font-size: 14px; margin: 18px 0 4px; }
 .ptabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
 .ptabs button:hover { color: var(--text); }
 .ptabs .n { font-size: 11px; color: var(--text-3); margin-left: 2px; }
-#detail .ptab { min-height: 320px; }
+/* Every tab fills the same fixed height and scrolls inside, so switching tabs never resizes the
+   dialog — the tab row and the close button stay put for a quick click from one tab to the next. */
+#detail { height: min(86vh, 760px); }
+#detail .ptab { height: 60vh; max-height: 640px; overflow-y: auto; }
 .why-line { margin: 4px 0 8px; padding: 6px 8px; border-left: 2px solid var(--line); color: var(--text-2); }
 .why-line.hot { border-left-color: var(--unlisted); color: var(--text); }
 details.raw summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
