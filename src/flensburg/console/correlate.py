@@ -33,7 +33,7 @@ from .shellcluster import ShellClusters
 from .tags import describe, drop_generic_actor, verdict
 
 KINDS = ("tcp", "http", "tls", "client", "exploit", "host", "cred", "wordlist", "commands",
-         "variant", "marker", "multi", "payload", "decoy", "ports")
+         "variant", "marker", "multi", "payload", "decoy", "ports", "dropper")
 # What counts as one connection in a source's "connections" total. A tarpit writes an enter and
 # an exit for one visit, so only the enter is counted; the exit is left out to avoid counting
 # each visit twice.
@@ -46,10 +46,11 @@ KIND_NAMES = {"tcp": "TCP fingerprint", "http": "HTTP client", "tls": "TLS clien
               "multi": "Multi-protocol",
               "exploit": "Known exploit",
               "host": "Points to", "cred": "Credential", "wordlist": "Wordlist opening",
-              "payload": "Payload", "decoy": "Decoy action", "ports": "Port set"}
+              "payload": "Payload", "decoy": "Decoy action", "ports": "Port set",
+              "dropper": "Dropper"}
 # Kinds where something never seen before is worth a look, most interesting first.
-CURIOUS_KINDS = ("exploit", "host", "commands", "variant", "payload", "tls", "http", "wordlist",
-                 "decoy")
+CURIOUS_KINDS = ("exploit", "host", "commands", "variant", "dropper", "payload", "tls", "http",
+                 "wordlist", "decoy")
 MAX_CREDS = 64  # distinct username and password pairs kept per source
 WORDLIST_OPENING = 3  # the first pairs a source tries, in order, identify its list
 MAX_PORTS = 64
@@ -175,6 +176,36 @@ def normalize_command(cmd: str) -> str:
     cmd = _CHECK.sub(r"\1 <check>", cmd)
     cmd = _NUM.sub("<n>", cmd)
     return " ".join(cmd.split())[:200]
+
+
+_DOWNLOAD = re.compile(r"(?i)\b(?:wget|curl|tftp|busybox\s+(?:wget|tftp)|ftpget)\b")
+_RUN = re.compile(r"(?:^|[;&|])\s*\./|chmod\b")
+_RANDMARK = re.compile(r"\b[A-Za-z]{4,}\b")
+
+
+def dropper_template(commands: list) -> tuple[str, str] | None:
+    """The download-and-run line with everything that rotates taken out — the server, the port,
+    the random markers and second-stage names — so every node of one campaign shares a template
+    even as it rotates its distribution server. Key and short label, or None if no dropper."""
+    for cmd in commands:
+        if not isinstance(cmd, str) or not _DOWNLOAD.search(cmd):
+            continue
+        if "://" not in cmd and not _IP.search(cmd) and "/" not in cmd:
+            continue
+        t = normalize_command(cmd)
+        t = _MARKER.sub("busybox <m>", t)
+        t = _RANDMARK.sub(lambda m: m.group(0) if m.group(0).lower() in _DROPPER_WORDS
+                          else "<m>", t)
+        t = " ".join(t.split())[:200]
+        return t, (t[:120] + ("…" if len(t) > 120 else ""))
+    return None
+
+
+# Words that are part of the dropper's shape, not a per-campaign marker, so they stay.
+_DROPPER_WORDS = frozenset((
+    "wget", "curl", "tftp", "busybox", "ftpget", "chmod", "cat", "cp", "bin", "ls", "sh", "ash",
+    "http", "https", "ftp", "echo", "rm", "cd", "tmp", "var", "run", "dev", "mnt", "proc", "self",
+    "exe", "the", "and", "for", "usr", "home", "root", "bash", "nc", "mv", "ln", "touch"))
 
 
 def command_sequence(commands: list[str], keep: int = 8) -> tuple[str, str] | None:
@@ -429,6 +460,9 @@ class Correlator:
                 if marker:
                     joined.append(self._join(s, "marker", marker,
                                              f"check marker \"{marker}\"", t))
+                drop = dropper_template(detail.get("commands") or [])
+                if drop:
+                    joined.append(self._join(s, "dropper", drop[0], drop[1], t))
                 seq = command_sequence(detail.get("commands") or [])
                 if seq:
                     joined.append(self._join(s, "commands", seq[0], seq[1], t))
@@ -1101,7 +1135,7 @@ class Investigations:
 # Pattern kinds strong enough to tie two sources to one campaign. TCP fingerprints and port
 # sets are left out: thousands of unrelated sources share them.
 CAMPAIGN_KINDS = ("exploit", "host", "wordlist", "commands", "variant", "marker", "multi",
-                  "http", "tls", "payload", "decoy", "cred")
+                  "http", "tls", "payload", "decoy", "cred", "dropper")
 CAMPAIGN_MAX_MEMBERS = 150  # bigger patterns are background noise, not a campaign
 
 

@@ -345,6 +345,9 @@ class Hub:
                 probe = session_probe(event["d"])
                 if probe and probe in BY_ID:
                     sigs = [*sigs, BY_ID[probe]]
+                ci = client_identity("session", event["d"])
+                if ci:
+                    event["ci"] = ci
             if event["k"] == "decoy":
                 probe = decoy_probe(event["d"])
                 if probe and probe in BY_ID:

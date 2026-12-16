@@ -41,7 +41,10 @@ ECHO, SGA = 1, 3
 NEGOTIATION = bytes([IAC, WILL, ECHO, IAC, WILL, SGA, IAC, DO, SGA])
 
 MAX_LINE = 4096
-MAX_COMMAND_TEXT = 300
+# A dropper is one long chain (wget/curl/busybox, chmod, the cp /bin/ls fallback, ./i, echo
+# marker); 300 cut its tail off, so the end — the second-stage name and the final marker — was
+# only in data_b64. Keep the whole line.
+MAX_COMMAND_TEXT = 1000
 REPLY_TEXT = 240  # bytes of each answer kept for the replay
 
 APPLETS = frozenset((
@@ -97,6 +100,25 @@ REDIRECT = re.compile(r"\s*(?:\d?>>?|<)\s*(?:&\d|\S+)")
 def strip_telnet(data: bytes) -> bytes:
     """Remove telnet commands (IAC sequences) from client data."""
     return split_telnet(data)[0]
+
+
+def telnet_options(data: bytes) -> list[str]:
+    """The client's telnet option negotiation, as ``cmd+option`` hex tokens in order (IAC DONT
+    ECHO -> ``fe01``). The sequence differs between bot families, so it is a cheap fingerprint
+    that tells variants apart even when they share a credential list."""
+    out: list[str] = []
+    i = 0
+    while i < len(data) and len(out) < 32:
+        if data[i] == IAC and i + 2 < len(data) + 1 and data[i + 1] in (DO, DONT, WILL, WONT):
+            if i + 2 < len(data):
+                out.append(f"{data[i + 1]:02x}{data[i + 2]:02x}")
+            i += 3
+        elif data[i] == IAC and i + 1 < len(data) and data[i + 1] == SB:
+            end = data.find(bytes([IAC, SE]), i + 2)
+            i = (end + 2) if end >= 0 else len(data)
+        else:
+            i += 1
+    return out
 
 
 def split_telnet(data: bytes) -> tuple[bytes, bytes]:
@@ -520,7 +542,12 @@ class Shells:
             raw: bytearray = state["raw"]
             if len(raw) < self.cfg.max_input_bytes:
                 raw += chunk[: self.cfg.max_input_bytes - len(raw)]
-            clean, state["iac"] = split_telnet(state.get("iac", b"") + chunk)
+            combined = state.get("iac", b"") + chunk
+            neg = state.setdefault("neg", [])
+            for token in telnet_options(combined):
+                if token not in neg and len(neg) < 32:
+                    neg.append(token)
+            clean, state["iac"] = split_telnet(combined)
             if state.pop("after_cr", False) and clean[:1] in (b"\n", b"\x00"):
                 clean = clean[1:]
             pending += clean
@@ -614,7 +641,7 @@ class Shells:
                 writer.transport.abort()
         self._record(src_ip, src_port, dst_port, tries, logged_in, session, bytes(state["raw"]),
                      ended,
-                     time.monotonic() - started)
+                     time.monotonic() - started, state.get("neg") or [])
 
     def _accept(self, user: str, password: str, attempt: int) -> bool:
         # A real login is short, printable text. Another protocol's bytes in place of a user
@@ -633,7 +660,7 @@ class Shells:
 
     def _record(self, src_ip: str, src_port: int, dst_port: int,
                 tries: list[tuple[str, str]], logged_in: bool, session: Session, raw: bytes,
-                ended: str, duration: float) -> None:
+                ended: str, duration: float, telnet_neg: list[str] | None = None) -> None:
         if not tries and not raw:
             kind = "connect"
             detail: dict = {"handler": "shell", "duration_ms": int(duration * 1000)}
@@ -650,6 +677,8 @@ class Shells:
                 "times_ms": session.times_ms, "replies": session.replies,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
+            if telnet_neg:
+                detail["telnet_neg"] = telnet_neg
             if session.elf:
                 detail["elf"] = session.elf
             if raw:
