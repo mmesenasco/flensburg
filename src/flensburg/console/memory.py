@@ -22,6 +22,7 @@ from typing import Any
 
 from .config import MemoryConfig
 from .store import set_aside
+from .tags import verdict
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ CREATE INDEX IF NOT EXISTS pattern_days_day ON pattern_days (day);
 CREATE TABLE IF NOT EXISTS hour_counts (
     hour INTEGER NOT NULL, key TEXT NOT NULL, records INTEGER NOT NULL,
     sources INTEGER NOT NULL, PRIMARY KEY (hour, key));
+CREATE TABLE IF NOT EXISTS day_counts (
+    day INTEGER NOT NULL, key TEXT NOT NULL, records INTEGER NOT NULL,
+    sources INTEGER NOT NULL, PRIMARY KEY (day, key));
+CREATE INDEX IF NOT EXISTS day_counts_day ON day_counts (day);
 CREATE TABLE IF NOT EXISTS tag_days (
     tag TEXT NOT NULL, day INTEGER NOT NULL, sources INTEGER NOT NULL,
     PRIMARY KEY (tag, day));
@@ -194,7 +199,12 @@ class LongMemory:
                 members.add(e["ip"])
                 self.dirty_tags.add((tag, day))
         hour = int(t // 3600)
-        for hkey in ("*", f"cc:{s.cc}" if s.cc else None, f"as:{s.asn}" if s.asn else None):
+        cat = e.get("ct")
+        lvl = e.get("iv")
+        vrd = verdict(e.get("tg") or (), e.get("rs"), bool(e.get("i")))
+        for hkey in ("*", f"cc:{s.cc}" if s.cc else None, f"as:{s.asn}" if s.asn else None,
+                     f"cat:{cat}" if cat else None, f"v:{vrd}",
+                     f"lvl:{lvl}" if lvl is not None else None):
             if hkey is None:
                 continue
             h = self.hours.get((hour, hkey))
@@ -340,17 +350,107 @@ class LongMemory:
         with self.lock:
             self.db.execute("UPDATE patterns_seen SET alerted = 1 WHERE id = ?", (pid,))
 
+    def _day_counts(self, d: int) -> list[tuple[str, int, int]]:
+        """One day's compact counts per key: records summed from the hourly counts, unique
+        sources for the total and per country/ASN from the day's source rows (an exact daily
+        union). Caller holds the lock."""
+        recs = dict(self.db.execute(
+            "SELECT key, sum(records) FROM hour_counts WHERE hour >= ? AND hour < ? GROUP BY key",
+            (d * 24, (d + 1) * 24)).fetchall())
+        src = {"*": self.db.execute(
+            "SELECT count(*) FROM source_days WHERE day = ?", (d,)).fetchone()[0]}
+        for val, n in self.db.execute(
+                "SELECT cc, count(*) FROM source_days WHERE day = ? AND cc IS NOT NULL "
+                "GROUP BY cc", (d,)).fetchall():
+            src[f"cc:{val}"] = n
+        for val, n in self.db.execute(
+                "SELECT asn, count(*) FROM source_days WHERE day = ? AND asn IS NOT NULL "
+                "GROUP BY asn", (d,)).fetchall():
+            src[f"as:{val}"] = n
+        # Keep only the top 20 countries and top 20 ASNs by volume for the long term; the total,
+        # categories, verdicts and levels are all kept. The hourly counts still hold the rest
+        # for the medium-term window.
+        keep = {k for k in recs if not k.startswith(("cc:", "as:"))}
+        for pfx in ("cc:", "as:"):
+            ranked = sorted((k for k in recs if k.startswith(pfx)), key=lambda k: -recs[k])
+            keep.update(ranked[:20])
+        return [(key, records, src.get(key, 0)) for key, records in recs.items() if key in keep]
+
+    def roll_days(self, now: float | None = None) -> int:
+        """Roll each completed day's hourly counts into one compact daily row per key. The daily
+        rows are what the long-term trends read, and they outlive both the hourly counts and the
+        per-source rows."""
+        today = day_of(now if now is not None else time.time())
+        rolled = 0
+        with self.lock:
+            done = {r[0] for r in self.db.execute("SELECT DISTINCT day FROM day_counts")}
+            days = sorted({h // 24 for (h,) in
+                           self.db.execute("SELECT DISTINCT hour FROM hour_counts")})
+            for d in days:
+                if d >= today or d in done:
+                    continue
+                self.db.executemany("INSERT OR REPLACE INTO day_counts VALUES (?,?,?,?)",
+                                    [(d, key, rec, src) for key, rec, src in self._day_counts(d)])
+                rolled += 1
+        return rolled
+
+    def trend_series(self, from_t: float, to_t: float, granularity: str = "day") -> dict[str, Any]:
+        """Time series of records and sources per key, for the long-term trends view. Daily rows
+        come from the rollup; any day in range not yet rolled (today) is aggregated on the fly."""
+        records: dict[str, list[int]] = {}
+        sources: dict[str, list[int]] = {}
+        with self.lock:
+            if granularity == "hour":
+                lo, hi = int(from_t // 3600), int(to_t // 3600)
+                buckets = list(range(lo, hi + 1))
+                idx = {b: i for i, b in enumerate(buckets)}
+                rows = self.db.execute(
+                    "SELECT hour, key, records, sources FROM hour_counts WHERE hour BETWEEN ? "
+                    "AND ?", (lo, hi)).fetchall()
+                unit = 3600
+            else:
+                today = day_of(time.time())
+                lo, hi = day_of(from_t), day_of(to_t)
+                buckets = list(range(lo, hi + 1))
+                idx = {b: i for i, b in enumerate(buckets)}
+                rolled = {r[0] for r in self.db.execute(
+                    "SELECT DISTINCT day FROM day_counts WHERE day BETWEEN ? AND ?", (lo, hi))}
+                rows = list(self.db.execute(
+                    "SELECT day, key, records, sources FROM day_counts WHERE day BETWEEN ? AND ?",
+                    (lo, hi)).fetchall())
+                for d in buckets:
+                    if d not in rolled and d <= today:
+                        rows += [(d, key, rec, src) for key, rec, src in self._day_counts(d)]
+                unit = DAY
+        n = len(buckets)
+        for bucket, key, rec, src in rows:
+            i = idx.get(bucket)
+            if i is None:
+                continue
+            records.setdefault(key, [0] * n)[i] += rec
+            if src:
+                sources.setdefault(key, [0] * n)[i] += src
+        return {"granularity": granularity, "unit": unit,
+                "buckets": [b * unit for b in buckets],
+                "records": records, "sources": sources}
+
     def enforce_retention(self, now: float | None = None) -> int:
         now = time.time() if now is None else now
+        self.roll_days(now)
         oldest = day_of(now) - self.cfg.days
+        hour_oldest = day_of(now) - self.cfg.hour_days
+        trend_oldest = day_of(now) - self.cfg.trend_days
         with self.lock:
             removed = self.db.execute("DELETE FROM source_days WHERE day < ?", (oldest,)).rowcount
             removed += self.db.execute("DELETE FROM pattern_days WHERE day < ?",
                                        (oldest,)).rowcount
             self.db.execute("DELETE FROM patterns_seen WHERE last < ?", (oldest * DAY,))
             removed += self.db.execute("DELETE FROM hour_counts WHERE hour < ?",
-                                       (oldest * 24,)).rowcount
-            removed += self.db.execute("DELETE FROM tag_days WHERE day < ?", (oldest,)).rowcount
+                                       (hour_oldest * 24,)).rowcount
+            removed += self.db.execute("DELETE FROM tag_days WHERE day < ?",
+                                       (trend_oldest,)).rowcount
+            removed += self.db.execute("DELETE FROM day_counts WHERE day < ?",
+                                       (trend_oldest,)).rowcount
         limit = self.cfg.max_mb * 1024 * 1024
         while self.size_bytes() > limit:
             with self.lock:

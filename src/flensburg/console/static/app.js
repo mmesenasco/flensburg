@@ -2399,6 +2399,128 @@
     shutdown: "the antenna restarted",
   };
 
+  // --- Trends: hand-drawn SVG charts from the compact daily/hourly rollup ---------------------
+  const SVGNS = "http://www.w3.org/2000/svg";
+  let trendDays = 90;
+
+  function svgEl(name, attrs) {
+    const e = document.createElementNS(SVGNS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function trendNum(v) {
+    if (v >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (v >= 1e3) return (v / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+    return String(Math.round(v));
+  }
+
+  function trendNiceMax(v) {
+    if (v <= 0) return 1;
+    const p = 10 ** Math.floor(Math.log10(v)), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+  }
+
+  function trendDate(epoch, unit) {
+    const d = new Date(epoch * 1000);
+    const day = d.toLocaleDateString([], { day: "numeric", month: "short" });
+    return unit === 3600 ? `${day} ${String(d.getHours()).padStart(2, "0")}:00` : day;
+  }
+
+  function trendChart(title, buckets, series, unit) {
+    const wrap = document.createElement("section");
+    wrap.className = "trend-chart";
+    const h = document.createElement("h3");
+    h.textContent = title;
+    wrap.append(h);
+    const W = 760, H = 240, L = 54, R = 150, Tp = 14, Bp = 30, n = buckets.length;
+    const max = trendNiceMax(Math.max(1, ...series.flatMap((s) => s.values)));
+    const x = (i) => L + (n <= 1 ? 0 : (W - L - R) * i / (n - 1));
+    const y = (v) => Tp + (H - Tp - Bp) * (1 - v / max);
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart" });
+    for (const gv of [0, max / 2, max]) {
+      svg.append(svgEl("line", { x1: L, y1: y(gv), x2: W - R, y2: y(gv), class: "grid" }));
+      const t = svgEl("text", { x: L - 6, y: y(gv) + 3, class: "ylab" });
+      t.textContent = trendNum(gv);
+      svg.append(t);
+    }
+    for (const i of [...new Set([0, n >> 1, n - 1])]) {
+      if (i < 0 || i >= n) continue;
+      const t = svgEl("text", { x: x(i), y: H - 9, class: "xlab" });
+      t.textContent = trendDate(buckets[i], unit);
+      svg.append(t);
+    }
+    for (const s of series) {
+      svg.append(svgEl("polyline", { points: s.values.map((v, i) => `${x(i)},${y(v)}`).join(" "),
+        fill: "none", stroke: s.color, "stroke-width": 1.6, "stroke-linejoin": "round" }));
+    }
+    series.slice(0, 12).forEach((s, i) => {
+      const ly = Tp + 6 + i * 16;
+      svg.append(svgEl("rect", { x: W - R + 8, y: ly - 8, width: 10, height: 10, fill: s.color }));
+      const t = svgEl("text", { x: W - R + 22, y: ly + 1, class: "leg" });
+      t.textContent = `${s.name} (${trendNum(s.values.reduce((a, b) => a + b, 0))})`;
+      svg.append(t);
+    });
+    wrap.append(svg);
+    return wrap;
+  }
+
+  function renderTrendCharts(d) {
+    const box = $("trend-charts");
+    box.replaceChildren();
+    const B = d.buckets, unit = d.unit;
+    const total = (vals) => vals.reduce((a, b) => a + b, 0);
+    const pick = (prefix, name, color) => Object.keys(d.records).filter((k) => k.startsWith(prefix))
+      .map((k) => ({ name: name(k.slice(prefix.length)), color: color(k.slice(prefix.length)),
+                     values: d.records[k], t: total(d.records[k]) }))
+      .sort((a, b) => b.t - a.t);
+    const palette = ["#5aa9e6", "#e5484d", "#3cc6b0", "#f2c14e", "#c084fc", "#ff7eb6", "#8b98a6", "#f08c3a"];
+    const colored = (list) => list.map((s, i) => ({ ...s, color: s.color || palette[i % palette.length] }));
+    const per = unit === 3600 ? "hour" : "day";
+    const cats = pick("cat:", (k) => CATEGORY_NAMES[k] || k, (k) => CATEGORY_COLORS[k] || "#888");
+    if (cats.length) box.append(trendChart("Records by category", B, cats, unit));
+    if (d.sources["*"]) box.append(trendChart(`Unique sources per ${per}`, B,
+      [{ name: "sources", color: "#8ad4ff", values: d.sources["*"] }], unit));
+    const vcol = { malicious: "#e5484d", suspicious: "#f08c3a", benign: "#3cc6b0", unknown: "#8b98a6" };
+    const verd = pick("v:", (k) => k, (k) => vcol[k] || "#888");
+    if (verd.length) box.append(trendChart("Records by verdict", B, verd, unit));
+    const lcol = ["#8b98a6", "#5aa9e6", "#f2c14e", "#e5484d"];
+    const lvl = pick("lvl:", (k) => "level " + k, (k) => lcol[+k] || "#888");
+    if (lvl.length) box.append(trendChart("Records by interest level", B, lvl, unit));
+    const cc = colored(pick("cc:", (k) => k, () => null).slice(0, 8));
+    if (cc.length) box.append(trendChart("Top countries (records)", B, cc, unit));
+    const asn = colored(pick("as:", (k) => "AS" + k, () => null).slice(0, 8));
+    if (asn.length) box.append(trendChart("Top ASNs (records)", B, asn, unit));
+    if (!box.children.length) box.append(Object.assign(document.createElement("p"),
+      { className: "hint", textContent: "No aggregated data yet — trends build up as the days pass." }));
+  }
+
+  async function loadTrends() {
+    const to = Math.ceil(Date.now() / 1000);
+    const gran = trendDays <= 7 ? "hour" : "day";
+    const from = to - trendDays * 86400;
+    $("trend-note").textContent = "loading…";
+    const r = await fetch(`/api/timeline?from=${from}&to=${to}&granularity=${gran}`);
+    if (!r.ok) {
+      $("trend-charts").replaceChildren();
+      $("trend-note").textContent = await r.text();
+      return;
+    }
+    const d = await r.json();
+    $("trend-note").textContent = `${gran === "hour" ? "hourly" : "daily"} · ${d.buckets.length} points`;
+    renderTrendCharts(d);
+  }
+
+  for (const b of document.querySelectorAll(".trend-controls [data-range]")) {
+    b.addEventListener("click", () => {
+      for (const x of document.querySelectorAll(".trend-controls [data-range]")) {
+        x.setAttribute("aria-selected", String(x === b));
+      }
+      trendDays = +b.dataset.range;
+      loadTrends();
+    });
+  }
+
   async function loadTarpit() {
     const r = await fetch(`/api/tarpit?w=${windowSeconds()}`);
     if (!r.ok) { $("tp-badges").replaceChildren(badge(await r.text(), "dim")); return; }
@@ -5018,6 +5140,7 @@
     if (name === "patterns") loadPatterns();
     if (name === "actors") loadActors();
     if (name === "tarpit") loadTarpit();
+    if (name === "trends") loadTrends();
     if (name === "highlights") renderHighlights();
     if (name === "status" && $("st-mirror").children.length <= 1 && !$("st-mirror").dataset.loaded) { $("st-mirror").dataset.loaded = "1"; loadMirror(false); }
   }

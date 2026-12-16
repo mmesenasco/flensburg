@@ -173,8 +173,9 @@ class ConsoleWeb:
         app.router.add_get("/api/exploits", self.exploits)
         app.router.add_get("/api/knowledge", self.knowledge)
         app.router.add_get("/api/tarpit", self.tarpit)
-        app.router.add_get("/api/mirror", self.mirror)
         app.router.add_get("/api/trends", self.trends)
+        app.router.add_get("/api/mirror", self.mirror)
+        app.router.add_get("/api/timeline", self.timeline)
         app.router.add_get("/api/passwords", self.passwords)
         app.router.add_get("/api/tags", self.tag_info)
         app.router.add_get("/api/curiosities", self.curiosities)
@@ -742,6 +743,26 @@ class ConsoleWeb:
         result = {"antennas": out, "at": now}
         self.mirror_cache = (now, result)
         return web.json_response({**result, "cached": False})
+
+    async def timeline(self, request: web.Request) -> web.Response:
+        """Long-term time series of records and sources per category, verdict, level, country
+        and ASN, from the compact daily (and medium-term hourly) rollup."""
+        if self.memory is None or not self.memory.cfg.enabled:
+            raise web.HTTPNotFound(text="trends need the long memory (memory.enabled)")
+        now = time.time()
+        gran = request.query.get("granularity", "day")
+        gran = gran if gran in ("day", "hour") else "day"
+        try:
+            span = (7 * 86400) if gran == "hour" else (90 * 86400)
+            to_t = float(request.query.get("to", now))
+            from_t = float(request.query.get("from", to_t - span))
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text="from and to must be epoch seconds") from exc
+        # Cap the window so a huge range cannot ask for an unbounded series.
+        max_span = (60 * 86400) if gran == "hour" else (self.memory.cfg.trend_days * 86400)
+        from_t = max(from_t, to_t - max_span)
+        data = await asyncio.to_thread(self.memory.trend_series, from_t, to_t, gran)
+        return web.json_response(data)
 
     async def tarpit(self, request: web.Request) -> web.Response:
         """Who knocked on the tarpits, who came in, how long they stayed, why they left."""

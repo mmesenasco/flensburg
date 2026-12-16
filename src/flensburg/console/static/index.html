@@ -216,6 +216,7 @@
       <button role="tab" data-tab="actors" aria-selected="false" title="Top offenders: addresses, campaigns and organisations ranked by what they did">Actors</button>
       <button role="tab" data-tab="tops" aria-selected="false">Top</button>
       <button role="tab" data-tab="patterns" aria-selected="false">Patterns</button>
+      <button role="tab" data-tab="trends" aria-selected="false" title="Medium and long-term trends from compact daily counts">Trends</button>
       <button role="tab" data-tab="tarpit" aria-selected="false">Tarpit</button>
       <button role="tab" data-tab="alerts" aria-selected="false">Alerts <span id="alert-count" class="badge" hidden>0</span></button>
       <button role="tab" data-tab="status" aria-selected="false">Status</button>
@@ -293,6 +294,18 @@
       </div>
       <p class="hint pad" id="actors-hint"></p>
       <ol id="actors" class="actors"></ol>
+    </div>
+    <div id="tab-trends" class="tab trends" hidden>
+      <div class="trend-controls">
+        <span class="hint">Range</span>
+        <button class="btn small" data-range="7">7 days</button>
+        <button class="btn small" data-range="30">30 days</button>
+        <button class="btn small" data-range="90" aria-selected="true">90 days</button>
+        <button class="btn small" data-range="365">1 year</button>
+        <button class="btn small" data-range="730">2 years</button>
+        <span id="trend-note" class="hint"></span>
+      </div>
+      <div id="trend-charts"></div>
     </div>
     <div id="tab-tarpit" class="tab tarpit" hidden>
       <p class="hint">A scanner leaves one record per port it touches; a client held for an hour
