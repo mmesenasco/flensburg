@@ -145,6 +145,10 @@ def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]
         return "empty", {}
     if data[:1] == b"\x16" and data[1:2] == b"\x03":
         return "tls", _tls(data)
+    if data[1:2] == b"\x16" and data[2:3] == b"\x03":
+        # A TLS ClientHello with one stray byte in front (seen from multiplexing probes): read
+        # it as TLS and flag the anomaly instead of calling it unknown.
+        return "tls", {**_tls(data[1:]), "leading_byte": data[0]}
     if data.startswith(_SIP_METHODS):
         return "sip", {"request": _cut(data.split(b"\r\n", 1)[0])}
     if data.startswith(_HTTP_METHODS):
@@ -161,6 +165,18 @@ def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]
         return "tpkt", {}  # S7comm and other ISO-on-TCP
     if data[:2] == b"\x05\x64":
         return "dnp3", {}
+    if data[:1] == b"\x05" and len(data) >= 2 and 1 <= data[1] <= 16 and len(data) >= 2 + data[1]:
+        return "socks", {"version": 5}  # SOCKS5 greeting: 05, method count, methods
+    if data[:1] == b"\x04" and data[1:2] in (b"\x01", b"\x02") and len(data) >= 8:
+        return "socks", {"version": 4}  # SOCKS4 CONNECT/BIND: 04, command, port, ip
+    if data[:1] == b"\x12" and data[1:2] in (b"\x00", b"\x01", b"\x02") and len(data) >= 8:
+        return "mssql", {"message": "prelogin"}  # TDS packet: type 0x12 (pre-login), status
+    if data[:1] == b"\x30" and len(data) >= 6 and data[2] == 0x02 and data[3] == 0x01 \
+            and data[5] == 0x60:
+        return "ldap", {"message": "bind"}  # SEQUENCE, messageID, [APPLICATION 0] BindRequest
+    if data[:1] == b"o" and len(data) > 9 and data[9:10] == b"{" and (
+            b'"privilege_key"' in data or b'"run_id"' in data or b'"pool_count"' in data):
+        return "frp", {"message": "login"}  # frp control login: 'o', 8-byte length, JSON
     if data[:1] == b"*" and b"\r\n$" in data[:16] or data[:5].upper() in (b"PING\r", b"INFO\r"):
         return "redis", {}
     if data[:1] == b"\x10" and (b"MQTT" in data[:16] or b"MQIsdp" in data[:16]):
@@ -180,7 +196,10 @@ def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]
         if 2 <= length <= 254 and len(data) >= 7:
             return "modbus", {"unit": data[6], "function": data[7]}
     if len(data) >= 24:
-        command = struct.unpack("<H", data[:2])[0]
-        if command in (0x0004, 0x0063, 0x0065, 0x006F, 0x0070):
+        command, status = struct.unpack("<H", data[:2])[0], struct.unpack("<I", data[8:12])[0]
+        # The status word is 0 in an EtherNet/IP request; requiring it keeps other protocols
+        # whose first two bytes happen to equal a command (frp login opens with 'o' = 0x006f)
+        # from being read as ENIP.
+        if command in (0x0004, 0x0063, 0x0065, 0x006F, 0x0070) and status == 0:
             return "enip", {"command": command}
     return "unknown", {}

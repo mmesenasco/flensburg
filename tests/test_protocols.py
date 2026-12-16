@@ -36,11 +36,29 @@ def client_hello(sni=b"example.org", alpn=b"h2"):
         (b"\x00\x01\x00\x00\x00\x06\x01\x03\x00\x00\x00\x01", "modbus"),
         (b"\x41\x00\x00\x00" + b"\x00" * 8 + struct.pack("<i", 2013) + b"\x00" * 8, "mongodb"),
         (b"\x65\x00\x04\x00" + b"\x00" * 24, "enip"),
+        (b"\x05\x01\x00", "socks"),
+        (b"\x04\x01\x00\x50\x7f\x00\x00\x01", "socks"),
+        (b"\x12\x01\x00\x2f\x00\x00\x00\x00abcd", "mssql"),
+        (b"\x30\x0c\x02\x01\x01\x60\x07\x02\x01\x03\x04\x00\x80\x00", "ldap"),
+        (b"\x17\x16\x03\x01\x00\x50\x01\x00\x00\x4c\x03\x03" + b"\x00" * 40, "tls"),
+        (b"o" + struct.pack(">Q", 40) + b'{"version":"0.72.0","privilege_key":"k"}', "frp"),
         (b"\xde\xad\xbe\xef", "unknown"),
     ],
 )
 def test_classify(data, protocol):
     assert classify(data)[0] == protocol
+
+
+def test_frp_login_is_not_enip():
+    # frp's login opens with 'o' (0x6f), which the lenient ENIP check used to read as command
+    # 111; the status-word guard now keeps them apart.
+    frp = b"o" + struct.pack(">Q", 60) + b'{"run_id":"r","privilege_key":"k","pool_count":1}'
+    assert classify(frp)[0] == "frp"
+
+
+def test_tls_with_leading_byte_is_flagged():
+    _, fields = classify(b"\x17" + client_hello())
+    assert fields.get("leading_byte") == 0x17 and fields.get("sni") == "example.org"
 
 
 def test_http_fields():

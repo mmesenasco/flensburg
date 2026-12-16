@@ -358,6 +358,8 @@ class Hub:
         elif event["k"] in ("udp", "icmp"):
             bs = backscatter.classify(event["k"], event.get("sp"), event.get("dp"), event["d"])
             if bs:
+                if bs.get("type") == "spoofed" and self._reply_rejected(ip):
+                    bs["ours"] = True
                 event["bs"] = bs
         dx = event.get("dx") or {}
         if dx.get("ident"):
@@ -520,6 +522,19 @@ class Hub:
         while len(self.connections) > MAX_CONNECTIONS:
             self.connections.popitem(last=False)
         return seen is not None and t - seen < CONNECTION_S
+
+    # Inbound traffic kinds: a source that sent us any of these is scanning or connecting to us.
+    _INBOUND_KINDS = ("syn", "connect", "payload", "session", "tarpit_enter", "decoy")
+
+    def _reply_rejected(self, ip: str) -> bool:
+        """Whether an ICMP 'spoofed source' from this host is really our own reply being
+        rejected. When the host that sent the ICMP is itself scanning or connecting to us, the
+        packet it quotes 'from us to it' is our answer to its traffic (a SYN-ACK a firewall on
+        its side refused), not our address forged toward a third party — so it is not spoofing."""
+        if not ip or self.correlator is None:
+            return False
+        s = self.correlator.sources.get(ip)
+        return s is not None and any(s.kinds.get(k) for k in self._INBOUND_KINDS)
 
     def _tarpit_visit(self, event: dict[str, Any]) -> int:
         """How many times this source came into a tarpit in the last hour, this time included."""

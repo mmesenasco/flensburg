@@ -140,6 +140,10 @@ def sentence(bs: dict[str, Any], src_ip: str) -> str:
                 f"{src_ip} with your address as the source. {src_ip} is a reflector, not the "
                 f"attacker; you are the target, or one of many.")
     if t == "spoofed":
+        if bs.get("ours"):
+            return (f"{src_ip}'s firewall refused a reply the sensor sent to its own scan "
+                    f"(ICMP {bs.get('meaning', 'error')}): our answer rejected, not a forged "
+                    f"source.")
         where = f"{bs.get('victim')}" + (f" port {bs['port']}" if bs.get("port") else "")
         return (f"{src_ip} {bs.get('meaning', 'answered')} about a {bs.get('proto') or ''} "
                 f"packet 'from' you to {where} that you never sent: your address is used as a "

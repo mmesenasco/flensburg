@@ -272,6 +272,12 @@ MISDIRECTED: tuple[tuple[str, str, re.Pattern], ...] = (
      re.compile(r"\A(?:\*\d+\r\n\$\d|(?:PING|INFO|COMMAND DOCS|CONFIG GET)\r\n)", re.I)),
     ("wrong-port-mongo", "MongoDB message sent to another service",
      re.compile(r"\A.{12}(?:\xdd|\xd4)\x07\x00\x00", re.DOTALL)),
+    ("wrong-port-ldap", "LDAP bind sent to another service",
+     re.compile(r"\A\x30.\x02\x01.\x60", re.DOTALL)),
+    ("wrong-port-mssql", "MS-SQL (TDS) pre-login sent to another service",
+     re.compile(r"\A\x12[\x00-\x02]..\x00\x00", re.DOTALL)),
+    ("frp-login", "frp reverse-tunnel login (looking for an open frps)",
+     re.compile(r"\Ao.{8}\{.*?(?:privilege_key|run_id|pool_count)", re.DOTALL)),
     ("dmdt", "Binary probe starting with 'DmdT'", re.compile(r"\ADmdT")),
     ("hello-world", "'Hello, world' test string", re.compile(r"\AHello,? ?world", re.I)),
 )
