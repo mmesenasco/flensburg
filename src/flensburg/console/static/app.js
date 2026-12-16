@@ -1045,6 +1045,7 @@
       case "login": return "tried to log in";
       case "shell": return "typed commands in the shell";
       case "dropper": return "tries to download and run a program";
+      case "repeat": return "an identical session already seen from this source";
       case "targeted": return "password made for this antenna";
       case "newpattern": return `starts a ${KIND_LABELS[v] || v} pattern never seen before`;
       case "group": return `shares a distinctive pattern with ${v} sources`;
@@ -2552,7 +2553,13 @@
     }
     const hopText = explainHops(p, last);
     if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
-    if (p.source_ports) add("Source ports", p.source_ports.text);
+    if (p.source_ports) add("Source ports (scanner)", p.source_ports.text);
+    if (p.source_ports_kernel) add("Source ports (kernel)", p.source_ports_kernel.text);
+    if (p.logins) {
+      const acc = (p.accepted || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
+      add("Got into the shell", `${p.logins} time${p.logins > 1 ? "s" : ""}${acc ? " — accepted " + acc : ""}`);
+    }
+    if (p.targets && p.targets.length) add("Credentials target", p.targets.join(", "));
     const daily = detailHistory && detailHistory.daily;
     if (daily && daily.regular) {
       add("Comes back on schedule", `On ${daily.days} days it started at about ${daily.time_utc} UTC (within ${daily.spread_min} minutes): a scheduled job, like a cron entry, rather than a person.`);

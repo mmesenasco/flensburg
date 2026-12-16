@@ -677,6 +677,10 @@ class Shells:
                 "times_ms": session.times_ms, "replies": session.replies,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
+            if logged_in and tries:
+                u, p = tries[-1]  # the pair that _accept let in
+                detail["accepted"] = [u[:64],
+                                      p[:64] if self.cfg.capture_credentials else "[redacted]"]
             if telnet_neg:
                 detail["telnet_neg"] = telnet_neg
             if session.elf:

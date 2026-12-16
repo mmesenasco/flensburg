@@ -27,7 +27,7 @@ from typing import Any
 
 from . import attack
 from .dissect import source_port_habit
-from .intel import BY_ID
+from .intel import BY_ID, device_families
 from .registry import rir_mismatch
 from .shellcluster import ShellClusters
 from .tags import describe, drop_generic_actor, verdict
@@ -64,6 +64,13 @@ def initial_ttl(ttl: int) -> int:
         if ttl <= start:
             return start
     return 255
+
+
+def _crafted_syn(detail: dict[str, Any]) -> bool:
+    """Whether a SYN was hand-written by a scanner (no TCP options, or an MSS and nothing else)
+    rather than opened by an operating system (which adds window scale, SACK and timestamps)."""
+    opts = str(detail.get("tcp_options", ""))
+    return not opts or re.fullmatch(r"M\d+", opts) is not None
 
 
 def tcp_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
@@ -263,8 +270,9 @@ class Source:
     __slots__ = ("ip", "first", "last", "n", "kinds", "ports", "ports_other", "antennas",
                  "patterns", "cc", "country", "asn", "org", "feeds", "score", "research",
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
-                 "hops", "sports", "tags", "conns", "clients", "conn_times", "blind_creds",
-                 "protocols", "pattern_hits")
+                 "hops", "sports_crafted", "sports_kernel", "tags", "conns", "clients",
+                 "conn_times", "blind_creds",
+                 "protocols", "pattern_hits", "logins", "accepted")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -287,7 +295,10 @@ class Source:
         self.creds: dict[tuple[str | None, str | None], int] = {}
         self.services: Counter = Counter()
         self.hops: Counter = Counter()
-        self.sports: deque[int] = deque(maxlen=TIMES)
+        # Source ports split by stack: the scanner's hand-crafted SYNs and the real
+        # connections the kernel opens pick ports differently, so they are kept apart.
+        self.sports_crafted: deque[int] = deque(maxlen=TIMES)
+        self.sports_kernel: deque[int] = deque(maxlen=TIMES)
         self.tags: Counter = Counter()
         self.conns = 0
         self.conn_times: deque[float] = deque(maxlen=TIMES)
@@ -296,6 +307,8 @@ class Source:
         # Distinct application protocols this source has spoken, in the order first seen: a
         # source that speaks several is a broad scanner/fingerprinter.
         self.protocols: OrderedDict[str, None] = OrderedDict()
+        self.logins = 0  # shell sessions where the fake login let it in
+        self.accepted: Counter = Counter()  # the credential pairs that got in
         # How many of this source's records fell under each pattern, so the profile can say
         # "this source, 12 times" next to "30 sources in all".
         self.pattern_hits: Counter = Counter()
@@ -441,7 +454,7 @@ class Correlator:
             if isinstance(e.get("hop"), int):
                 s.hops[e["hop"]] += 1
             if isinstance(e.get("sp"), int):
-                s.sports.append(e["sp"])
+                (s.sports_crafted if _crafted_syn(detail) else s.sports_kernel).append(e["sp"])
         elif kind in ("payload", "decoy", "session"):
             for proto in record_protocols(e, detail, kind):
                 s.protocols.setdefault(proto, None)
@@ -456,6 +469,11 @@ class Correlator:
             if sig:
                 joined.append(self._join(s, sig[0], sig[1], sig[2], t))
             if kind == "session":
+                if detail.get("logged_in"):
+                    s.logins += 1
+                    acc = detail.get("accepted")
+                    if isinstance(acc, list | tuple) and len(acc) == 2:
+                        s.accepted[(str(acc[0]), str(acc[1]))] += 1
                 marker = echo_marker(detail.get("commands") or [])
                 if marker:
                     joined.append(self._join(s, "marker", marker,
@@ -833,7 +851,11 @@ class Correlator:
             # the reputation wins, the verdict leans suspicious, and the card says so.
             "conflict": ("research-vs-drop" if s.research and "spamhaus-drop" in s.feeds
                          else None),
-            "source_ports": source_port_habit(list(s.sports)),
+            "source_ports": source_port_habit(list(s.sports_crafted)),
+            "source_ports_kernel": source_port_habit(list(s.sports_kernel)),
+            "logins": s.logins,
+            "accepted": [[u, p, n] for (u, p), n in s.accepted.most_common(10)],
+            "targets": device_families(list(s.creds) + list(s.accepted)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,
             "neighbours": self.neighbours(ip),

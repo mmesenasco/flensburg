@@ -53,7 +53,8 @@ def level(points: int) -> int:
 def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int | None = None,
            memory_since: float | None = None, new_patterns: list[tuple[str, str]] = (),
            groups: list[tuple[str, int]] = (), kev: Any = None,
-           targeted: bool = False, tarpit_visits: int = 0) -> tuple[int, list[str]]:
+           targeted: bool = False, tarpit_visits: int = 0,
+           repeat: bool = False) -> tuple[int, list[str]]:
     """The level (0–3) of one enriched record and the reasons."""
     t = float(e.get("t") or 0)
     points = 0
@@ -91,9 +92,12 @@ def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int 
         points += 3
         why.append(f"backscatter:{bs}")
     if kind == "session" and (e.get("d") or {}).get("commands"):
-        points += 2
-        why.append("shell")
-    if (e.get("ix") or {}).get("dropper"):
+        if repeat:
+            why.append("repeat")  # same session seen before from this source: don't raise it again
+        else:
+            points += 2
+            why.append("shell")
+    if (e.get("ix") or {}).get("dropper") and not repeat:
         points += 2
         why.append("dropper")
     if targeted:
