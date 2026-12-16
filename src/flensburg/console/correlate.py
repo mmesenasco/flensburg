@@ -80,7 +80,10 @@ def tcp_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
         return None
     options = str(detail.get("tcp_options", ""))[:80]
     ttl0 = initial_ttl(ttl)
-    key = f"{ttl0}:{window}:{options or '-'}"
+    # ECN negotiation (ECE+CWR set on the SYN) is a stable trait of the sending stack, so it is
+    # part of the fingerprint.
+    ecn = "E" in str(detail.get("flags", "")) and "C" in str(detail.get("flags", ""))
+    key = f"{ttl0}:{window}:{options or '-'}{':ecn' if ecn else ''}"
     if window == 1024 and not options:
         hint = "masscan-like (window 1024, no options)"
     elif window == 1024 and options == "M1460":
@@ -95,7 +98,8 @@ def tcp_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
         hint = "network device stack"
     else:
         hint = "other stack"
-    label = f"{hint} · TTL {ttl0} · win {window} · {options or 'no options'}"
+    label = f"{hint} · TTL {ttl0} · win {window} · {options or 'no options'}" + (
+        " · ECN" if ecn else "")
     return key, label
 
 
@@ -272,7 +276,7 @@ class Source:
                  "times", "sequence", "tarpit_s", "summaries", "creds", "services",
                  "hops", "sports_crafted", "sports_kernel", "tags", "conns", "clients",
                  "conn_times", "blind_creds",
-                 "protocols", "pattern_hits", "logins", "accepted")
+                 "protocols", "pattern_hits", "logins", "accepted", "service_hits", "login_policy")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -308,6 +312,8 @@ class Source:
         # source that speaks several is a broad scanner/fingerprinter.
         self.protocols: OrderedDict[str, None] = OrderedDict()
         self.logins = 0  # shell sessions where the fake login let it in
+        self.service_hits: Counter = Counter()  # records per protocol (connections, not creds)
+        self.login_policy: str | None = None  # which rule the fake shell used to accept/refuse
         self.accepted: Counter = Counter()  # the credential pairs that got in
         # How many of this source's records fell under each pattern, so the profile can say
         # "this source, 12 times" next to "30 sources in all".
@@ -456,6 +462,9 @@ class Correlator:
             if isinstance(e.get("sp"), int):
                 (s.sports_crafted if _crafted_syn(detail) else s.sports_kernel).append(e["sp"])
         elif kind in ("payload", "decoy", "session"):
+            svc = str(detail.get("module") if kind == "decoy" else
+                      detail.get("protocol") if kind == "payload" else "telnet")
+            s.service_hits[svc if svc and svc not in ("unknown", "empty") else "payload"] += 1
             for proto in record_protocols(e, detail, kind):
                 s.protocols.setdefault(proto, None)
                 if len(s.protocols) > 24:
@@ -469,6 +478,8 @@ class Correlator:
             if sig:
                 joined.append(self._join(s, sig[0], sig[1], sig[2], t))
             if kind == "session":
+                if detail.get("login_policy"):
+                    s.login_policy = str(detail["login_policy"])
                 if detail.get("logged_in"):
                     s.logins += 1
                     acc = detail.get("accepted")
@@ -839,7 +850,7 @@ class Correlator:
             "score": s.score,
             "tarpit_s": round(s.tarpit_s, 1),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
-            "services": dict(s.services),
+            "services": dict(s.service_hits),
             "rhythm": rhythm(list(s.times), list(s.conn_times)),
             "hops": [[h, n] for h, n in s.hops.most_common(5)],
             "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()
@@ -852,9 +863,13 @@ class Correlator:
             "conflict": ("research-vs-drop" if s.research and "spamhaus-drop" in s.feeds
                          else None),
             "source_ports": source_port_habit(list(s.sports_crafted)),
-            "source_ports_kernel": source_port_habit(list(s.sports_kernel)),
+            "source_ports_kernel": source_port_habit(list(s.sports_kernel), kernel=True),
             "logins": s.logins,
             "accepted": [[u, p, n] for (u, p), n in s.accepted.most_common(10)],
+            "rejected": [[u, p, n] for (u, p), n in
+                         sorted(s.creds.items(), key=lambda kv: -kv[1])
+                         if (u, p) not in s.accepted][:10],
+            "login_policy": s.login_policy,
             "targets": device_families(list(s.creds) + list(s.accepted)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,

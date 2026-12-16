@@ -505,8 +505,10 @@ def hops(ttl: Any) -> tuple[int, int] | None:
     return initial, initial - ttl
 
 
-def source_port_habit(ports: list[int]) -> dict[str, Any] | None:
-    """How a source picks its source ports, from the SYNs it sent (in order)."""
+def source_port_habit(ports: list[int], kernel: bool = False) -> dict[str, Any] | None:
+    """How a source picks its source ports, from the SYNs it sent (in order). ``kernel`` says
+    these came from complete connections the operating system opened, not a packet-crafting
+    scanner, so ports spread over the whole range point at a NAT in front, not at zmap."""
     if len(ports) < 5:
         return None
     distinct = set(ports)
@@ -531,6 +533,10 @@ def source_port_habit(ports: list[int]) -> dict[str, Any] | None:
                 "and BSD use by default, but also what a NAT or load balancer in front of a "
                 "Linux host produces, so this is not proof the source runs Windows."}
     if low < 10000 and high > 60000:
+        if kernel:
+            return {"habit": "nat", "text": "Ports spread over the whole range on complete "
+                    "connections the system opened: most likely a NAT or carrier-grade NAT in "
+                    "front rewriting the source port, not the source's own stack."}
         return {"habit": "random", "text": "Ports spread over the whole range: chosen by the "
                 "scanner itself, as zmap and similar tools do."}
     return None

@@ -130,6 +130,12 @@ def to_record(event: dict[str, Any], pipeline: Pipeline, capture_credentials: bo
     }
     if redacted:
         detail["redacted"] = True
+    if detail["module"] == "rdp" and isinstance(logdata, dict) and not any(
+            v not in (None, "", "null") for v in logdata.values()):
+        # OpenCanary logs an RDP connection twice at the same instant: once with the mstshash
+        # cookie and once with only a null user name. The companion cookie event stands for the
+        # connection, so the empty one is dropped instead of being counted as a second event.
+        return None
     if isinstance(event.get("utc_time"), str):
         detail["decoy_time"] = printable(event["utc_time"].encode(), 64)
 

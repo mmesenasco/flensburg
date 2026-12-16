@@ -695,11 +695,13 @@ _DEVICE_BY_PASSWORD = {
     "hg2x0": "Huawei HG router", "GM8182": "GM8182 IP camera", "hi3518": "HiSilicon DVR",
     "jvbzd": "HiSilicon DVR", "cat1029": "HiSilicon DVR", "ttcn@77CN": "operator CPE",
     "Cuc@YHfw": "operator CPE", "1001chin": "Zhone / DSL modem", "zlxx.": "Zyxel device",
+    "zlxx": "Zyxel device", "friend": "unknown IoT (Mirai list)",
 }
 _DEVICE_BY_USER = {
     "e8telnet": "ZTE / China Telecom E8 modem", "8ehomeasb": "China Telecom E8 modem",
     "draytek": "DrayTek router", "ruijie": "Ruijie network gear", "cht": "GPON fibre ONT (CHT)",
-    "yhtcAdmin": "operator CPE",
+    "yhtcAdmin": "operator CPE", "CUAdmin": "China Unicom CPE", "telnetadmin": "operator CPE",
+    "mother": "unknown IoT (Mirai list)", "Manager": "unknown IoT (Mirai list)",
 }
 
 
