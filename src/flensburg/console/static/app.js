@@ -1967,6 +1967,7 @@
       ["Held in tarpits", p.tarpit_s ? duration(p.tarpit_s) : ""],
       ["Same network", p.same_network ? `${p.same_network} other sources in this AS` : ""],
       ["Registry check", p.rir_note ? `⚠ ${p.rir_note} — transferred space or a stale geo/ASN database` : ""],
+      ["Source conflict", p.conflict === "research-vs-drop" ? "⚠ declared a research scanner, but its network is in Spamhaus DROP — reputation wins, verdict leans suspicious; blocking the whole network is safe" : ""],
     ]);
 
     const ports = p.ports || [];

@@ -795,6 +795,10 @@ class Correlator:
             "attack": [attack.describe(t) for t in attack.techniques(
                 (t for t, _ in s.tags.most_common()), "syn")],
             "verdict": verdict(s.tags, s.research, bool(s.feeds)),
+            # Declared a research scanner by one source, yet its network is in Spamhaus DROP:
+            # the reputation wins, the verdict leans suspicious, and the card says so.
+            "conflict": ("research-vs-drop" if s.research and "spamhaus-drop" in s.feeds
+                         else None),
             "source_ports": source_port_habit(list(s.sports)),
             "sweep": sweep(list(s.sequence)),
             "patterns": patterns,
