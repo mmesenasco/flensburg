@@ -15,7 +15,7 @@ from typing import Any
 
 from . import attack, backscatter
 from .alerts import Alerts
-from .correlate import Correlator, tcp_fingerprint
+from .correlate import Correlator, sweep, tcp_fingerprint
 from .dissect import dissect, hops
 from .families import match as families
 from .geo import Geo
@@ -49,6 +49,8 @@ CONNECTION_KINDS = frozenset({"connect", "payload", "decoy", "session", "tarpit_
                               "tarpit_exit"})
 CONNECTION_S = 600
 MAX_CONNECTIONS = 50_000
+SCAN_PORTS = 500  # distinct ports from one source that mark a wide, full-range sweep
+SCAN_COOLDOWN = 3600  # don't re-announce the same source's scan for an hour
 # A scanner banner that carries the antenna's own address, not a real password.
 PROBE_SHAPED = re.compile(r"HTTP/\d|\bCONNECT \S+:\d|MGLNDD_|\bHost:\s")
 
@@ -198,6 +200,7 @@ class Hub:
         self.today_day = -1
         self.today: dict[str, int] = dict.fromkeys(CATEGORIES, 0)  # records per category, UTC day
         self.connections: OrderedDict[tuple, float] = OrderedDict()
+        self.scanning: dict[str, float] = {}  # ip -> when a full-scan event was last emitted
         self.vnc = VncCracker()
         # Set by the app when a wordlist is configured: a queue of (ip, challenge, response)
         # whose built-in crack missed, for the background wordlist worker.
@@ -258,19 +261,39 @@ class Hub:
             self.alerts.append(line)
         self.mark("restart")
 
-    def mark(self, event: str, **detail: Any) -> None:
-        """Put a sensor marker (such as a restart) into the record stream, so a discontinuity
-        in the counts explains itself instead of looking like lost or invented state."""
+    def mark(self, event: str, *, text: str | None = None, ip: str | None = None,
+             **detail: Any) -> None:
+        """Put a marker into the record stream — a restart, or a 'full scan in progress' — so a
+        discontinuity or a wide sweep shows up on its own instead of only inside the totals."""
         now = time.time()
         marker: dict[str, Any] = {
             "id": next(self.ids), "t": round(now, 3), "k": "sensor", "sys": 1,
-            "x": f"sensor {event}", "ct": "sensor", "d": {"event": event, **detail},
+            "x": text or f"sensor {event}", "ct": "sensor", "d": {"event": event, **detail},
         }
+        if ip:
+            marker["ip"] = ip
         line = json.dumps(marker, separators=(",", ":"), ensure_ascii=False)
         self.buffer.append(line)
         if self.store is not None:
-            self.store.add(marker["id"], marker["t"], line, None)
+            self.store.add(marker["id"], marker["t"], line, ip)
         self._send("batch", line)
+
+    def _maybe_scan_event(self, ip: str, src: Any) -> None:
+        """Announce a wide, full-range sweep once: when a source has touched many distinct
+        ports, emit a dedicated 'full scan in progress' marker with the port count, rate and
+        order, rather than leaving it only inside the summary and a truncated port list."""
+        n = len(src.ports) + src.ports_other
+        now = time.time()
+        if n < SCAN_PORTS or now - self.scanning.get(ip, 0.0) < SCAN_COOLDOWN:
+            return
+        if len(self.scanning) > 20_000:
+            self.scanning = {k: v for k, v in self.scanning.items() if v > now - SCAN_COOLDOWN}
+        self.scanning[ip] = now
+        span = max(1.0, src.last - src.first)
+        rate = round(src.n / span, 1)
+        order = sweep(list(src.sequence)) or "random order"
+        self.mark("scan", ip=ip, ports=n, seconds=round(span), rate=rate, order=order,
+                  text=f"full scan in progress from {ip}: {n} ports, ~{rate}/s, {order}")
 
     def enrich(self, antenna: str, rec: dict[str, Any]) -> dict[str, Any]:
         ip = str(rec.get("src_ip", ""))
@@ -415,6 +438,7 @@ class Hub:
             src = self.correlator.sources.get(ip) if ip else None
             if src is not None and event["k"] == "syn":
                 event["np"] = len(src.ports) + src.ports_other
+                self._maybe_scan_event(ip, src)
             if src is not None and len(src.protocols) >= 3:
                 tg = event.setdefault("tg", [])
                 if "probe:multi-protocol" not in tg:

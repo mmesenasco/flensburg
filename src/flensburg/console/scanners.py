@@ -26,7 +26,8 @@ CACHE_FILE = "research-scanners.tar.gz"
 
 # Known misspellings and variants of organisation names in the collection, mapped to one form.
 SCANNER_ALIASES = {"strechoid": "stretchoid", "shadowsever": "shadowserver",
-                   "binary-edge": "binaryedge", "censys-inc": "censys"}
+                   "binary-edge": "binaryedge", "censys-inc": "censys",
+                   "rethem": "internettl"}  # one source, named "Rethem" and "internettl"
 
 
 def canonical_org(name: str) -> str:
