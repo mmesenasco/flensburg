@@ -111,6 +111,8 @@ ACTIVITY = {
                    "attacker."),
     "spoofed-source": ("Your address forged", "unknown", "Reported a packet 'from' you that you "
                        "never sent: someone uses your address as a forged source."),
+    "reply-rejected": ("Our reply rejected", "unknown", "An ICMP error about a reply the sensor "
+                       "sent to this host's own scan — its firewall refused it. Not spoofing."),
     "udp-scan": ("UDP probe", "unknown", "Probed a UDP service."),
     "ping": ("Ping", "unknown", "Sent an ICMP echo request."),
 }
@@ -173,7 +175,8 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
     if bs.get("type") == "reflection":
         tags.append("activity:reflection")
     elif bs.get("type") == "spoofed":
-        tags.append("activity:spoofed-source")
+        # Our own reply being rejected (the sender is scanning us) is not a forged source.
+        tags.append("activity:reply-rejected" if bs.get("ours") else "activity:spoofed-source")
     elif bs.get("type") == "scan":
         tags.append("activity:udp-scan")
     elif bs.get("type") == "ping":
