@@ -218,7 +218,7 @@ def _quoted(inner: bytes) -> dict | None:
 
 
 def parse_datagram(packet: bytes, protocol: int | None = None,
-                   payload_max: int = 256) -> Datagram | None:
+                   payload_max: int = 2048) -> Datagram | None:
     """Return the UDP datagram or ICMP packet in ``packet``, or ``None``."""
     if not packet:
         return None

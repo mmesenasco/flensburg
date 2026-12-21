@@ -468,7 +468,9 @@ DISSECTORS: list[tuple[str, Callable[..., dict[str, Any] | None]]] = [
 
 
 def payload_bytes(detail: dict[str, Any]) -> bytes | None:
-    data = detail.get("data_b64")
+    data = detail.get("data_b64")  # TCP
+    if not isinstance(data, str):
+        data = detail.get("bytes_b64")  # UDP
     if not isinstance(data, str):
         return None
     try:

@@ -80,6 +80,15 @@ SSH_TOOLS = (
     Tool("jsch", "JSch", _p(r"JSCH"), "Java's JSch library."),
 )
 
+SIP_TOOLS = (
+    Tool("sipvicious", "SIPVicious", _p(r"friendly-scanner|sipvicious"), "The SIP auditing "
+         "toolkit SIPVicious, the scanner most phone fraud starts with."),
+    Tool("sipcli", "sipcli", _p(r"sipcli"), "A command-line SIP caller, often used to test "
+         "whether an exchange places calls."),
+    Tool("sipsak", "sipsak", _p(r"sipsak"), "The SIP diagnostic tool sipsak."),
+    Tool("pplsip", "pplsip", _p(r"pplsip"), "A SIP scanner that calls itself pplsip."),
+)
+
 # The made-up applet names Mirai-style bots use to check for a real BusyBox.
 BUSYBOX_CHECK = re.compile(r"busybox\s+[A-Z0-9]{3,12}(?:\s|$)")
 BUSYBOX_BOT = Tool("busybox-bot", "BusyBox bot (Mirai family)", BUSYBOX_CHECK,
@@ -149,6 +158,9 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
             if tool.pattern.search(banner):
                 tags.append(f"tool:{tool.id}")
                 break
+    if dx.get("id") == "sip":
+        agent = next((v for k, v in dx.get("fields", []) if k == "user agent"), "")
+        tags += [f"tool:{tool.id}" for tool in SIP_TOOLS if tool.pattern.search(agent)][:1]
     for sid in e.get("ex") or ():
         sig = BY_ID.get(sid)
         if sig is not None:
@@ -238,7 +250,8 @@ def describe(tag: str) -> dict[str, str]:
     family, _, rest = tag.partition(":")
     name, about = rest, ""
     if family == "tool":
-        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS, BUSYBOX_BOT) if t.id == rest), None)
+        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS, *SIP_TOOLS, BUSYBOX_BOT)
+                     if t.id == rest), None)
         if tool is not None:
             name, about = tool.name, tool.about
         else:

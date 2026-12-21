@@ -174,7 +174,7 @@ class UdpConfig(_DatagramConfig):
     #: Destination ports to record; empty means all of them.
     ports: list[int] = Field(default_factory=list)
     #: Bytes of the payload kept (base64 in ``bytes_b64``).
-    payload_bytes: int = Field(256, ge=0, le=512)
+    payload_bytes: int = Field(2048, ge=0, le=8192)
 
     @field_validator("ports", mode="before")
     @classmethod
@@ -201,7 +201,7 @@ class TarpitConfig(_Strict):
 
 
 class ListenerConfig(_Strict):
-    read_limit_bytes: int = Field(2048, ge=64, le=65_536)
+    read_limit_bytes: int = Field(8192, ge=64, le=65_536)
     read_timeout_s: float = Field(10.0, ge=1, le=120)
     max_connections: int = Field(256, ge=1, le=10_000)
     max_per_source: int = Field(8, ge=1, le=100)

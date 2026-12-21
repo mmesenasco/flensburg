@@ -1403,6 +1403,7 @@
       ["Kind", e.k],
       ["Destination", eventPorts(e).join(", ") + (e.p ? ` (${e.p})` : "")],
       ["Source port", e.sp],
+      ["Truncated", e.d && e.d.truncated ? "yes: the sender sent more than the antenna kept" : ""],
       ["Stands for", e.rl ? `${e.rl.n.toLocaleString()} records alike, until ${new Date(e.rl.last * 1000).toLocaleString([], { hour12: false })}: the history keeps the first ones in full and one row an hour for the rest` : ""],
       ["Logins in them", e.rl && e.rl.cr.length ? e.rl.cr.slice(0, 40).map(([, u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ") + (e.rl.cr.length > 40 || e.rl.more ? " …" : "") : ""],
     ]);
@@ -1478,6 +1479,7 @@
     if (r.bs) out.backscatter = r.bs;
     if (r.att) out.attack_techniques = r.att;
     if (r.iv) out.interest_level = r.iv;
+    if (r.dx) out.decoded = { protocol: r.dx.protocol, ...Object.fromEntries(r.dx.fields) };
     const why = whySentence(r);
     if (why) out.why_interesting = why;
     return out;
@@ -2109,7 +2111,7 @@
       if (!r.dx) continue;
       const key = JSON.stringify([r.dx.protocol, r.dx.fields, r.dx.ja4 || ""]);
       const seen = dxs.get(key);
-      if (seen) seen.n += 1; else dxs.set(key, { dx: r.dx, n: 1, port: r.dp, b64: r.d && r.d.data_b64 });
+      if (seen) seen.n += 1; else dxs.set(key, { dx: r.dx, n: 1, port: r.dp, b64: r.d && (r.d.data_b64 || r.d.bytes_b64) });
     }
     $("profile-dx-box").hidden = !dxs.size;
     $("profile-dx").replaceChildren(...[...dxs.values()].slice(0, 12).map(({ dx, n, port, b64 }) => {

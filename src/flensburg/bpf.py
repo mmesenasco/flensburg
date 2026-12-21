@@ -64,9 +64,9 @@ IPPROTO_ICMP = 1
 IPPROTO_UDP = 17
 IPPROTO_ICMPV6 = 58
 
-#: Bytes copied of a UDP or ICMP packet: the headers, the start of a UDP payload, and the
-#: original packet an ICMP error quotes.
-DATAGRAM_SNAPLEN = 576
+#: Bytes copied of a UDP or ICMP packet: the headers and the whole payload, up to a jumbo frame.
+#: ``udp.payload_bytes`` decides how much of it a record keeps.
+DATAGRAM_SNAPLEN = 9216
 
 
 def build_filter(udp: bool = False, icmp: bool = False) -> tuple[Instruction, ...]:

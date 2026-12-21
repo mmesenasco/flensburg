@@ -71,7 +71,7 @@ tarpit:
   max_bytes_per_s: 8192
 
 listener:
-  read_limit_bytes: 2048
+  read_limit_bytes: 8192
   read_timeout_s: 10
   capture_credentials: false
 
