@@ -278,6 +278,10 @@ dialog.profile { width: min(1120px, 96vw); max-height: 92vh; }
 .days .day { flex: 1; min-width: 3px; height: 3px; background: var(--line); }
 .days .day.on { height: var(--h); background: var(--unlisted); }
 .days .day.listed { height: var(--h); background: var(--listed); }
+.pattern-pick { padding: 10px 12px 4px; }
+.pattern-pick label { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.pattern-pick select { flex: 1; padding: 5px 6px; }
+.pattern-pick select:disabled { opacity: .5; }
 .seg.small button { padding: 3px 4px; font-size: 11px; }
 .filters label input[type=number] { flex: 0 0 70px; }
 
@@ -366,7 +370,8 @@ dialog.profile.wide { width: min(1400px, 96vw); }
 .audio input[type=range] { width: 56px; accent-color: var(--text-3); }
 #audio[aria-pressed=true] { color: var(--unlisted); border-color: var(--unlisted); }
 #an-matrix { max-width: 640px; }
-@media (max-width: 1500px) { .squelch label, .audio input[type=range] { display: none; } .squelch input[type=range] { width: 54px; } }
+/* The volume matters only while there is sound. */
+#audio[aria-pressed="false"] + #audio-vol { display: none; }
 .tp-table a { color: var(--text-2); }
 #audio[aria-pressed=true] { background: transparent; }
 a.chef { font-size: 10px; color: var(--text-3); margin-left: 4px; }
@@ -435,7 +440,8 @@ h2.sub { font-size: 14px; margin: 18px 0 4px; }
 .highlights .hl-why { color: var(--text); margin-top: 2px; }
 .highlights .hl-x { color: var(--text-3); font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .events td .why.kev { color: var(--listed-text); }
-.why-bar { min-height: 18px; padding: 3px 8px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Two lines, always: the list must not move under the pointer. */
+.why-bar { height: 38px; flex: none; padding: 3px 8px; font-size: 11px; line-height: 16px; color: var(--text-3); border-bottom: 1px solid var(--line); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .why-bar.has { color: var(--text); }
 .live-bar.wrap { flex-wrap: wrap; }
 .btn[aria-pressed="true"] { border-color: var(--text-2); }
@@ -474,7 +480,6 @@ details.raw summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
 .replay select { font-size: 11px; }
 pre.term { background: #050607; color: #d6f5d6; font-family: var(--mono); font-size: 12px; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--line); }
 /* --- clearer chrome ---------------------------------------------------------------------- */
-.bar .sep { width: 1px; height: 24px; background: var(--line-2); }
 .actions { display: flex; align-items: center; gap: 6px; }
 #tools-menu button { text-align: left; }
 .count { display: inline-block; min-width: 0; font-size: 10px; letter-spacing: 0; text-transform: none; color: var(--bg); background: var(--accent); border-radius: 8px; padding: 0 6px; line-height: 15px; vertical-align: 1px; }
@@ -576,7 +581,8 @@ a.chip.attack:hover { color: var(--text); border-color: var(--text-3); }
 .score-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--unlisted); border-radius: 2px; }
 .actor .meta { margin-left: 2.2em; font-size: 11px; color: var(--text-2); }
 .actor-chips { margin: 4px 0 0 2.2em; display: flex; flex-wrap: wrap; gap: 3px; }
-.actor-chips .chip { cursor: inherit; font-size: 10.5px; }
+.actor-chips .chip { cursor: inherit; font-size: 11px; }
+.actor-chips .chip.did { color: var(--text); }
 canvas.actor-hours { width: 100%; height: 56px; display: block; border-radius: 3px; }
 #actor-hours { height: 70px; }
 .tactic { display: grid; grid-template-columns: 9.5em 1fr; gap: 6px; margin: 0 0 4px; align-items: start; }
@@ -607,7 +613,7 @@ ol.anchors label { cursor: pointer; font-family: var(--mono); font-size: 11.5px;
 .week span { width: 8px; background: var(--listed); opacity: .8; border-radius: 1px; }
 
 /* Spectrum and waterfall zoom */
-.zoom-bar { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-bottom: 1px solid var(--line); font-size: 11px; }
+.zoom-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 3px 8px; border-bottom: 1px solid var(--line); font-size: 11px; }
 .zoom-bar .btn.small { padding: 1px 7px; min-width: 24px; }
 .zoom-bar select { background: var(--panel); border: 1px solid var(--line-2); border-radius: 3px; color: var(--text-2); font-size: 11px; }
 .zoom-range { font-family: var(--mono); color: var(--text); margin-right: auto; }
@@ -634,8 +640,17 @@ table.servers th:nth-child(n+5) { text-align: right; }
   .layout.show-filters { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .layout.show-filters .center { display: none; }
   .center .spectrum { display: none; }
-  .clock, .squelch, .audio, .bar .sep { display: none; }
+  .clock { display: none; }
   .meters { gap: 12px; }
   .btn { padding: 7px 10px; }
   body.wall .layout { grid-template-rows: minmax(0, 1fr); }
+}
+
+/* --- laptops: the bar above the spectrum on one line, more room for the detail ------------- */
+.zoom-bar .hint { padding: 0; }
+.zoom-bar .hint select { margin-left: 2px; }
+@media (min-width: 761px) and (max-width: 1500px) {
+  .squelch label { display: none; }
+  .squelch input[type=range] { width: 54px; }
+  .events th, .events td { padding-left: 4px; padding-right: 4px; }
 }

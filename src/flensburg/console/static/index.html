@@ -46,17 +46,6 @@
       </div>
     </div>
     <button id="open-practice" class="btn" title="Triage cases, daily missions and the logbook">Practice <span id="practice-count" class="badge" hidden>0</span></button>
-    <span class="sep" aria-hidden="true"></span>
-    <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
-      <label for="squelch">SQ</label>
-      <input id="squelch" aria-label="Squelch" type="range" min="0" max="8" step="1" value="0">
-      <output id="squelch-v">off</output>
-      <button id="squelch-inv" class="btn small" aria-pressed="false" aria-label="Invert the squelch" title="Invert the squelch">⇅</button>
-    </span>
-    <span class="audio" title="Hear the traffic: pitch follows the port, the sound follows the kind of record, left and right follow the longitude.">
-      <button id="audio" class="btn" aria-pressed="false">Audio</button>
-      <input id="audio-vol" type="range" min="0" max="100" value="40" aria-label="Volume">
-    </span>
     <button id="pause" class="btn" aria-pressed="false">Pause</button>
     <button id="ops" class="btn" title="Full-screen view for an operations room">Wall</button>
   </div>
@@ -191,6 +180,16 @@
     <div class="spectrum">
       <div class="zoom-bar">
         <span id="zoom-range" class="zoom-range">all ports</span>
+        <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
+          <label for="squelch">SQ</label>
+          <input id="squelch" aria-label="Squelch" type="range" min="0" max="8" step="1" value="0">
+          <output id="squelch-v">off</output>
+          <button id="squelch-inv" class="btn small" aria-pressed="false" aria-label="Invert the squelch" title="Invert the squelch">⇅</button>
+        </span>
+        <span class="audio" title="Hear the traffic: pitch follows the port, the sound follows the kind of record, left and right follow the longitude.">
+          <button id="audio" class="btn small" aria-pressed="false">Audio</button>
+          <input id="audio-vol" type="range" min="0" max="100" value="40" aria-label="Volume">
+        </span>
         <span id="zoom-presets" class="zoom-presets"></span>
         <button id="zoom-out" class="btn small" type="button" title="Zoom out (mouse wheel down)">−</button>
         <button id="zoom-in" class="btn small" type="button" title="Zoom in (mouse wheel up)">+</button>
@@ -248,26 +247,31 @@
       <h3>Protocols seen in data</h3><ol id="top-proto" class="tops"></ol>
     </div>
     <div id="tab-patterns" class="tab" hidden>
-      <div class="seg" role="group" aria-label="Kind of pattern">
-        <button data-kind="tcp" aria-pressed="true">TCP</button>
-        <button data-kind="http" aria-pressed="false">HTTP</button>
-        <button data-kind="tls" aria-pressed="false">TLS</button>
-        <button data-kind="exploit" aria-pressed="false">Exploit</button>
-        <button data-kind="host" aria-pressed="false">Points to</button>
-      </div>
-      <div class="seg" role="group" aria-label="Kind of pattern">
-        <button data-kind="payload" aria-pressed="false">Payload</button>
-        <button data-kind="decoy" aria-pressed="false">Decoy</button>
-        <button data-kind="client" aria-pressed="false" title="What clients say about themselves: RDP cookie, MSSQL application">Client</button>
-        <button data-kind="ports" aria-pressed="false">Port set</button>
-      </div>
-      <div class="seg" role="group" aria-label="Kind of pattern">
-        <button data-kind="cred" aria-pressed="false">Login</button>
-        <button data-kind="wordlist" aria-pressed="false">Wordlist</button>
-        <button data-kind="commands" aria-pressed="false">Commands</button>
-        <button data-kind="variant" aria-pressed="false" title="Shell sessions grouped by how alike their commands are">Bot variants</button>
-        <button data-kind="marker" aria-pressed="false" title="The make-up applet name a loader echoes to check the shell (Mirai's ECCHI and variants)">Markers</button>
-        <button data-kind="multi" aria-pressed="false" title="Sources that spoke the same set of several protocols">Multi-protocol</button>
+      <div class="pattern-pick">
+        <label>Sources that share <select id="pattern-kind">
+          <optgroup label="How it connects">
+            <option value="tcp">TCP fingerprint</option>
+            <option value="tls">TLS client (JA4)</option>
+            <option value="http">HTTP client</option>
+            <option value="client">What the client says</option>
+            <option value="ports">Set of ports</option>
+            <option value="multi">Several protocols</option>
+          </optgroup>
+          <optgroup label="What it sends">
+            <option value="exploit">Exploit</option>
+            <option value="payload">Payload</option>
+            <option value="decoy">Decoy action</option>
+            <option value="host">Server it points to</option>
+          </optgroup>
+          <optgroup label="Logins and shell">
+            <option value="cred">Login</option>
+            <option value="wordlist">Wordlist</option>
+            <option value="commands">Commands</option>
+            <option value="variant">Bot variant</option>
+            <option value="marker">Check marker</option>
+            <option value="dropper">Dropper</option>
+          </optgroup>
+        </select></label>
       </div>
       <div class="seg small" role="group" aria-label="Order">
         <button data-sort="size" aria-pressed="true">Largest</button>

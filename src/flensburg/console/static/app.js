@@ -1033,6 +1033,10 @@
   const FAMILY_NAMES = { mirai: "Mirai", gafgyt: "Gafgyt / Bashlite", mozi: "Mozi", hajime: "Hajime", kaiten: "Kaiten / Tsunami", miner: "cryptominer" };
   const WHY_ICON = { watched: "🚨", family: "🧬", held: "⏳", again: "⟳", new: "★", back: "↺", exploit: "⚡", kev: "", probe: "⌕", login: "🔑", shell: "⌨",
     dropper: "⬇", targeted: "🎯", newpattern: "◆", group: "⛓", tool: "🛠", backscatter: "↩", actor: "⚑" };
+  // Which reasons to show when there is room for two: what was done to the antenna first, then who
+  // did it, then how it compares with others.
+  const WHY_RANK = ["watched", "targeted", "exploit", "family", "dropper", "shell", "login", "backscatter",
+    "actor", "held", "tool", "newpattern", "group", "probe", "again", "back", "new"];
   const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
 
   function whyText(code) {
@@ -1069,14 +1073,11 @@
     return (e.why || []).filter((w) => w !== "noise").map(whyText).join(" · ");
   }
 
-  function whyIcons(e) {
-    const out = [];
-    for (const w of e.why || []) {
-      const k = w.split(":")[0];
-      const icon = WHY_ICON[k];
-      if (icon && !out.includes(icon)) out.push(icon);
-    }
-    return out.join("");
+  function whyIcons(e, limit) {
+    const kinds = [...new Set((e.why || []).map((w) => w.split(":")[0]))].filter((k) => WHY_ICON[k]);
+    const rank = (k) => (WHY_RANK.indexOf(k) + 1) || 99;
+    kinds.sort((a, b) => rank(a) - rank(b));
+    return kinds.slice(0, limit || kinds.length).map((k) => WHY_ICON[k]).join("");
   }
 
   function tdInterest(e) {
@@ -1104,11 +1105,13 @@
 
   function tdDetail(e) {
     const c = td(detailText(e), "");
-    const icons = whyIcons(e);
+    // Two at most, so that the detail itself can be read; the bar above the list has them all.
+    const icons = whyIcons(e, 2);
     if (icons) {
       const s = document.createElement("span");
       s.className = "why" + ((e.why || []).includes("kev") ? " kev" : "");
       s.textContent = icons;
+      s.title = whySentence(e);
       c.prepend(s, " ");
     }
     if (e.ex && e.ex.length) {
@@ -1162,7 +1165,8 @@
     const bar = $("why-bar");
     if (!e) { bar.textContent = listHeld ? "held while you are on the list" : ""; return; }
     const why = whySentence(e);
-    bar.textContent = `${e.ip} · ${why || "nothing stands out"}`;
+    bar.textContent = [e.ip, [whyIcons(e), why || "nothing stands out"].filter(Boolean).join(" ")].join(" · ");
+    bar.title = why;
     bar.classList.toggle("has", !!why);
   }
 
@@ -3725,7 +3729,8 @@
 
   async function showPattern(kind, id) {
     patternKind = kind;
-    for (const b of document.querySelectorAll(".seg button[data-kind]")) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+    if ($("pattern-kind").querySelector(`option[value="${kind}"]`)) $("pattern-kind").value = kind;
+    if (patternSort === "curious") setPatternSort("size");  // that list mixes all kinds
     selectTab("patterns");
     openPattern = id;
     await loadPatterns();
@@ -3851,19 +3856,20 @@
     }
   }
 
-  for (const b of document.querySelectorAll(".seg button[data-kind]")) {
-    b.addEventListener("click", () => {
-      patternKind = b.dataset.kind;
-      openPattern = null;
-      for (const x of document.querySelectorAll(".seg button[data-kind]")) x.setAttribute("aria-pressed", String(x === b));
-      loadPatterns();
-    });
+  $("pattern-kind").addEventListener("change", (ev) => {
+    patternKind = ev.target.value;
+    openPattern = null;
+    loadPatterns();
+  });
+  function setPatternSort(sort) {
+    patternSort = sort;
+    for (const x of document.querySelectorAll(".seg button[data-sort]")) x.setAttribute("aria-pressed", String(x.dataset.sort === sort));
+    $("pattern-kind").disabled = sort === "curious";
   }
   for (const b of document.querySelectorAll(".seg button[data-sort]")) {
     b.addEventListener("click", () => {
-      patternSort = b.dataset.sort;
+      setPatternSort(b.dataset.sort);
       openPattern = null;
-      for (const x of document.querySelectorAll(".seg button[data-sort]")) x.setAttribute("aria-pressed", String(x === b));
       loadPatterns();
     });
   }
@@ -4232,7 +4238,7 @@
       meta.textContent = bits.join(" · ");
       const chips = document.createElement("div");
       chips.className = "actor-chips";
-      for (const t of a.tags) chips.append(Object.assign(document.createElement("span"), { className: "chip malicious", textContent: t }));
+      for (const t of a.tags) chips.append(Object.assign(document.createElement("span"), { className: "chip did", textContent: t }));
       for (const t of a.techniques.slice(0, 4)) chips.append(Object.assign(document.createElement("span"), { className: "chip", textContent: t, title: "MITRE ATT&CK" }));
       item.append(head, bar, meta, chips);
       pressable(item, () => openActor(a));

@@ -46,3 +46,15 @@ def test_rows_that_open_something_work_from_the_keyboard():
     # A click handler on a row goes through pressable(); the live list has its own keys.
     rows = re.findall(r"\b(?:tr|li|item)\.addEventListener\(\"click\".*", JS)
     assert all("openDetail" in r or "onPress" in r for r in rows), rows
+
+
+def test_every_kind_of_pattern_can_be_chosen():
+    from flensburg.console.correlate import KINDS
+    menu = HTML[HTML.index('id="pattern-kind"'):].split("</select>")[0]
+    assert set(re.findall(r'<option value="(\w+)"', menu)) == set(KINDS)
+
+
+def test_every_reason_with_an_icon_has_a_rank():
+    icons = set(re.findall(r'(\w+): "[^"]+"', JS.split("const WHY_ICON = {")[1].split("};")[0]))
+    ranked = set(re.findall(r'"(\w+)"', JS.split("const WHY_RANK = [")[1].split("];")[0]))
+    assert icons == ranked
