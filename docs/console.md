@@ -531,6 +531,10 @@ tells the tool:
 - ports going up one after another, or inside the Linux or Windows ranges: connections opened
   through the operating system.
 
+**Services and connections.** `services` in a profile counts connections, not records: a decoy may
+log several lines for one login. Its total can be lower than `connections`, which also counts the
+ones where nothing was sent.
+
 A source can have two habits at once: the SYNs its scanner writes by hand, and the connections its
 operating system opens afterwards. The profile and the AI prompt keep them apart.
 
