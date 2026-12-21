@@ -198,6 +198,8 @@ class Session:
         self.cwd = "/"
         self.commands: list[str] = []
         self.times_ms: list[int] = []  # when each command came, from the start of the session
+        self.shell_name = "-sh"
+        self.answered = 0  # commands whose answer and next prompt were sent in full
         self.cut = False  # something the bot typed did not fit and was cut
         self.replies: list[str] = []  # what the shell answered, shortened, for a replay
         self.downloads: list[str] = []
@@ -332,10 +334,13 @@ class Session:
 
     def _applet(self, name: str, argv: list[str], command: str) -> bytes:
         cfg = self.cfg
-        if name in ("sh", "ash", "shell", "system", "linuxshell", "start", "true", ":"):
+        if name in ("sh", "ash") and len(argv) == 1:
+            # A shell inside the shell greets like the first one, and signs its errors "sh", not
+            # "-sh", which is the login shell's name.
+            self.shell_name = "sh"
+            return self.banner()
+        if name in ("sh", "ash", "true", ":"):
             return b""
-        if name == "enable":
-            return b"-sh: enable: not found\r\n"
         if name == "echo":
             args = argv[1:]
             newline, escapes = True, False
@@ -470,7 +475,9 @@ class Session:
             return b""
         if argv[0].startswith(("./", "/tmp/", "/var/", "/dev/")):  # noqa: S108 - their paths
             return b""
-        return f"-sh: {name}: not found\r\n".encode()
+        # Also what enable, system, shell and linuxshell get: words of a router's own command line,
+        # which bots type first in case they landed in one. A plain BusyBox knows none of them.
+        return f"{self.shell_name}: {name}: not found\r\n".encode()
 
     def _busybox_help(self) -> bytes:
         return (f"BusyBox v{self.cfg.busybox_version} multi-call binary.\r\n"
@@ -632,6 +639,7 @@ class Shells:
                     at = int((time.monotonic() - started) * 1000)
                     writer.write(session.run_line(line, at) + session.prompt)
                     await writer.drain()
+                    session.answered += 1
                 else:
                     ended = "limit"
         except TimeoutError:
@@ -683,6 +691,7 @@ class Shells:
                 "logged_in": logged_in, "commands": session.commands,
                 "downloads": session.downloads, "echo_bytes": session.echo_bytes,
                 "times_ms": session.times_ms, "replies": session.replies,
+                "answered": session.answered,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
             # The commands or data_b64 lack something that was sent.

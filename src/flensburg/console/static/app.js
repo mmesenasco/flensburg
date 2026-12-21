@@ -1513,6 +1513,7 @@
       tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, 
       // Two stacks, two habits: the SYNs a scanner writes itself, and the connections its system opens.
       source_ports_hand_made_syns: p.source_ports && p.source_ports.text, source_ports_system_connections: p.source_ports_kernel && p.source_ports_kernel.text,
+      launched_together_with: p.started_with,
       wait_before_first_byte: p.first_byte && p.first_byte.median_s >= 1 ? p.first_byte : null,
       ioc_score_note: !p.score && cp && cp.last && cp.last.sl ? `named by ${cp.last.sl} lists, not scored: a declared scanner that only scans` : null,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
@@ -2788,6 +2789,11 @@
       add("Wait before sending", `About ${p.first_byte.median_s} s after the handshake (${p.first_byte.n} connection${p.first_byte.n > 1 ? "s" : ""}${p.first_byte.steady ? ", always about the same" : ""}): it lets the server speak first, for a time that is a trait of the tool.`);
     }
     if (p.targets && p.targets.length) add("Credentials target", p.targets.join(", "));
+    if (p.started_with && p.started_with.length) {
+      add("Launched together", p.started_with.slice(0, 6).map((o) =>
+        `${o.ip}${o.org ? ` (${o.org})` : ""}, ${Math.abs(o.gap_s) < 1 ? `${Math.round(Math.abs(o.gap_s) * 1000)} ms` : `${Math.abs(o.gap_s).toFixed(1)} s`} ${o.gap_s < 0 ? "earlier" : "later"}, same ${o.same.join(", ")}`).join("; ")
+        + (p.started_with.length > 6 ? ` and ${p.started_with.length - 6} more` : "") + ". Most likely one operator.");
+    }
     if (p.blocked) add("Blocked by the sensor", `${p.blocked.label} — ${p.blocked.count.toLocaleString()} times`);
     if (p.tarpit_timeouts && p.tarpit_timeouts.timeouts && p.tarpit_timeouts.timeouts.length) {
       add("Tarpit timeout", p.tarpit_timeouts.timeouts.map((s) => duration(s)).join(" and ") + " (disconnect time, a trait of the bot)");

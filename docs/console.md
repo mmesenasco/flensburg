@@ -257,6 +257,11 @@ The tabs show:
 - **What it sent:** every distinct payload and decoy action (user names included), with
   counts.
 - **Patterns it belongs to**, and how many other sources share each one.
+- **Launched together:** other sources that showed up for the first time within two seconds of this
+  one, go for the same port or ports, and share at least two of: the network (AS or /16), an
+  uncommon TCP fingerprint, a regular rhythm of similar pace. Most likely one operator started
+  them; *Actors → Campaigns* groups them too. First sightings come from the long memory, so a
+  restart does not make unrelated sources look simultaneous.
 - **Neighbours:** other sources in the same /24 (IPv6: /48), and how many share its AS.
 - Shodan InternetDB, the badges (place, AS, IoC lists and score, research scanner, antennas),
   and its last 100 records.

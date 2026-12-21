@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import itertools
 import re
 import statistics
 import time
@@ -440,6 +441,13 @@ def first_byte_wait(waits: list[float]) -> dict[str, Any] | None:
             "steady": len(waits) >= 3 and near >= 0.8 * len(waits)}
 
 
+TOGETHER_S = 2.0  # sources that first show up this close may have been launched together
+
+
+def _slash16(ip: str) -> str | None:
+    return ".".join(ip.split(".")[:2]) if "." in ip else None
+
+
 STUCK_MIN = 30  # how many times a source must repeat a step before it counts as blocked
 
 
@@ -467,6 +475,10 @@ class Correlator:
         self.patterns: dict[str, Pattern] = {}
         self.last_prune = 0.0
         self.shells = ShellClusters()
+        # Set by the app to the long memory's: when an address was first seen, and since when
+        # there is a memory at all.
+        self.first_of: Callable[[str], float | None] | None = None
+        self.known_since: Callable[[], float | None] | None = None
 
     # -- feeding --------------------------------------------------------------------------
 
@@ -987,31 +999,85 @@ class Correlator:
             row["repeats"] += st["count"]
         return sorted(by_step.values(), key=lambda r: -r["repeats"])
 
-    def cohorts(self, window_s: float = 5.0) -> list[tuple[str, list[str]]]:
-        """Sources that share a TCP fingerprint and whose first-seen times are within a few
-        seconds of each other: a campaign launched on many addresses at once."""
-        by_fp: dict[str, list[Source]] = defaultdict(list)
-        for s in self.sources.values():
-            for pid in s.patterns:
-                p = self.patterns.get(pid)
-                if p is not None and p.kind == "tcp":
-                    by_fp[pid].append(s)
-        out: list[tuple[str, list[str]]] = []
-        for pid, group in by_fp.items():
-            if len(group) < 2:
+    def _first(self, s: Source) -> float:
+        """When a source really showed up: the long memory goes back further than the history,
+        and after a restart every busy source would seem to start where the history does."""
+        known = self.first_of(s.ip) if self.first_of is not None else None
+        return min(s.first, known) if known is not None else s.first
+
+    @staticmethod
+    def _aim(s: Source) -> Any:
+        """What a source goes for: the port most of its records hit, or its few ports."""
+        total = sum(s.ports.values()) + s.ports_other
+        if not total:
+            return None
+        port, n = s.ports.most_common(1)[0]
+        if n >= 0.8 * total:
+            return port
+        return tuple(sorted(s.ports)) if len(s.ports) <= 8 and not s.ports_other else None
+
+    def _launched_together(self, a: Source, b: Source) -> list[str]:
+        """What two sources that appeared at the same moment also have in common, if that is
+        enough to say one hand started both; empty otherwise. The moment alone is not: with
+        thousands of new sources a day, some pairs coincide."""
+        aim = self._aim(a)
+        if aim is None or aim != self._aim(b):
+            return []
+        same = []
+        net = _slash16(a.ip)
+        if (a.asn and a.asn == b.asn) or (net and net == _slash16(b.ip)):
+            same.append("network")
+        for pid in a.patterns & b.patterns:
+            p = self.patterns.get(pid)
+            if p is not None and p.kind == "tcp" and not self.common(len(p.members)):
+                same.append("TCP fingerprint")
+                break
+        ra, rb = (rhythm(list(s.times), list(s.conn_times)) for s in (a, b))
+        if ra and rb and ra["spread"] < 0.25 and rb["spread"] < 0.25 \
+                and max(ra["median_s"], rb["median_s"]) <= 1.5 * min(ra["median_s"],
+                                                                     rb["median_s"]):
+            same.append("regular rhythm")
+        return ["target", *same] if len(same) >= 2 else []
+
+    def _starts(self) -> list[tuple[float, Source]]:
+        """Sources by when they first showed up, without those already there when the memory
+        began: their start is unknown."""
+        begun = self.known_since() if self.known_since is not None else None
+        edge = begun + 600 if begun is not None else 0.0
+        return sorted(((t, s) for s in self.sources.values() if (t := self._first(s)) >= edge),
+                      key=lambda x: (x[0], x[1].ip))
+
+    def cohorts(self, window_s: float = TOGETHER_S) -> list[tuple[str, list[str]]]:
+        """Sources launched together, as (key, members): they first showed up within a couple
+        of seconds, go for the same thing, and share at least two more traits."""
+        starts = self._starts()
+        group: dict[str, set[str]] = {}
+        for i, (t, a) in enumerate(starts):
+            for u, b in itertools.islice(starts, i + 1, None):
+                if u - t > window_s:
+                    break
+                if self._launched_together(a, b):
+                    merged = group.get(a.ip, {a.ip}) | group.get(b.ip, {b.ip})
+                    for ip in merged:
+                        group[ip] = merged
+        unique = {id(m): m for m in group.values()}
+        return [(pattern_id("cohort", min(m)), sorted(m)) for m in unique.values()]
+
+    def started_with(self, s: Source, window_s: float = TOGETHER_S) -> list[dict[str, Any]]:
+        """The other sources launched with this one, with the gap and what they share."""
+        begun = self.known_since() if self.known_since is not None else None
+        t = self._first(s)
+        if begun is not None and t < begun + 600:
+            return []
+        out = []
+        for b in self.sources.values():
+            if b is s or abs((u := self._first(b)) - t) > window_s:
                 continue
-            group.sort(key=lambda s: s.first)
-            run = [group[0]]
-            for s in group[1:]:
-                if s.first - run[-1].first <= window_s:
-                    run.append(s)
-                else:
-                    if len(run) >= 2:
-                        out.append((pid, [x.ip for x in run]))
-                    run = [s]
-            if len(run) >= 2:
-                out.append((pid, [x.ip for x in run]))
-        return out
+            same = self._launched_together(s, b)
+            if same:
+                out.append({"ip": b.ip, "gap_s": round(u - t, 3), "same": same, "cc": b.cc,
+                            "asn": b.asn, "org": b.org, "n": b.n})
+        return sorted(out, key=lambda r: abs(r["gap_s"]))[:20]
 
     def profile(self, ip: str) -> dict[str, Any] | None:
         s = self.sources.get(ip)
@@ -1051,6 +1117,7 @@ class Correlator:
             "tarpit_timeouts": tarpit_timeouts(list(s.tarpit_durations)),
             "first_byte": first_byte_wait(list(s.waits)),
             "blocked": self.stuck_step(s),
+            "started_with": self.started_with(s),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.service_hits),
             "rhythm": rhythm(list(s.times), list(s.conn_times)),
