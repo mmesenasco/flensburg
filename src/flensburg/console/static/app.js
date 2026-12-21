@@ -459,8 +459,10 @@
   /* ---------------------------------------------------- record categories */
 
   // Colours and names for the eight record categories, used by the map legend and the totals.
-  const CATEGORY_COLORS = { exploit: "#e5484d", shell: "#c084fc", login: "#f08c3a",
-    probe: "#5aa9e6", tarpit: "#3cc6b0", backscatter: "#ff7eb6", research: "#8b98a6", scan: "#f2c14e" };
+  // The order is part of the palette: neighbours in a legend or a chart stay apart for colour-blind
+  // readers. Research is grey on purpose, as context.
+  const CATEGORY_COLORS = { exploit: "#e5484d", scan: "#d28e05", tarpit: "#00a888", login: "#e76624",
+    probe: "#338ced", backscatter: "#e24d8b", shell: "#9887ef", research: "#8b98a6" };
   const CATEGORY_NAMES = { exploit: "exploit or malware", shell: "shell commands", login: "logins",
     probe: "probes and data", tarpit: "tarpit", backscatter: "backscatter", research: "research scanners", scan: "scans" };
 
@@ -1158,7 +1160,7 @@
 
   function showWhy(e) {
     const bar = $("why-bar");
-    if (!e) { bar.textContent = listHeld ? "held while the pointer is on the list" : ""; return; }
+    if (!e) { bar.textContent = listHeld ? "held while you are on the list" : ""; return; }
     const why = whySentence(e);
     bar.textContent = `${e.ip} · ${why || "nothing stands out"}`;
     bar.classList.toggle("has", !!why);
@@ -1186,6 +1188,7 @@
         if (cls) tr.className = cls;
         tr.addEventListener("mouseenter", () => showWhy(e));
         tr.addEventListener("click", () => openDetail(g.e));
+        tr.tabIndex = frag.childNodes.length ? -1 : 0;
         frag.append(tr);
       }
       body.replaceChildren(frag);
@@ -1215,6 +1218,7 @@
         tdDetail(e),
       );
       tr.addEventListener("click", () => openDetail(e));
+      tr.tabIndex = frag.childNodes.length ? -1 : 0;
       frag.append(tr);
     }
     body.replaceChildren(frag);
@@ -1236,7 +1240,7 @@
       bar.style.width = (n / max * 100) + "%";
       li.append(label, num, bar);
       if (isListed && isListed(key)) li.classList.add("listed");
-      li.addEventListener("click", () => onPick(key));
+      pressable(li, () => onPick(key));
       return li;
     }));
   }
@@ -1662,7 +1666,7 @@
         shape.setAttribute("r", n.id === g.root ? "9" : "5");
         shape.setAttribute("class", "infra-src " + (n.listed && n.listed.length ? "listed" : n.research ? "research" : "unlisted") + (n.id === g.root ? " root" : ""));
         title.textContent = `${n.ip}${n.cc ? " · " + n.cc : ""}${n.org ? " · " + n.org : ""} · ${n.n} records`;
-        grp.addEventListener("click", () => { if (n.ip !== g.root) openProfile(n.ip); });
+        if (n.ip !== g.root) pressable(grp, () => openProfile(n.ip));
       } else {
         shape = document.createElementNS(NS, "rect");
         shape.setAttribute("x", "-7"); shape.setAttribute("y", "-7");
@@ -1674,7 +1678,7 @@
         label.setAttribute("x", "11"); label.setAttribute("y", "4");
         label.textContent = n.label.length > 34 ? n.label.slice(0, 33) + "…" : n.label;
         grp.append(label);
-        grp.addEventListener("click", () => showPattern(n.type, n.id));
+        pressable(grp, () => showPattern(n.type, n.id));
       }
       grp.setAttribute("class", "infra-node");
       grp.prepend(shape);
@@ -1732,6 +1736,21 @@
     return `${Math.round(s / 86400)} days`;
   }
 
+  // Rows that open something: reachable with Tab and opened with Enter or Space, like a button.
+  function pressable(item, onPress) {
+    item.addEventListener("click", onPress);
+    item.tabIndex = 0;
+    item.dataset.press = "1";
+    return item;
+  }
+  document.addEventListener("keydown", (ev) => {
+    const t = ev.target;
+    if ((ev.key === "Enter" || ev.key === " ") && t.dataset && t.dataset.press) {
+      ev.preventDefault();
+      t.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    }
+  });
+
   function li(label, n, onClick, cls) {
     const item = document.createElement("li");
     const a = document.createElement("span");
@@ -1741,7 +1760,7 @@
     b.textContent = n;
     item.append(a, b);
     if (cls) item.classList.add(cls);
-    if (onClick) item.addEventListener("click", onClick);
+    if (onClick) pressable(item, onClick);
     return item;
   }
 
@@ -2439,41 +2458,92 @@
     return unit === 3600 ? `${day} ${String(d.getHours()).padStart(2, "0")}:00` : day;
   }
 
-  function trendChart(title, buckets, series, unit) {
+  // One chart: a legend that names each line with its total, a crosshair that reads the values under
+  // the pointer (or the arrow keys), and the same numbers as a table for who cannot use the lines.
+  function trendChart(title, buckets, series, unit, peak) {
     const wrap = document.createElement("section");
     wrap.className = "trend-chart";
-    const h = document.createElement("h3");
-    h.textContent = title;
-    wrap.append(h);
-    const W = 760, H = 240, L = 54, R = 150, Tp = 14, Bp = 30, n = buckets.length;
+    // Sources of different days overlap, so they are not added up: the busiest one is shown.
+    const total = (s) => peak ? Math.max(0, ...s.values) : s.values.reduce((a, b) => a + b, 0);
+    const range = peak ? `busiest ${unit === 3600 ? "hour" : "day"}` : "whole range";
+    const legend = document.createElement("div");
+    legend.className = "trend-legend";
+    const readout = series.map((s) => {
+      const item = document.createElement("span");
+      const sw = document.createElement("i");
+      sw.style.background = s.color;
+      const n = Object.assign(document.createElement("b"), { textContent: trendNum(total(s)) });
+      item.append(sw, s.name + " ", n);
+      legend.append(item);
+      return n;
+    });
+    const when = Object.assign(document.createElement("span"), { className: "when", textContent: range });
+    const head = document.createElement("div");
+    head.className = "trend-head";
+    head.append(Object.assign(document.createElement("h3"), { textContent: title }), when);
+    // Drawn at the size it is shown, so that the labels keep their size in a narrow panel.
+    const W = Math.max(300, ($("trend-charts").clientWidth || 440) - 24);
+    const H = 170, L = 40, R = 10, Tp = 8, Bp = 22, n = buckets.length;
     const max = trendNiceMax(Math.max(1, ...series.flatMap((s) => s.values)));
     const x = (i) => L + (n <= 1 ? 0 : (W - L - R) * i / (n - 1));
     const y = (v) => Tp + (H - Tp - Bp) * (1 - v / max);
-    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart" });
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", tabindex: "0",
+      "aria-label": `${title}: ${series.map((s) => `${s.name} ${trendNum(total(s))}`).join(", ")}. Arrow keys read it point by point.` });
     for (const gv of [0, max / 2, max]) {
       svg.append(svgEl("line", { x1: L, y1: y(gv), x2: W - R, y2: y(gv), class: "grid" }));
-      const t = svgEl("text", { x: L - 6, y: y(gv) + 3, class: "ylab" });
+      const t = svgEl("text", { x: L - 6, y: y(gv) + 4, class: "ylab" });
       t.textContent = trendNum(gv);
       svg.append(t);
     }
-    for (const i of [...new Set([0, n >> 1, n - 1])]) {
-      if (i < 0 || i >= n) continue;
-      const t = svgEl("text", { x: x(i), y: H - 9, class: "xlab" });
+    [...new Set([0, n >> 1, n - 1])].forEach((i, k, all) => {
+      const t = svgEl("text", { x: x(i), y: H - 6, class: "xlab " + (k === 0 ? "first" : k === all.length - 1 ? "last" : "") });
       t.textContent = trendDate(buckets[i], unit);
       svg.append(t);
-    }
+    });
     for (const s of series) {
       svg.append(svgEl("polyline", { points: s.values.map((v, i) => `${x(i)},${y(v)}`).join(" "),
-        fill: "none", stroke: s.color, "stroke-width": 1.6, "stroke-linejoin": "round" }));
+        fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
     }
-    series.slice(0, 12).forEach((s, i) => {
-      const ly = Tp + 6 + i * 16;
-      svg.append(svgEl("rect", { x: W - R + 8, y: ly - 8, width: 10, height: 10, fill: s.color }));
-      const t = svgEl("text", { x: W - R + 22, y: ly + 1, class: "leg" });
-      t.textContent = `${s.name} (${trendNum(s.values.reduce((a, b) => a + b, 0))})`;
-      svg.append(t);
+    const cross = svgEl("line", { y1: Tp, y2: H - Bp, class: "cross", visibility: "hidden" });
+    svg.append(cross);
+    let at = null;
+    const read = (i) => {
+      at = i;
+      cross.setAttribute("visibility", i === null ? "hidden" : "visible");
+      if (i !== null) { cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); }
+      when.textContent = i === null ? range : trendDate(buckets[i], unit);
+      series.forEach((s, k) => { readout[k].textContent = i === null ? trendNum(total(s)) : s.values[i].toLocaleString(); });
+    };
+    svg.addEventListener("pointermove", (ev) => {
+      const r = svg.getBoundingClientRect();
+      const f = ((ev.clientX - r.left) * W / r.width - L) / (W - L - R);
+      read(Math.min(n - 1, Math.max(0, Math.round(f * (n - 1)))));
     });
-    wrap.append(svg);
+    svg.addEventListener("pointerleave", () => read(null));
+    svg.addEventListener("blur", () => read(null));
+    svg.addEventListener("keydown", (ev) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+      if (!step) return;
+      ev.preventDefault();
+      read(at === null ? n - 1 : Math.min(n - 1, Math.max(0, at + step)));
+    });
+    const table = document.createElement("details");
+    table.append(Object.assign(document.createElement("summary"), { textContent: "Table" }));
+    table.addEventListener("toggle", () => {
+      if (!table.open || table.children.length > 1) return;
+      const t = document.createElement("table");
+      const row = (tag, cells) => {
+        const tr = document.createElement("tr");
+        tr.append(...cells.map((c) => Object.assign(document.createElement(tag), { textContent: c })));
+        return tr;
+      };
+      t.append(row("th", ["", ...series.map((s) => s.name)]),
+        ...buckets.map((b, i) => row("td", [trendDate(b, unit), ...series.map((s) => s.values[i].toLocaleString())])).reverse());
+      const box = Object.assign(document.createElement("div"), { className: "trend-table", tabIndex: 0 });
+      box.append(t);
+      table.append(box);
+    });
+    wrap.append(head, legend, svg, table);
     return wrap;
   }
 
@@ -2491,26 +2561,29 @@
       .map((k) => ({ name: name(k.slice(prefix.length)), color: color(k.slice(prefix.length)),
                      values: d.records[k], t: total(d.records[k]) }))
       .sort((a, b) => b.t - a.t);
-    const palette = ["#5aa9e6", "#e5484d", "#3cc6b0", "#f2c14e", "#c084fc", "#ff7eb6", "#8b98a6", "#f08c3a"];
+    // Checked for colour-blind readers in this order; past seven lines nobody can follow a chart.
+    const palette = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"];
     const colored = (list) => list.map((s, i) => ({ ...s, color: s.color || palette[i % palette.length] }));
     const per = unit === 3600 ? "hour" : "day";
-    const cats = pick("cat:", (k) => CATEGORY_NAMES[k] || k, (k) => CATEGORY_COLORS[k] || "#888");
+    const order = Object.values(CATEGORY_COLORS);
+    const cats = pick("cat:", (k) => CATEGORY_NAMES[k] || k, (k) => CATEGORY_COLORS[k] || "#888")
+      .sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color));
     if (cats.length) box.append(trendChart("Records by category", B, cats, unit));
     if (d.sources["*"]) box.append(trendChart(`Unique sources per ${per}`, B,
-      [{ name: "sources", color: "#8ad4ff", values: d.sources["*"] }], unit));
+      [{ name: "sources", color: "#8ad4ff", values: d.sources["*"] }], unit, true));
     const vcol = { malicious: "#e5484d", suspicious: "#f08c3a", benign: "#3cc6b0", unknown: "#8b98a6" };
     const verd = pick("v:", (k) => k, (k) => vcol[k] || "#888");
     if (verd.length) box.append(trendChart("Records by verdict", B, verd, unit));
-    const lcol = ["#8b98a6", "#5aa9e6", "#f2c14e", "#e5484d"];
-    const lvl = pick("lvl:", (k) => "level " + k, (k) => lcol[+k] || "#888");
+    const lcol = ["#66717d", "#94762f", "#c49a35", "#f2c14e"];  // one hue, brighter as it matters more
+    const lvl = pick("lvl:", (k) => "level " + k, (k) => lcol[+k] || "#888").sort((a, b) => a.name < b.name ? -1 : 1);
     if (lvl.length) box.append(trendChart("Records by interest level", B, lvl, unit));
-    const cc = colored(pick("cc:", (k) => k, () => null).slice(0, 8));
+    const cc = colored(pick("cc:", (k) => k, () => null).slice(0, 6));
     if (cc.length) box.append(trendChart("Top countries (records)", B, cc, unit));
-    const asn = colored(pick("as:", (k) => "AS" + k, () => null).slice(0, 8));
+    const asn = colored(pick("as:", (k) => "AS" + k, () => null).slice(0, 6));
     if (asn.length) box.append(trendChart("Top ASNs (records)", B, asn, unit));
     const named = Object.keys(d.records).filter((k) => k.startsWith("dl:") && k !== "dl:*").length;
     if (named) {
-      const logins = colored(pick("dl:", (k) => k, () => null).filter((s) => s.name !== "*").slice(0, 8));
+      const logins = colored(pick("dl:", (k) => k, () => null).filter((s) => s.name !== "*").slice(0, 6));
       const all = named > 1 ? [{ name: "all", color: "#dfe6ee", values: d.records["dl:*"] }] : [];
       box.append(trendChart("Download commands after a login, by login", B, [...all, ...logins], unit));
     }
@@ -2537,7 +2610,7 @@
   for (const b of document.querySelectorAll(".trend-controls [data-range]")) {
     b.addEventListener("click", () => {
       for (const x of document.querySelectorAll(".trend-controls [data-range]")) {
-        x.setAttribute("aria-selected", String(x === b));
+        x.setAttribute("aria-pressed", String(x === b));
       }
       trendDays = +b.dataset.range;
       loadTrends();
@@ -2562,7 +2635,7 @@
         p.median_s === null ? "" : duration(p.median_s), p.p90_s === null ? "" : duration(p.p90_s),
         p.max_s === null ? "" : duration(p.max_s), duration(p.held_s)];
       tr.append(...cells.map((c) => Object.assign(document.createElement("td"), { textContent: String(c) })));
-      tr.addEventListener("click", () => setField("f-ports", String(p.port), false));
+      pressable(tr, () => setField("f-ports", String(p.port), false));
       return tr;
     });
     $("tp-ports").replaceChildren(head, ...rows);
@@ -2805,7 +2878,7 @@
         if (pwned > 0) { inBreach += 1; weightIn += n; }
       }
       tr.append(...[pw === "" ? "(empty)" : pw, srcs, n, pwned === null || pwned === undefined ? "" : pwned ? pwned.toLocaleString() + " times" : "never"].map((v) => Object.assign(document.createElement("td"), { textContent: String(v) })));
-      tr.addEventListener("click", () => searchFor(pw));
+      pressable(tr, () => searchFor(pw));
       return tr;
     });
     $("pw-top").replaceChildren(head, ...rows);
@@ -2884,7 +2957,7 @@
       const why = Object.assign(document.createElement("div"), { className: "hl-why", textContent: `${whyIcons(e)} ${whySentence(e)}` });
       item.append(head, why);
       if (e.x) item.append(Object.assign(document.createElement("div"), { className: "hl-x", textContent: e.x }));
-      item.addEventListener("click", () => openDetail(e));
+      pressable(item, () => openDetail(e));
       return item;
     }));
     if (!out.length) $("highlights").append(Object.assign(document.createElement("li"), { className: "hint", textContent: "Nothing above this level in the window yet." }));
@@ -2896,6 +2969,26 @@
     showWhy(null);
     $("why-bar").classList.remove("has");
     if (listPending) renderList(matching);
+  });
+  // The keyboard's way through the list: one stop with Tab, then the arrows; Enter opens.
+  $("events").addEventListener("focusin", () => { listHeld = true; });
+  $("events").addEventListener("focusout", (ev) => {
+    if (ev.currentTarget.contains(ev.relatedTarget) || ev.currentTarget.matches(":hover")) return;
+    listHeld = false;
+    if (listPending) setTimeout(() => { if (!listHeld) renderList(matching); }, 0);
+  });
+  $("events").addEventListener("keydown", (ev) => {
+    const row = ev.target.closest("tr");
+    if (!row) return;
+    if (ev.key === "Enter") { ev.preventDefault(); row.click(); return; }
+    const next = { ArrowDown: row.nextElementSibling, ArrowUp: row.previousElementSibling,
+      Home: row.parentElement.firstElementChild, End: row.parentElement.lastElementChild }[ev.key];
+    if (!next) return;
+    ev.preventDefault();
+    row.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+    next.dispatchEvent(new MouseEvent("mouseenter"));
   });
   $("group-repeats").addEventListener("click", (ev) => {
     groupRepeats = !groupRepeats;
@@ -2972,7 +3065,7 @@
       tr.append(Object.assign(document.createElement("td"), { textContent: `${t.family}: ${t.name}${t.spike ? "  ▲" : ""}`, title: t.about || t.tag }), spark,
         Object.assign(document.createElement("td"), { textContent: String(t.today) }),
         Object.assign(document.createElement("td"), { textContent: t.new ? "new" : t.baseline === null ? "" : String(t.baseline), title: t.new ? "not seen on the days before: a new tag, not a surge" : "" }));
-      tr.addEventListener("click", () => { $("analysis").close(); setField("f-tag", t.tag, false); });
+      pressable(tr, () => { $("analysis").close(); setField("f-tag", t.tag, false); });
       return tr;
     });
     $("an-trend-table").replaceChildren(head, ...rows);
@@ -3007,7 +3100,7 @@
     $("an-groups").replaceChildren(...anGroups.map((g, i) => {
       const cc = g.countries.map(([c, v]) => `${c} ${v}`).join(" ");
       const top = g.patterns[0] ? `${KIND_LABELS[g.patterns[0].kind] || g.patterns[0].kind}: ${g.patterns[0].label}` : "";
-      return li(`${g.sources} sources · ${cc}${g.listed ? ` · ${g.listed} listed` : ""}\n${top}`, "", () => drawCampaign(i), g.listed ? "listed" : "");
+      return li(`${[`${g.sources} sources`, cc, g.listed ? `${g.listed} listed` : ""].filter(Boolean).join(" · ")}\n${top}`, "", () => drawCampaign(i), g.listed ? "listed" : "");
     }));
     if (!anGroups.length) $("an-groups").append(li(`No group in this window (${d.patterns_used} patterns looked at). Try a longer window or 1 fewer pattern in common… or let the memory grow.`, ""));
     else drawCampaign(0);
@@ -3213,7 +3306,7 @@
         a.addEventListener("click", (ev) => ev.stopPropagation());
         tr.children[3].replaceChildren(a);
       }
-      tr.addEventListener("click", () => { $("analysis").close(); $("f-exploit").value = x.id; filtersChanged(); });
+      pressable(tr, () => { $("analysis").close(); $("f-exploit").value = x.id; filtersChanged(); });
       return tr;
     }));
     $("an-exploit-table").replaceChildren(head, ...rows);
@@ -3497,7 +3590,7 @@
         const cols = document.createElement("small");
         cols.textContent = t.columns.join(", ");
         item.append(name, " ", cols);
-        item.addEventListener("click", () => insertSql(t.name));
+        pressable(item, () => insertSql(t.name));
         return item;
       }));
       try { $("sql-text").value = localStorage.getItem("flensburg.sql") || ""; } catch (err) { /* no storage */ }
@@ -3619,9 +3712,9 @@
       const cc = row.countries.map(([c, v]) => `${c} ${v}`).join(" · ");
       const extra = [row.listed ? `${row.listed} listed` : "", row.research ? `${row.research} research` : "",
                      row.antennas > 1 ? `${row.antennas} antennas` : ""].filter(Boolean).join(" · ");
-      meta.textContent = `${row.records.toLocaleString()} records · ${cc}${extra ? " · " + extra : ""}`;
+      meta.textContent = [`${row.records.toLocaleString()} records`, cc, extra].filter(Boolean).join(" · ");
       item.append(head, meta);
-      item.addEventListener("click", () => {
+      pressable(item, () => {
         if (curious && row.ips.length === 1) openProfile(row.ips[0]);
         else showPattern(row.kind, row.id);
       });
@@ -3882,11 +3975,14 @@
   function paint(all) {
     if (state.paused && !all) return;
     renderList(matching);
-    if (!$("tab-highlights").hidden) renderHighlights();
+    if (!$("tab-highlights").hidden && !$("highlights").contains(document.activeElement)) renderHighlights();
     $("m-shown").textContent = matching.length.toLocaleString();
-    $("m-sources").textContent = sources.size.toLocaleString();
+    // From the records, not from the map: a source without a known place counts too.
+    const ips = new Map();
+    for (const e of matching) if (e.ip) ips.set(e.ip, ips.get(e.ip) || !!e.i);
     let listed = 0;
-    for (const s of sources.values()) if (s.listed) listed++;
+    for (const v of ips.values()) if (v) listed++;
+    $("m-sources").textContent = ips.size.toLocaleString();
     $("m-ioc").textContent = listed.toLocaleString();
     drawSpectrum();
     drawWaterfall();
@@ -4016,7 +4112,7 @@
       const detail = document.createElement("span");
       detail.textContent = a.detail || "";
       li.append(t, title, detail);
-      li.addEventListener("click", () => alertAction(a));
+      pressable(li, () => alertAction(a));
       return li;
     }));
     $("alerts-hint").hidden = state.alerts.length > 0;
@@ -4069,7 +4165,7 @@
     const s = document.createElement("span");
     s.textContent = a.detail || "";
     div.append(b, s);
-    div.addEventListener("click", () => { alertAction(a); div.remove(); });
+    pressable(div, () => { alertAction(a); div.remove(); });
     box.prepend(div);
     if (a.level === "critical") {
       critical(a);
@@ -4139,9 +4235,7 @@
       for (const t of a.tags) chips.append(Object.assign(document.createElement("span"), { className: "chip malicious", textContent: t }));
       for (const t of a.techniques.slice(0, 4)) chips.append(Object.assign(document.createElement("span"), { className: "chip", textContent: t, title: "MITRE ATT&CK" }));
       item.append(head, bar, meta, chips);
-      item.addEventListener("click", () => {
-        openActor(a);
-      });
+      pressable(item, () => openActor(a));
       return item;
     }));
   }
@@ -4360,7 +4454,7 @@
       spark.title = "records per day, last 7 days";
       item.append(head, meta, spark);
       if (t.note) item.append(Object.assign(document.createElement("div"), { className: "meta note", textContent: t.note }));
-      item.addEventListener("click", () => openTracked(t.id));
+      pressable(item, () => openTracked(t.id));
       return item;
     }));
   }
