@@ -1476,7 +1476,7 @@
     if (r.rl) out.stands_for = { records: r.rl.n, first: new Date(r.rl.first * 1000).toISOString(), last: new Date(r.rl.last * 1000).toISOString(),
       logins: r.rl.cr.slice(0, 40).map(([s, u, pw, n]) => (opts.passwords ? [s, u, pw, n] : [s, u, "(hidden)", n])) };
     if (r.ac) out.tracked_actor = r.ac[1];
-    if (r.bs) out.backscatter = r.bs;
+    if (r.bs) out[r.bs.type === "reflection" || r.bs.type === "spoofed" ? "backscatter" : "probe"] = r.bs;
     if (r.att) out.attack_techniques = r.att;
     if (r.iv) out.interest_level = r.iv;
     if (r.dx) out.decoded = { protocol: r.dx.protocol, ...Object.fromEntries(r.dx.fields) };
@@ -1509,7 +1509,7 @@
       ioc_score_note: !p.score && cp && cp.last && cp.last.sl ? `named by ${cp.last.sl} lists, not scored: a declared scanner that only scans` : null,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
       mitre_attack: (p.attack || []).map((t) => `${t.id} ${t.name} (${t.tactic})`),
-      patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.sources} sources)`),
+      patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.n ? `this source ${x.n} time${x.n > 1 ? "s" : ""}, ` : ""}${x.sources} source${x.sources > 1 ? "s" : ""} in all)`),
       credentials_tried: p.credentials ? p.credentials.slice(0, 40).map(([u, pw, n]) => (opts.passwords ? [u, pw, n] : [u, n])) : undefined,
       other_sources_in_same_network: p.same_network,
     })) if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length)) source[k] = v;
@@ -2742,6 +2742,8 @@
 
   function credLabel(u, pw) {
     const show = (v) => v === null || v === undefined ? "(not recorded)" : v === "" ? "(empty)" : v;
+    // A password alone: a service that asks for no user name, such as VNC.
+    if ((u === null || u === undefined) && pw !== null && pw !== undefined) return `password ${show(pw)}`;
     return `${show(u)} / ${show(pw)}`;
   }
 

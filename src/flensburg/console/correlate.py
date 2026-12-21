@@ -163,7 +163,10 @@ def http_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def cred_label(user: str | None, password: str | None) -> str:
-    """root / admin, with the parts the antenna did not record shown as such."""
+    """root / admin, with the parts the antenna did not record shown as such. A password alone
+    is a service that asks for no user name, such as VNC."""
+    if user is None and password is not None:
+        return f"password {password or '(empty)'}"[:120]
     def show(v: str | None) -> str:
         if v is None:
             return "(not recorded)"
@@ -520,7 +523,8 @@ class Correlator:
         elif kind in ("payload", "decoy", "session"):
             svc = str(detail.get("module") if kind == "decoy" else
                       detail.get("protocol") if kind == "payload" else "telnet")
-            s.service_hits[svc if svc and svc not in ("empty", "None") else "unknown"] += 1
+            if not e.get("rep"):  # once per connection, like ``conns``: a decoy logs each step
+                s.service_hits[svc if svc and svc not in ("empty", "None") else "unknown"] += 1
             for proto in record_protocols(e, detail, kind):
                 s.protocols.setdefault(proto, None)
                 if len(s.protocols) > 24:
@@ -630,10 +634,12 @@ class Correlator:
                 s.tags[tag] += extra
         visits = [float(rl.get("first", last)) + dt for dt in rl.get("ts") or ()][1:]
         s.times.extend(visits)
-        if not e.get("rep"):
-            s.conns += extra
+        # Only the first record of each connection counts as one; observe() had the row's own.
+        conns = max(0, extra + 1 - int(rl.get("rep", 0)) - (0 if e.get("rep") else 1))
+        s.conns += conns
+        if conns:
             s.conn_times.extend(visits)
-        s.service_hits["telnet" if kind == "session" else str(detail.get("module"))] += extra
+        s.service_hits["telnet" if kind == "session" else str(detail.get("module"))] += conns
         if kind == "session" and detail.get("logged_in"):
             s.logins += extra
         for user, password, n in rl.get("acc") or ():
@@ -771,7 +777,9 @@ class Correlator:
         p.buckets[int(t // BUCKET_S)] += 1
         if len(p.members) < MAX_MEMBERS:
             p.members.add(s.ip)
-        if len(s.patterns) < MAX_SIGS:
+        # A long wordlist fills the set with logins: what tells the tool or the campaign keeps
+        # its own room.
+        if len(s.patterns) < (MAX_SIGS if kind in ("cred", "wordlist") else 3 * MAX_SIGS):
             s.patterns.add(pid)
         if pid in s.patterns:
             s.pattern_hits[pid] += 1

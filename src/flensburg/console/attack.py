@@ -93,6 +93,10 @@ def for_tag(tag: str) -> tuple[str, ...]:
 def techniques(tags: Iterable[str], kind: str | None = None) -> list[str]:
     """Technique ids for a record's or a source's tags, in a stable order."""
     out: list[str] = []
+    tags = list(tags)
+    if "activity:login" in tags:
+        # Trying passwords on a decoy is guessing, not a look for vulnerabilities.
+        tags = [t for t in tags if t != "activity:decoy"]
     for tag in tags:
         for tid in for_tag(tag):
             if tid not in out:
