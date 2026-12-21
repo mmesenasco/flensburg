@@ -304,7 +304,8 @@ per record, and says whether they started together, one after another at a stead
 independently: a botnet on command, a rotation of addresses, or unrelated sources with the same
 tool.
 
-**Patterns** (side panel). Sources grouped by what they have in common, largest first:
+**Patterns** (side panel). Sources grouped by what they have in common, largest first. Choose what
+they share from the menu; *Curious* mixes all kinds:
 
 | Pattern | Sources that share |
 |---|---|
@@ -872,7 +873,7 @@ after CISA added its CVE to the KEV catalogue.
 
 ## Squelch and audio
 
-**Squelch.** The *SQ* slider in the top bar works like a radio's squelch. It hides the sources
+**Squelch.** The *SQ* slider above the spectrum works like a radio's squelch. It hides the sources
 quieter than N records in the window (2, 3, 5, 10, 20, 50, 100 or 500). With ⇅ it works the
 other way round and shows only the quiet ones: the rare, weak signals that the busy scanners
 drown out. It sets the *At least* / *At most* records filters, so it also applies to exports and
