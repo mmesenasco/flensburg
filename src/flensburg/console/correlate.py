@@ -23,6 +23,7 @@ import statistics
 import time
 from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 from . import attack
@@ -181,6 +182,9 @@ _CHECK = re.compile(r"\b(busybox)\s+[A-Z0-9]{3,12}\b")
 _NUM = re.compile(r"\b\d{3,}\b")
 
 
+# Bots send the same few command lines again and again, and a restart reads a day of them at once:
+# what is worked out from one line is remembered.
+@lru_cache(maxsize=8192)
 def normalize_command(cmd: str) -> str:
     """A command with what changes from bot to bot taken out: addresses, URLs, bytes written
     with echo, the made-up applet names of BusyBox checks, long numbers."""
@@ -202,17 +206,24 @@ def dropper_template(commands: list) -> tuple[str, str] | None:
     the random markers and second-stage names — so every node of one campaign shares a template
     even as it rotates its distribution server. Key and short label, or None if no dropper."""
     for cmd in commands:
-        if not isinstance(cmd, str) or not _DOWNLOAD.search(cmd):
-            continue
-        if "://" not in cmd and not _IP.search(cmd) and "/" not in cmd:
-            continue
-        t = normalize_command(cmd)
-        t = _MARKER.sub("busybox <m>", t)
-        t = _RANDMARK.sub(lambda m: m.group(0) if m.group(0).lower() in _DROPPER_WORDS
-                          else "<m>", t)
-        t = " ".join(t.split())[:200]
-        return t, (t[:120] + ("…" if len(t) > 120 else ""))
+        found = _dropper_line(cmd) if isinstance(cmd, str) else None
+        if found:
+            return found
     return None
+
+
+@lru_cache(maxsize=8192)
+def _dropper_line(cmd: str) -> tuple[str, str] | None:
+    if not _DOWNLOAD.search(cmd):
+        return None
+    if "://" not in cmd and not _IP.search(cmd) and "/" not in cmd:
+        return None
+    t = normalize_command(cmd)
+    t = _MARKER.sub("busybox <m>", t)
+    t = _RANDMARK.sub(lambda m: m.group(0) if m.group(0).lower() in _DROPPER_WORDS
+                      else "<m>", t)
+    t = " ".join(t.split())[:200]
+    return t, (t[:120] + ("…" if len(t) > 120 else ""))
 
 
 # Words that are part of the dropper's shape, not a per-campaign marker, so they stay.
@@ -230,6 +241,7 @@ def command_servers(commands: list) -> list[str]:
     return sorted(found)
 
 
+@lru_cache(maxsize=8192)
 def command_shape(cmd: str) -> str:
     """A command with everything a bot makes up on each visit taken out."""
     dropper = dropper_template([cmd])
