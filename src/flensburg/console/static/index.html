@@ -593,12 +593,18 @@
       <ol id="actor-tags" class="tops"></ol>
       <div id="actor-exploits-box" hidden><h3>Exploits</h3><ol id="actor-exploits" class="tops"></ol></div>
       <div id="actor-commands-box" hidden><h3>Shell commands</h3><ol id="actor-commands" class="samples"></ol></div>
-      <div id="actor-hosts-box" hidden><h3>Servers named in its payloads <span class="hint">nothing was contacted</span></h3><ol id="actor-hosts" class="samples"></ol></div>
       <div id="actor-shared-creds-box" hidden><h3>Shared passwords <span class="hint">recovered by more than one address — the campaign's signature</span></h3><ol id="actor-shared-creds" class="tops creds"></ol></div>
       <div id="actor-creds-box" hidden><h3>Logins tried <span class="hint" id="actor-creds-n"></span></h3><ol id="actor-creds" class="tops creds"></ol></div>
       <h3>Ports</h3>
       <ol id="actor-ports" class="tops"></ol>
     </section>
+  </div>
+  <div id="actor-servers-box" hidden>
+    <h3>Servers it points to <span class="hint">oldest first, over the long memory · named in what it sent, never contacted</span></h3>
+    <div class="table-wrap"><table class="actor-members servers">
+      <thead><tr><th>Server</th><th title="First named by any source">First</th><th title="Last named by any source">Last</th><th>In use</th><th title="How many of this actor's addresses point to it">Addresses</th><th title="Sources that named it on its busiest day, this actor's or not">Busiest day</th><th>Records</th></tr></thead>
+      <tbody id="actor-servers"></tbody>
+    </table></div>
   </div>
   <h3>Addresses it used <span class="hint">click one for its profile</span></h3>
   <div class="table-wrap tall"><table class="actor-members">

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import MemoryConfig
+from .correlate import cred_label
 from .store import set_aside
 from .tags import verdict
 
@@ -30,6 +31,8 @@ DAY = 86400
 MAX_PORTS = 32
 MAX_PATTERNS = 16
 MAX_DAY_MEMBERS = 20_000
+MAX_HOUR_LOGINS = 200  # logins that led to a download, counted by name in one hour
+MAX_SERVERS = 50
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_days (
@@ -200,11 +203,13 @@ class LongMemory:
                 self.dirty_tags.add((tag, day))
         hour = int(t // 3600)
         cat = e.get("ct")
-        lvl = e.get("iv")
+        lvl = e.get("iv") or 0  # the hub leaves level 0 out of the record
         vrd = verdict(e.get("tg") or (), e.get("rs"), bool(e.get("i")))
-        for hkey in ("*", f"cc:{s.cc}" if s.cc else None, f"as:{s.asn}" if s.asn else None,
+        delivery = self._delivery(e, joined, hour)
+        for hkey in (*delivery, "*", f"cc:{s.cc}" if s.cc else None,
+                     f"as:{s.asn}" if s.asn else None,
                      f"cat:{cat}" if cat else None, f"v:{vrd}",
-                     f"lvl:{lvl}" if lvl is not None else None):
+                     f"lvl:{lvl}"):
             if hkey is None:
                 continue
             h = self.hours.get((hour, hkey))
@@ -215,7 +220,10 @@ class LongMemory:
                 h[1].add(e["ip"])
             self.dirty_hours.add((hour, hkey))
         for pid, kind, label in joined:
-            if len(s.patterns) < MAX_PATTERNS:
+            # A source that tries many logins fills its list with them: leave room for the
+            # servers it points to, which tell the story of a campaign.
+            if len(s.patterns) < MAX_PATTERNS or (kind in ("host", "dropper")
+                                                  and len(s.patterns) < 2 * MAX_PATTERNS):
                 s.patterns.add(pid)
             pkey = (pid, day)
             p = self.patterns.get(pkey)
@@ -228,6 +236,23 @@ class LongMemory:
             self.dirty_patterns.add(pkey)
             if pid not in self.first_seen:
                 self.first_seen[pid] = t
+
+    def _delivery(self, e: dict[str, Any], joined: list[tuple[str, str, str]],
+                  hour: int) -> tuple[str, ...]:
+        """The hourly keys of a session that got in and then sent a download command: all of
+        them, and by the login that opened the door."""
+        d = e.get("d") or {}
+        if not d.get("logged_in") or not any(kind == "dropper" for _, kind, _ in joined):
+            return ()
+        acc = d.get("accepted")
+        if not isinstance(acc, list | tuple) or len(acc) != 2:
+            return ("dl:*",)
+        key = "dl:" + cred_label(str(acc[0]), str(acc[1]))
+        if (hour, key) not in self.hours:
+            named = sum(1 for h, k in self.hours if h == hour and k.startswith("dl:"))
+            if named >= MAX_HOUR_LOGINS:
+                key = "dl:(others)"
+        return ("dl:*", key)
 
     def observe_port_sets(self, port_sets: dict[str, tuple[str, list[str], int]],
                           now: float) -> None:
@@ -367,12 +392,14 @@ class LongMemory:
                 "SELECT asn, count(*) FROM source_days WHERE day = ? AND asn IS NOT NULL "
                 "GROUP BY asn", (d,)).fetchall():
             src[f"as:{val}"] = n
-        # Keep only the top 20 countries and top 20 ASNs by volume for the long term; the total,
+        # Keep only the top 20 countries, ASNs and logins by volume for the long term; the total,
         # categories, verdicts and levels are all kept. The hourly counts still hold the rest
         # for the medium-term window.
-        keep = {k for k in recs if not k.startswith(("cc:", "as:"))}
-        for pfx in ("cc:", "as:"):
-            ranked = sorted((k for k in recs if k.startswith(pfx)), key=lambda k: -recs[k])
+        keep = {k for k in recs if not k.startswith(("cc:", "as:", "dl:"))} | (
+            {"dl:*"} & recs.keys())
+        for pfx in ("cc:", "as:", "dl:"):
+            ranked = sorted((k for k in recs if k.startswith(pfx) and k != "dl:*"),
+                            key=lambda k: -recs[k])
             keep.update(ranked[:20])
         return [(key, records, src.get(key, 0)) for key, records in recs.items() if key in keep]
 
@@ -493,6 +520,33 @@ class LongMemory:
                 "last": days[-1]["last"] if days else None,
                 "active_days": len(days), "records": sum(d["n"] for d in days),
                 "daily": daily_habit([d["first"] for d in days if d["first"]])}
+
+    def servers(self, ips: list[str]) -> dict[str, dict[str, Any]]:
+        """The servers these addresses named in what they sent, over the whole long memory:
+        when each was first and last named by anyone, by how many of these addresses, and how
+        many sources named it on its busiest day."""
+        members: dict[str, set[str]] = {}
+        with self.lock:
+            kinds = {pid for (pid,) in self.db.execute(
+                "SELECT id FROM patterns_seen WHERE kind = 'host'")}
+            for ip in ips:
+                for (patterns,) in self.db.execute(
+                        "SELECT patterns FROM source_days WHERE ip = ?", (ip,)):
+                    for pid in json.loads(patterns or "[]"):
+                        if pid in kinds:
+                            members.setdefault(pid, set()).add(ip)
+            top = sorted(members, key=lambda p: -len(members[p]))[:MAX_SERVERS]
+            out = {}
+            for pid in top:
+                label, first, last = self.db.execute(
+                    "SELECT label, first, last FROM patterns_seen WHERE id = ?", (pid,)).fetchone()
+                peak, records, days = self.db.execute(
+                    "SELECT max(sources), sum(records), count(*) FROM pattern_days WHERE id = ?",
+                    (pid,)).fetchone()
+                out[pid] = {"id": pid, "host": label.split(" · ")[0], "first": first,
+                            "last": last, "members": members[pid], "peak": peak or 0,
+                            "records": records or 0, "days": days}
+        return out
 
     def trends(self, now: float | None = None, days: int = 8, min_sources: int = 5,
                factor: float = 3.0) -> list[dict[str, Any]]:

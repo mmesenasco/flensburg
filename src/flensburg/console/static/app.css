@@ -590,3 +590,7 @@ ol.anchors label { cursor: pointer; font-family: var(--mono); font-size: 11.5px;
 .cell-actions { display: flex; gap: 6px; margin: 6px 0; }
 .cell-lists { display: grid; grid-template-columns: 1fr 1.5fr; gap: 8px; }
 .cell-lists .tops { padding: 0; max-height: 180px; overflow: auto; }
+.servers .life { position: relative; min-width: 120px; }
+.servers .life span { position: absolute; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; background: var(--unlisted); }
+#actor-servers-box h3 { padding-left: 0; margin-left: 0; }
+table.servers th:nth-child(n+5) { text-align: right; }

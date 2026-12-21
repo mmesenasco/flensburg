@@ -28,7 +28,7 @@ from aiohttp import web
 
 from .. import __version__
 from .actors import MAX_MEMBERS as MAX_DOSSIER
-from .actors import Actors
+from .actors import Actors, merge_servers
 from .correlate import KINDS, Analysis, Correlator, Investigations, pattern_id
 from .filters import FilterError, Filters
 from .hub import Hub
@@ -493,6 +493,10 @@ class ConsoleWeb:
         result = Actors(corr).dossier(ips, days, self._window(request))
         if result is None:
             raise web.HTTPNotFound(text="none of these addresses is in the console's memory")
+        remembered = {}
+        if self.memory is not None:
+            remembered = await asyncio.to_thread(self.memory.servers, ips)
+        result["servers"] = merge_servers(corr, ips, remembered)
         if self.memory is not None:
             # Day by day over the long memory, for the members that did the most.
             top = [m["ip"] for m in result["members"][:30]]

@@ -274,7 +274,10 @@ they outlive the heavier per-source rows, which stay at `memory.days`. Hourly co
 for `memory.hour_days` (60) for medium-term detail, then rolled into the daily figures. The
 **Trends** tab charts them over a chosen range (7 days to 2 years), hourly for the recent window
 and daily beyond it: volume by category, the verdict mix, interest levels, and the busiest
-countries and ASNs over time. The data is served at `/api/timeline`.
+countries and ASNs over time. One more chart counts the sessions that got into the fake shell and
+then sent a download command, by the login that let them in (the 20 busiest a day are kept): it
+shows which factory passwords the bots are living off, and when that changes. Charts start where
+the data starts. The series are served at `/api/timeline`.
 
 **Your notes and labels.** Every source and every pattern can have a label (up to 40
 characters, for example "telnet botnet") and a note. Labels show in the live list, on the map
@@ -384,6 +387,12 @@ Buttons: *Only these addresses* filters the map and lists to them; *Watch them* 
 dossier.
 
 ### Tracked actors
+
+**Servers it points to.** The dossier lists every download server the actor's addresses named, oldest
+first: when it was first and last named by any source, how many of the actor's addresses point to
+it, how many sources named it on its busiest day, and a bar for its time in use. It covers the
+whole long memory (`memory.days`), so a campaign that changes server every day or two shows as a
+sequence rather than one server at a time. Servers are read from the payloads and never contacted.
 
 *Track as…* in a dossier gives the actor a name, so that the console recognises it again on the
 days after, across restarts and beyond `history.hours`. It saves:
