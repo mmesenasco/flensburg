@@ -1198,7 +1198,8 @@
       body.replaceChildren(frag);
       return;
     }
-    const start = Math.max(0, list.length - LIST_ROWS);
+    list = list.slice(-LIST_ROWS).sort((a, b) => a._t - b._t || a.id - b.id);
+    const start = 0;
     for (let i = list.length - 1; i >= start; i--) {
       const e = list[i];
       const tr = document.createElement("tr");
@@ -1411,6 +1412,7 @@
       ["Kind", e.k],
       ["Destination", eventPorts(e).join(", ") + (e.p ? ` (${e.p})` : "")],
       ["Source port", e.sp],
+      ["The port", { open: "open: the sensor answers there", tarpit: "open: a tarpit", closed: "closed: nothing of the sensor listens there" }[e.d && e.d.port_state] || ""],
       ["Truncated", e.d && e.d.truncated ? "yes: the sender sent more than the antenna kept" : ""],
       ["Stands for", e.rl ? `${e.rl.n.toLocaleString()} records alike, until ${new Date(e.rl.last * 1000).toLocaleString([], { hour12: false })}: the history keeps the first ones in full and one row an hour for the rest` : ""],
       ["Logins in them", e.rl && e.rl.cr.length ? e.rl.cr.slice(0, 40).map(([, u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ") + (e.rl.cr.length > 40 || e.rl.more ? " …" : "") : ""],
@@ -1481,7 +1483,7 @@
     if (r.ci) out.client = r.ci;
     if (r.mw) out.misp_warninglists = r.mw;
     if (r.ml) out.malware = r.ml;
-    if (r.rl) out.stands_for = { records: r.rl.n, first: new Date(r.rl.first * 1000).toISOString(), last: new Date(r.rl.last * 1000).toISOString(),
+    if (r.rl) out.stands_for = { note: "One stored row for many records alike, still growing within its hour. The detail shown is the first of them; the logins listed here are from all of them.", records: r.rl.n, first: new Date(r.rl.first * 1000).toISOString(), last: new Date(r.rl.last * 1000).toISOString(),
       logins: r.rl.cr.slice(0, 40).map(([s, u, pw, n]) => (opts.passwords ? [s, u, pw, n] : [s, u, "(hidden)", n])) };
     if (r.ac) out.tracked_actor = r.ac[1];
     if (r.bs) out[r.bs.type === "reflection" || r.bs.type === "spoofed" ? "backscatter" : "probe"] = r.bs;
@@ -1514,23 +1516,26 @@
       // Two stacks, two habits: the SYNs a scanner writes itself, and the connections its system opens.
       source_ports_hand_made_syns: p.source_ports && p.source_ports.text, source_ports_system_connections: p.source_ports_kernel && p.source_ports_kernel.text,
       launched_together_with: p.started_with,
+      network_registered_in: p.asn_country,
+      campaign: cp && cp.campaign ? { same_dropper: cp.campaign.label, sources: cp.campaign.sources,
+        servers_over_time: cp.campaign.servers.map((s) => ({ host: s.host, first: new Date(s.first * 1000).toISOString(), last: new Date(s.last * 1000).toISOString(), sources: s.members })) } : null,
       wait_before_first_byte: p.first_byte && p.first_byte.median_s >= 1 ? p.first_byte : null,
       ioc_score_note: !p.score && cp && cp.last && cp.last.sl ? `named by ${cp.last.sl} lists, not scored: a declared scanner that only scans` : null,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
       mitre_attack: (p.attack || []).map((t) => `${t.id} ${t.name} (${t.tactic})`),
-      patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.n ? `this source ${x.n} time${x.n > 1 ? "s" : ""}, ` : ""}${x.sources} source${x.sources > 1 ? "s" : ""} in all)`),
+      patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${patternTitle(x)} (${x.n ? `this source ${x.n} time${x.n > 1 ? "s" : ""}, ` : ""}${x.sources} source${x.sources > 1 ? "s" : ""} in all)`),
       credentials_tried: p.credentials ? p.credentials.slice(0, 40).map(([u, pw, n]) => (opts.passwords ? [u, pw, n] : [u, n])) : undefined,
       other_sources_in_same_network: p.same_network,
     })) if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length)) source[k] = v;
     const out = {
       task: PROMPT_GOALS[goal] + (lang ? ` Answer in ${lang}.` : ""),
-      context: "These records come from an Internet-facing sensor that exposes no real service: a tarpit, decoy services (OpenCanary), a listener that keeps the first bytes clients send, and a make-believe BusyBox shell. Every connection to it is unsolicited. Logins are what scanners tried against the decoys, not anyone's real credentials. The sensor never fetched anything the clients named, so URLs and hosts in payloads were not visited. Time is UTC.",
+      context: "These records come from an Internet-facing sensor that exposes no real service: a tarpit, decoy services (OpenCanary), a listener that keeps the first bytes clients send, and a make-believe BusyBox shell. Every connection to it is unsolicited. Logins are what scanners tried against the decoys, not anyone's real credentials. The sensor never fetched anything the clients named, so URLs and hosts in payloads were not visited. The replies of the shell are made up, including the size and progress of downloads. login_policy third lets in the listed factory passwords, and anything on the third try of one connection. Time is UTC.",
       guidance: "Base the answer on these fields; say plainly when they are not enough to conclude something, and do not invent indicators that are not in the data.",
     };
     if (e.k) out.record_clicked = promptRecord(e, opts);
     out.source = source;
     if ($("prompt-records").checked && cp && cp.records) {
-      out.recent_records = cp.records.slice(-25).filter((r) => r !== e).map((r) => promptRecord(r, opts));
+      out.recent_records = cp.records.filter((r) => r.id !== e.id).slice(-25).map((r) => promptRecord(r, opts));
     }
     return JSON.stringify(out, null, 2);
   }
@@ -1899,7 +1904,8 @@
     } catch (err) { badges.replaceChildren(badge("could not load the profile", "dim")); return; }
     if (detailEvent.ip !== ip) return;
     const p = data.profile || {};
-    const records = data.records || [];
+    // By the time things happened: a decoy's log is read a moment after a SYN is seen.
+    const records = (data.records || []).sort((a, b) => a.t - b.t || a.id - b.id);
     const last = records[records.length - 1] || clicked || {};
     const hist = data.history;
     detailHistory = hist;
@@ -1934,7 +1940,7 @@
     if (p.score || last.sc) badges.append(badge(`IoC score ${p.score || last.sc}`));
     else if (last.sl) badges.append(Object.assign(badge(`on ${last.sl} lists, not scored`), { title: "A declared scanner that only scans: lists name it for the volume, so it gets no IoC score" }));
     if (p.research || last.rs) badges.append(badge(`research scanner: ${p.research || last.rs}`, "research"));
-    currentProfile = { ip, p, records, last, asn: g.asn || p.asn, org: g.org || p.org };
+    currentProfile = { ip, p, records, last, campaign: data.campaign, asn: g.asn || p.asn, org: g.org || p.org };
     $("ripe-box").hidden = true;
     $("open-ripe").hidden = !(state.status && state.status.ripestat);
     const topPorts = (p.ports || []).slice(0, 3).map(([port]) => port);
@@ -2003,6 +2009,7 @@
       ["Port order", p.sweep || ""],
       ["Held in tarpits", p.tarpit_s ? duration(p.tarpit_s) : ""],
       ["Same network", p.same_network ? `${p.same_network} other sources in this AS` : ""],
+      ["Network registered in", p.asn_country && p.cc && p.asn_country !== p.cc ? `${p.asn_country}, while the address is placed in ${p.cc}: normal for hosting companies, and a reason not to lean on the place` : ""],
       ["Registry check", p.rir_note ? `⚠ ${p.rir_note} — transferred space or a stale geo/ASN database` : ""],
       ["Source conflict", p.conflict === "research-vs-drop" ? "⚠ declared a research scanner, but its network is in Spamhaus DROP — reputation wins, verdict leans suspicious; blocking the whole network is safe" : ""],
     ]);
@@ -2076,6 +2083,9 @@
       for (const h of (r.ix && r.ix.hosts) || []) if (![...hosts.keys()].some((u) => u.includes(h))) hosts.set(h, (hosts.get(h) || 0) + 1);
     }
     $("profile-intel-box").hidden = !ex.size && !hosts.size;
+    const camp = currentProfile.campaign;
+    renderServers((camp && camp.servers) || [], camp ? camp.sources : 0, "profile", "detail");
+    if (camp) $("profile-servers-hint").textContent = `${camp.sources.toLocaleString()} sources sent the same download command · oldest first, never contacted`;
     $("profile-exploits").replaceChildren(...[...ex.entries()].map(([id, n]) => {
       const x = state.exploits[id];
       const cves = x ? x.cves.map((c) => c.id + (c.kev ? " (KEV)" : "")).join(", ") : "";
@@ -2117,7 +2127,7 @@
       controls.append(play, " ", speed);
       item.append(head, controls, pre);
       if ((d.downloads || []).length) {
-        item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `Wanted to download from: ${d.downloads.join(", ")} (nothing was fetched).` }));
+        item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: `Wanted to download from: ${d.downloads.join(", ")} (nothing was fetched; sizes and progress in the replies are made up).` }));
       }
       for (const b of d.elf || []) {
         const p = document.createElement("p");
@@ -2180,7 +2190,7 @@
     $("profile-creds").replaceChildren(...creds.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
 
     $("profile-patterns").replaceChildren(...(p.patterns || []).map((pt) =>
-      li(`${KIND_LABELS[pt.kind] || pt.kind}: ${pt.label}${pt.common ? " · common" : ""}`,
+      li(`${patternTitle(pt)}${pt.common ? " · common" : ""}`,
          pt.n ? `×${pt.n} · ${pt.sources} src` : `${pt.sources} src`,
          () => { $("detail").close(); showPattern(pt.kind, pt.id); }, pt.common ? "common" : "")));
     if (!(p.patterns || []).length) $("profile-patterns").append(li("none yet", ""));
@@ -2260,7 +2270,7 @@
       ["Rhythm", rh ? `${rh.kind}, every ${duration(rh.median_s)}` : ""],
       ["Port order", p.sweep],
       ["Ports", (p.ports || []).slice(0, 20).map(([port]) => (sharedPorts.has(port) ? `[${port}]` : port)).join(" ")],
-      ["Patterns", (p.patterns || []).map((x) => `${sharedPatterns.has(x.id) ? "● " : "○ "}${KIND_LABELS[x.kind] || x.kind}: ${x.label}`).join("\n")],
+      ["Patterns", (p.patterns || []).map((x) => `${sharedPatterns.has(x.id) ? "● " : "○ "}${patternTitle(x)}`).join("\n")],
       ["Antennas", (p.antennas || []).join(", ")],
     ];
   }
@@ -2349,7 +2359,7 @@
     $("network-ports").replaceChildren(...(d.ports || []).map(([p, n]) => li(String(p), n)));
     $("network-subnets").replaceChildren(...(d.subnets || []).map(([net, n]) => li(net, n, () => openNetwork({ net }))));
     $("network-patterns").replaceChildren(...(d.patterns || []).map((p) =>
-      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, p.sources, () => { $("network").close(); showPattern(p.kind, p.id); })));
+      li(`${patternTitle(p)}`, p.sources, () => { $("network").close(); showPattern(p.kind, p.id); })));
     $("network-members").replaceChildren(...(d.members || []).slice(0, 60).map((m) =>
       li(`${m.ip} ${m.cc || ""}${m.listed.length ? " · listed" : ""}${labelOf(m.ip) ? " · " + labelOf(m.ip) : ""}`, m.n,
          () => { $("network").close(); openProfile(m.ip); }, m.listed.length ? "listed" : "")));
@@ -2778,7 +2788,7 @@
     if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
     if (p.source_ports) add("Source ports (scanner)", p.source_ports.text);
     if (p.source_ports_kernel) add("Source ports (kernel)", p.source_ports_kernel.text);
-    const POLICY = { any: "accepts any login", listed: "accepts only listed factory passwords", third: "accepts on the third try" };
+    const POLICY = { any: "accepts any login", listed: "accepts only listed factory passwords", third: "accepts listed factory passwords, and anything on the third try of a connection" };
     if (p.logins) {
       const acc = (p.accepted || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
       add("Got into the shell", `${p.logins} time${p.logins > 1 ? "s" : ""}${acc ? " — accepted " + acc : ""}`);
@@ -2826,7 +2836,7 @@
   function credLabel(u, pw) {
     const show = (v) => v === null || v === undefined ? "(not recorded)" : v === "" ? "(empty)" : v;
     // A password alone: a service that asks for no user name, such as VNC.
-    if ((u === null || u === undefined) && pw !== null && pw !== undefined) return `password ${show(pw)}`;
+    if ((u === null || u === undefined) && pw !== null && pw !== undefined) return `password: ${show(pw)}`;
     return `${show(u)} / ${show(pw)}`;
   }
 
@@ -2931,7 +2941,7 @@
     $("changes-new-ports").replaceChildren(...d.new_ports.map(([p, n]) => port([p, n])));
     $("changes-ports-up").replaceChildren(...d.ports.up.map(port));
     $("changes-ports-down").replaceChildren(...d.ports.down.map(port));
-    const pat = (p) => li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, p.before ? `${p.sources} ← ${p.before}` : p.sources,
+    const pat = (p) => li(`${patternTitle(p)}`, p.before ? `${p.sources} ← ${p.before}` : p.sources,
       () => { $("changes").close(); showPattern(p.kind, p.id); });
     $("changes-new-patterns").replaceChildren(...d.new_patterns.map(pat));
     $("changes-patterns").replaceChildren(...d.patterns.map(pat));
@@ -3194,7 +3204,7 @@
     };
     canvas.onmousemove({ clientX: -1e6, clientY: -1e6 });
     $("an-group-patterns").replaceChildren(...g.patterns.map((p) =>
-      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, `${p.pairs} links`, () => { $("analysis").close(); showPattern(p.kind, p.id); })));
+      li(`${patternTitle(p)}`, `${p.pairs} links`, () => { $("analysis").close(); showPattern(p.kind, p.id); })));
   }
 
   async function loadPortMatrix() {
@@ -3673,6 +3683,9 @@
   /* ------------------------------------------------------------- patterns */
 
   const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set", dropper: "Dropper", cohort: "Started together" };
+  // "Password: 1234", not "Login: password: 1234", for services that ask for no user name.
+  const patternTitle = (p) => p.kind === "cred" && p.label.startsWith("password: ")
+    ? "P" + p.label.slice(1) : `${KIND_LABELS[p.kind] || p.kind}: ${p.label}`;
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -4380,7 +4393,7 @@
       item.append(Object.assign(document.createElement("code"), { textContent: c }), Object.assign(document.createElement("span"), { className: "n" }));
       return item;
     }));
-    renderServers(d);
+    renderServers(d.servers || [], d.ips, "actor", "actor");
     $("actor-creds-box").hidden = !d.credentials.length && !d.credentials_unknown;
     const unknown = d.credentials_unknown ? `${d.credentials_unknown.toLocaleString()} with a password the decoy could not read` : "";
     $("actor-creds-n").textContent = [d.credentials_total > d.credentials.length ? `the 30 most tried of ${d.credentials_total}` : "", unknown].filter(Boolean).join(" · ");
@@ -4412,7 +4425,7 @@
       return tr;
     }));
     $("actor-patterns").replaceChildren(...d.patterns.filter((p) => !p.common).slice(0, 20).map((p) =>
-      li(`${KIND_LABELS[p.kind] || p.kind}: ${p.label}`, d.ips > 1 ? `${p.members}/${d.ips} · ${p.sources} in all` : `${p.sources} sources`,
+      li(`${patternTitle(p)}`, d.ips > 1 ? `${p.members}/${d.ips} · ${p.sources} in all` : `${p.sources} sources`,
          () => { $("actor").close(); showPattern(p.kind, p.id); })));
     if (!$("actor-patterns").children.length) $("actor-patterns").append(li("none", ""));
     $("actor-where").replaceChildren(
@@ -4567,7 +4580,7 @@
       const item = document.createElement("li");
       const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: p.suggested, value: p.id });
       const label = document.createElement("label");
-      label.append(box, ` ${KIND_LABELS[p.kind] || p.kind}: ${p.label} `,
+      label.append(box, ` ${patternTitle(p)} `,
         Object.assign(document.createElement("span"), { className: "hint", textContent: `${p.members} of these addresses, ${p.sources} sources in all${p.suggested ? "" : " (shared with others)"}` }));
       item.append(label);
       return item;
@@ -4599,18 +4612,17 @@
   });
 
   // The download servers an actor pointed to, oldest first, each with a bar over the whole period.
-  function renderServers(d) {
-    const list = d.servers || [];
-    $("actor-servers-box").hidden = !list.length;
+  function renderServers(list, total, prefix, dialog) {
+    $(prefix + "-servers-box").hidden = !list.length;
     const from = Math.min(...list.map((s) => s.first)), to = Math.max(...list.map((s) => s.last));
     const span = Math.max(1, to - from);
     const when = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-    $("actor-servers").replaceChildren(...list.map((s) => {
+    $(prefix + "-servers").replaceChildren(...list.map((s) => {
       const tr = document.createElement("tr");
       const cell = (text, className) => Object.assign(document.createElement("td"), { textContent: text, className: className || "" });
       const host = cell("");
       const link = Object.assign(document.createElement("button"), { className: "link mono", type: "button", textContent: s.host, title: "The sources that point to it" });
-      link.addEventListener("click", () => { $("actor").close(); showPattern("host", s.id); });
+      link.addEventListener("click", () => { $(dialog).close(); showPattern("host", s.id); });
       host.append(link);
       const life = cell("", "life");
       const bar = document.createElement("span");
@@ -4618,7 +4630,7 @@
       bar.style.width = `${Math.max(1.5, 100 * (s.last - s.first) / span)}%`;
       life.append(bar);
       tr.append(host, cell(when(s.first)), cell(when(s.last)), life,
-        cell(`${s.members}/${d.ips}`, "num"), cell(s.peak.toLocaleString(), "num"), cell(s.records.toLocaleString(), "num"));
+        cell(`${s.members}/${total}`, "num"), cell(s.peak.toLocaleString(), "num"), cell(s.records.toLocaleString(), "num"));
       return tr;
     }));
   }

@@ -168,7 +168,7 @@ def cred_label(user: str | None, password: str | None) -> str:
     """root / admin, with the parts the antenna did not record shown as such. A password alone
     is a service that asks for no user name, such as VNC."""
     if user is None and password is not None:
-        return f"password {password or '(empty)'}"[:120]
+        return f"password: {password or '(empty)'}"[:120]
     def show(v: str | None) -> str:
         if v is None:
             return "(not recorded)"
@@ -385,6 +385,10 @@ def rhythm(times: list[float], conn_times: list[float] | None = None) -> dict[st
     median = statistics.median(gaps)
     if median <= 0:
         return None
+    # A pause now and then (the sensor restarted, the line dropped) does not change the rhythm.
+    steady = [g for g in gaps if g <= 10 * median]
+    if len(steady) >= 0.9 * len(gaps):
+        gaps = steady
     spread = statistics.pstdev(gaps) / statistics.mean(gaps)
     if spread < 0.25:
         kind = "regular (scripted)"
@@ -442,6 +446,9 @@ def first_byte_wait(waits: list[float]) -> dict[str, Any] | None:
 
 
 _MOBILE = re.compile(r"(?i)\b(?:mobile|wireless|cellular|telefonia movil|gsm|lte)\b")
+# Patterns that come from the program a source runs.
+TOOL_KINDS = frozenset({"http", "tls", "wordlist", "commands", "variant", "marker",
+                        "dropper", "host"})
 TOGETHER_S = 2.0  # sources that first show up this close may have been launched together
 
 
@@ -680,6 +687,12 @@ class Correlator:
             if tag in s.tags:
                 s.tags[tag] += extra
         visits = [float(rl.get("first", last)) + dt for dt in rl.get("ts") or ()][1:]
+        if extra >= len(visits) + 1 and visits:
+            # Only the last visits of the hour kept their time: the first is far from them, and
+            # would look like a pause.
+            for times in (s.times, s.conn_times):
+                if times and times[-1] == float(e.get("t", 0)):
+                    times.pop()
         s.times.extend(visits)
         # Only the first record of each connection counts as one; observe() had the row's own.
         conns = max(0, extra + 1 - int(rl.get("rep", 0)) - (0 if e.get("rep") else 1))
@@ -734,6 +747,8 @@ class Correlator:
                     password: str | None, t: float) -> list[tuple[str, str, str]]:
         if user is None and password is None:
             return []
+        if service == "vnc" and password:
+            password = password[:8]  # all that VNC uses; older records may hold more
         s.services[service or "?"] += 1
         pair = (user, password)
         if pair in s.creds:
@@ -1068,6 +1083,11 @@ class Correlator:
             p = self.patterns.get(pid)
             if p is not None and p.kind == "tcp" and not self.common(len(p.members)):
                 same.append("TCP fingerprint")
+                break
+        for pid in a.patterns & b.patterns:
+            p = self.patterns.get(pid)
+            if p is not None and p.kind in TOOL_KINDS and not self.common(len(p.members)):
+                same.append("tool")
                 break
         ra, rb = (rhythm(list(s.times), list(s.conn_times)) for s in (a, b))
         if ra and rb and ra["spread"] < 0.25 and rb["spread"] < 0.25 \

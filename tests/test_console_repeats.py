@@ -17,6 +17,7 @@ from flensburg.console.repeats import Repeats
 from flensburg.console.store import Store
 
 IP = "192.0.2.10"
+REAL_GMTIME = time.gmtime
 
 
 def session(seq, password="xc3511", server="45.95.147.10", marker="ECCHI", ip=IP):
@@ -109,6 +110,23 @@ def test_counters_survive_a_restart(tmp_path, monkeypatch):
     again.publish("vps", session(30, password="admin"))
     rolled = [e for e in stored(again) if e.get("rl") and e["k"] == "session"]
     assert len(rolled) == 1 and rolled[0]["rl"]["n"] == 8
+
+
+def test_rhythm_survives_the_rolled_rows(tmp_path, monkeypatch):
+    # The row keeps the times of the last visits only: the first must not look like a pause.
+    one_hour(monkeypatch)
+    start = time.time() - 550
+    hub = console(tmp_path)
+    for i in range(1, 101):
+        r = vnc(i, f"{i:032x}")
+        r["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", REAL_GMTIME(start + i * 5))
+        hub.publish("vps", r)
+    hub.store.flush()
+    hub.store.close()
+    again = console(tmp_path)
+    again.restore()
+    before, after = (h.correlator.profile(IP)["rhythm"] for h in (hub, again))
+    assert before == after and after["spread"] == 0 and after["median_s"] == 5
 
 
 def test_vnc_pairs_are_kept_for_later(tmp_path, monkeypatch):

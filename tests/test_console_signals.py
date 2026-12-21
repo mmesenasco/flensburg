@@ -100,3 +100,25 @@ def test_vnc_passwords_end_at_eight_characters():
     from flensburg.console.intel import credentials
     d = {"module": "vnc", "logdata": {"VNC Password": "administrator", "VNC Client Response": "x"}}
     assert credentials("decoy", d) == [["vnc", None, "administ"]]
+
+
+def test_a_decoys_time_is_when_it_happened(tmp_path):
+    hub = console(tmp_path)
+    r = rec(1, ip=IP, port=5900, kind="decoy")
+    r["ts"] = "2026-12-21T21:56:27.900Z"
+    r["detail"] = {"module": "vnc", "decoy_time": "2026-12-21 21:56:27.262000"}
+    hub.publish("vps", r)
+    r = {**r, "seq": 2, "detail": {"module": "vnc", "decoy_time": "2026-12-20 10:00:00"}}
+    hub.publish("vps", r)  # a clock that is a day off is not believed
+    times = [json.loads(x)["t"] for x in hub.buffer]
+    assert round(times[1] - times[0], 3) == 0.638
+
+
+def test_network_country(tmp_path):
+    from flensburg.console.asn import AsnFallback
+    table = AsnFallback(tmp_path)
+    table.parse(["3221225984\t3221226239\t64500\tDE\tExample GmbH",
+                 "3221226240\t3221226495\t64501\tNone\tOther"])
+    assert table.get("192.0.2.1") == (64500, "Example GmbH")
+    assert table.country("192.0.2.1") == "DE"
+    assert table.country("192.0.3.1") is None and table.country("10.0.0.1") is None

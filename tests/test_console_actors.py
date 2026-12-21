@@ -146,4 +146,4 @@ def test_shared_vnc_password_ties_a_campaign():
     d = actors.dossier(["203.0.113.0", "203.0.113.1"], {})
     assert d["shared_credentials"]
     pw, members = d["shared_credentials"][0][1], d["shared_credentials"][0][2]
-    assert pw == "Str0ng!Pass" and members == 2
+    assert pw == "Str0ng!P" and members == 2

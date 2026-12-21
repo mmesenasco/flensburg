@@ -258,6 +258,9 @@ The tabs show:
 - **What it sent:** every distinct payload and decoy action (user names included), with
   counts.
 - **Patterns it belongs to**, and how many other sources share each one.
+- **Servers of its campaign:** for a source that sent a download command, every server the same
+  command pointed to, from any source, oldest first, over the whole long memory. The command is
+  compared without addresses and made-up names, so a campaign that changes server stays one.
 - **Launched together:** other sources that showed up for the first time within two seconds of this
   one, go for the same port or ports, and share at least two of: the network (AS or /16), an
   uncommon TCP fingerprint, a regular rhythm of similar pace. Most likely one operator started

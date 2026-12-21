@@ -36,7 +36,8 @@ def test_full_scan_emits_a_dedicated_event(tmp_path):
     marker = json.loads(hub.buffer[-1])
     assert marker["k"] == "sensor" and marker["d"]["event"] == "scan"
     assert marker["ip"] == "203.0.113.9" and marker["d"]["ports"] == 600
-    assert "full scan in progress" in marker["x"]
+    assert "wide scan in progress" in marker["x"] and "(0.9% of all)" in marker["x"]
+    assert marker["t"] == T + 300 and marker["d"]["ports_per_hour"] == 7200
     # A second crossing within the cooldown does not announce again.
     before = len(hub.buffer)
     hub._maybe_scan_event("203.0.113.9", src)

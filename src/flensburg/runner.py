@@ -83,7 +83,8 @@ async def run(cfg: Config) -> None:
     summarizer = Summarizer(pipeline, cfg.summary.window_s, cfg.summary.max_sources,
                             cfg.summary.max_ports, scanners, emit=cfg.mode is not Mode.RAW)
     pipeline.observers.append(summarizer.observe)
-    sniffer = SynSniffer(pipeline, cfg.ports.exclude, udp=cfg.udp, icmp=cfg.icmp)
+    sniffer = SynSniffer(pipeline, cfg.ports.exclude, exposed_services(cfg), udp=cfg.udp,
+                         icmp=cfg.icmp)
 
     follower = None
     if cfg.opencanary.enabled:

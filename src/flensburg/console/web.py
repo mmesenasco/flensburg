@@ -120,6 +120,7 @@ class ConsoleWeb:
         self.title = title
         self.max_clients = max_clients
         self.max_rate = max_rate
+        self._campaigns: dict[str, tuple[float, Any]] = {}  # pattern -> when, what memory said
         self.loading = False  # set by the app while the history is read back
         self.users = users
         self.status_fn = status or (lambda: {})
@@ -858,11 +859,40 @@ class ConsoleWeb:
                 history = None
         if profile is None and not records and history is None:
             raise web.HTTPNotFound(text="this source is not in the history")
-        extra = {"history": history, "note": self._note(f"ip:{ip}")}
+        extra = {"history": history, "note": self._note(f"ip:{ip}"),
+                 "campaign": await self._campaign(ip)}
+        fallback = getattr(self.hub.geo, "fallback", None)
+        if profile is not None and fallback is not None:
+            profile["asn_country"] = fallback.country(ip)
         body = ('{"profile":' + json.dumps(profile, separators=(",", ":"))
                 + ',"records":[' + ",".join(records) + "],"
                 + json.dumps(extra, separators=(",", ":"))[1:])
         return web.Response(text=body, content_type="application/json")
+
+    async def _campaign(self, ip: str) -> dict[str, Any] | None:
+        """The campaign a source's dropper belongs to: everyone who sent the same command, and
+        the servers it pointed to over time."""
+        corr = self.correlator
+        src = corr.sources.get(ip) if corr is not None else None
+        if src is None:
+            return None
+        found = [p for pid in src.patterns if (p := corr.patterns.get(pid)) is not None
+                 and p.kind == "dropper"]
+        if not found:
+            return None
+        p = max(found, key=lambda p: (src.pattern_hits.get(p.id, 0), p.n))
+        ips, remembered = set(p.members), {}
+        if self.memory is not None:
+            cached = self._campaigns.get(p.id)
+            if cached is None or time.monotonic() - cached[0] > 300:
+                got = await asyncio.to_thread(self.memory.campaign, p.id)
+                if len(self._campaigns) > 200:
+                    self._campaigns.clear()
+                cached = self._campaigns[p.id] = (time.monotonic(), got)
+            ips |= set(cached[1][0])
+            remembered = cached[1][1]
+        return {"pattern": p.id, "label": p.label, "sources": len(ips),
+                "servers": merge_servers(corr, list(ips), remembered)[-50:]}
 
     async def list_patterns(self, request: web.Request) -> web.Response:
         corr = self._need_correlator()

@@ -86,10 +86,15 @@ class RateLimit:
 
 class SynSniffer:
     def __init__(self, pipeline: Pipeline, excluded_ports: Iterable[int],
+                 services: dict[str, list[int]] | None = None, *,
                  udp: UdpConfig | None = None, icmp: IcmpConfig | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self.pipeline = pipeline
         self.excluded = frozenset(excluded_ports)
+        # Port -> what a SYN to it finds: "open" or "tarpit"; any other port has nothing behind it.
+        self.port_state = None if services is None else {
+            port: "tarpit" if name.startswith("tarpit") else "open"
+            for name, ports in services.items() for port in ports}
         self.udp = udp if udp is not None and udp.enabled else None
         self.icmp = icmp if icmp is not None and icmp.enabled else None
         self.udp_ports = frozenset(self.udp.ports) if self.udp else frozenset()
@@ -149,6 +154,8 @@ class SynSniffer:
         }
         if syn.ip_id is not None:
             detail["ip_id"] = syn.ip_id
+        if self.port_state is not None:
+            detail["port_state"] = self.port_state.get(syn.dst_port, "closed")
         self.pipeline.offer(Record(
             kind="syn",
             src_ip=syn.src_ip,
