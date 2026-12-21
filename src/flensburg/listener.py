@@ -67,14 +67,15 @@ class Listeners:
         first_byte: float | None = None
         try:
             deadline = started + self.cfg.read_timeout_s
-            while len(data) < self.cfg.read_limit_bytes:
+            # One byte past the limit, never kept, tells a cut payload from one that just fits.
+            while len(data) <= self.cfg.read_limit_bytes:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     timed_out = True
                     break
                 try:
                     chunk = await asyncio.wait_for(
-                        reader.read(self.cfg.read_limit_bytes - len(data)), remaining)
+                        reader.read(self.cfg.read_limit_bytes + 1 - len(data)), remaining)
                 except TimeoutError:
                     timed_out = True
                     break
@@ -96,6 +97,8 @@ class Listeners:
 
     def _record(self, src_ip: str, src_port: int, dst_port: int, data: bytes, timed_out: bool,
                 duration: float, first_byte: float | None = None) -> None:
+        truncated = len(data) > self.cfg.read_limit_bytes
+        data = data[:self.cfg.read_limit_bytes]
         protocol, fields = classify(data, dst_port)
         redacted = False
         if not self.cfg.capture_credentials:
@@ -104,7 +107,7 @@ class Listeners:
             "handler": "listener",
             "protocol": protocol,
             "bytes": len(data),
-            "truncated": len(data) >= self.cfg.read_limit_bytes,
+            "truncated": truncated,
             "timed_out": timed_out,
             "duration_ms": int(duration * 1000),
         }

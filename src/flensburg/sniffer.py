@@ -33,7 +33,7 @@ OWN_FLOW_S = 120.0
 OWN_FLOWS_MAX = 4096
 #: Packets read per wake-up before yielding to the event loop.
 BATCH = 256
-RECV_SIZE = 2048
+RECV_SIZE = 9216  # at least bpf.DATAGRAM_SNAPLEN
 
 
 class CaptureError(Exception):
@@ -198,6 +198,8 @@ class SynSniffer:
             detail = {"ip_version": d.version, "ttl": d.ttl, "length": d.length}
             if d.payload:
                 detail["bytes_b64"] = base64.b64encode(d.payload).decode("ascii")
+            # Cut by the limit here, or a fragment whose rest never reached the sniffer.
+            detail["truncated"] = len(d.payload) < d.length
             self.pipeline.offer(Record(
                 kind="udp", src_ip=d.src_ip, src_port=d.src_port, dst_port=d.dst_port,
                 proto="udp", sensor=self.pipeline.sensor, seq=self.pipeline.sequencer.next(),

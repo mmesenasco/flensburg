@@ -559,7 +559,15 @@ answers to packets the antenna never sent (the antenna leaves out answers to its
   SYN flood against that third party, whose network complains back here. Tag
   `activity:spoofed-source`; the record names the third party and its port.
 
-Both raise the record to interest level 2 (↩) and colour its arc pink on the map, and an alert
+**SIP over UDP.** A SIP request is read on any port, since exchanges listen on many: method, the
+URI and extension asked for, `Via`, `From`, `To`, `Contact`, Call-ID and user agent. An `INVITE`
+from a stranger tries to place a call, a `REGISTER` to sign in as an extension, and `OPTIONS`
+looks for exchanges; each has its own probe tag, and known tools (SIPVicious, sipcli, sipsak) are
+named. The user agent, the shape of the branch and of the Call-ID, and the order of the headers
+make a *Client* pattern that groups scanners using the same tool. A request that arrived cut gets
+no such pattern: raise `udp.payload_bytes` on the antenna.
+
+Reflection and forged sources raise the record to interest level 2 (↩) and colour its arc pink on the map, and an alert
 says so when reflectors of one service (or forged packets towards several hosts) reach
 `alerts.backscatter_min_sources` (3) in five minutes, once an hour per service. Their
 sources are never counted as attackers: they get no malicious verdict and no MISP sighting.

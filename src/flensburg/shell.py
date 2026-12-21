@@ -42,9 +42,9 @@ NEGOTIATION = bytes([IAC, WILL, ECHO, IAC, WILL, SGA, IAC, DO, SGA])
 
 MAX_LINE = 4096
 # A dropper is one long chain (wget/curl/busybox, chmod, the cp /bin/ls fallback, ./i, echo
-# marker); 300 cut its tail off, so the end — the second-stage name and the final marker — was
-# only in data_b64. Keep the whole line.
-MAX_COMMAND_TEXT = 1000
+# marker), and its end — the second-stage name and the final marker — says the most: a command
+# is kept whole, up to the longest line a real terminal takes.
+MAX_COMMAND_TEXT = MAX_LINE
 REPLY_TEXT = 240  # bytes of each answer kept for the replay
 
 APPLETS = frozenset((
@@ -198,6 +198,7 @@ class Session:
         self.cwd = "/"
         self.commands: list[str] = []
         self.times_ms: list[int] = []  # when each command came, from the start of the session
+        self.cut = False  # something the bot typed did not fit and was cut
         self.replies: list[str] = []  # what the shell answered, shortened, for a replay
         self.downloads: list[str] = []
         self.echo_bytes = 0
@@ -244,6 +245,7 @@ class Session:
         keep = len(self.commands) < self.cfg.max_commands
         if keep:
             self.commands.append(line[:MAX_COMMAND_TEXT])
+            self.cut = self.cut or len(line) > MAX_COMMAND_TEXT
             if at_ms is not None:
                 self.times_ms.append(at_ms)
         out = bytearray()
@@ -532,6 +534,7 @@ class Shells:
                     elif b == 13 and skip == len(pending):
                         state["after_cr"] = True
                     del pending[:skip]
+                    state["cut"] = state.get("cut", False) or len(line) > MAX_LINE
                     return ORPHAN_NEGOTIATION.sub("", line[:MAX_LINE].decode("latin-1"))
             remaining = min(deadline - time.monotonic(), self.cfg.idle_timeout_s)
             if remaining <= 0:
@@ -542,6 +545,7 @@ class Shells:
             raw: bytearray = state["raw"]
             if len(raw) < self.cfg.max_input_bytes:
                 raw += chunk[: self.cfg.max_input_bytes - len(raw)]
+            state["seen"] = state.get("seen", 0) + len(chunk)
             combined = state.get("iac", b"") + chunk
             neg = state.setdefault("neg", [])
             for token in telnet_options(combined):
@@ -553,6 +557,7 @@ class Shells:
             pending += clean
             if len(pending) > 4 * MAX_LINE:
                 del pending[: len(pending) - 4 * MAX_LINE]
+                state["cut"] = True
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         counters = self.pipeline.counters
@@ -600,6 +605,7 @@ class Shells:
                 await writer.drain()
             if logged_in:
                 state["raw"] = bytearray(state["pending"])  # keep only what happens in the shell
+                state["seen"], state["cut"] = len(state["raw"]), False
                 writer.write(session.banner() + session.prompt)
                 await writer.drain()
                 binary_lines = 0
@@ -641,7 +647,8 @@ class Shells:
                 writer.transport.abort()
         self._record(src_ip, src_port, dst_port, tries, logged_in, session, bytes(state["raw"]),
                      ended,
-                     time.monotonic() - started, state.get("neg") or [])
+                     time.monotonic() - started, state.get("neg") or [],
+                     state.get("cut", False) or state.get("seen", 0) > len(state["raw"]))
 
     def _accept(self, user: str, password: str, attempt: int) -> bool:
         # A real login is short, printable text. Another protocol's bytes in place of a user
@@ -660,7 +667,8 @@ class Shells:
 
     def _record(self, src_ip: str, src_port: int, dst_port: int,
                 tries: list[tuple[str, str]], logged_in: bool, session: Session, raw: bytes,
-                ended: str, duration: float, telnet_neg: list[str] | None = None) -> None:
+                ended: str, duration: float, telnet_neg: list[str] | None = None,
+                truncated: bool = False) -> None:
         if not tries and not raw:
             kind = "connect"
             detail: dict = {"handler": "shell", "duration_ms": int(duration * 1000)}
@@ -677,6 +685,8 @@ class Shells:
                 "times_ms": session.times_ms, "replies": session.replies,
                 "ended": ended, "duration_ms": int(duration * 1000), "bytes": len(raw),
             }
+            # The commands or data_b64 lack something that was sent.
+            detail["truncated"] = truncated or session.cut
             detail["login_policy"] = self.cfg.login  # which rule the fake shell used to decide
             if logged_in and tries:
                 u, p = tries[-1]  # the pair that _accept let in

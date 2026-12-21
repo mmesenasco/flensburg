@@ -115,3 +115,22 @@ def test_off_by_default():
     s = SynSniffer(pipeline, excluded_ports=[])
     s.handle(ipv4(udp(), dst=ME, proto=17), address())
     assert records(pipeline) == []
+
+
+def test_whole_datagrams_and_a_truthful_truncated():
+    pipeline, s = sniffer()
+    full = b"INVITE sip:1@x SIP/2.0\r\n" + b"x" * 1300
+    s.handle(ipv4(udp(payload=full), dst=ME, proto=17), address())
+    d = records(pipeline)[0]["detail"]
+    assert base64.b64decode(d["bytes_b64"]) == full and d["truncated"] is False
+    pipeline, s = sniffer(UdpConfig(enabled=True, payload_bytes=100))
+    s.handle(ipv4(udp(payload=full), dst=ME, proto=17), address())
+    d = records(pipeline)[0]["detail"]
+    assert len(base64.b64decode(d["bytes_b64"])) == 100 and d["truncated"] is True
+
+
+def test_the_socket_hands_over_what_a_record_may_keep():
+    from flensburg import bpf
+    from flensburg import sniffer as module
+    top = UdpConfig.model_fields["payload_bytes"].metadata[1].le
+    assert module.RECV_SIZE >= bpf.DATAGRAM_SNAPLEN >= top + 48

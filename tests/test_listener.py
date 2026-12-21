@@ -136,3 +136,13 @@ def test_wait_before_the_first_byte():
 
     out = run_with({}, scenario)
     assert 250 <= out[0][-1]["detail"]["first_byte_ms"] <= 2000
+
+
+def test_truncated_only_when_something_was_cut():
+    for size, cut in ((99, False), (100, False), (101, True)):
+        async def scenario(port, size=size):
+            await send(port, b"x" * size)
+
+        records, _ = run_with({"read_limit_bytes": 100}, scenario)
+        d = records[0]["detail"]
+        assert (d["truncated"], d["bytes"]) == (cut, min(size, 100))

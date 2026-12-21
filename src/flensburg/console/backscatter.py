@@ -96,6 +96,9 @@ def _is_response(service: str, data: bytes) -> bool | None:
         return b"\x64" in data[:20] or b"\x65" in data[:20]
     if service == "chargen":
         return len(data) > 1
+    if service == "sip":
+        return True if data.startswith(b"SIP/2.0 ") else False if b" SIP/2.0" in data[:400] \
+            else None
     return None
 
 
@@ -115,6 +118,8 @@ def classify(kind: str, src_port: int | None, dst_port: int | None,
             response = _is_response(by_dst[0], data)
             if response is not True:
                 return {"type": "scan", "service": by_dst[0], "name": by_dst[1]}
+        if _is_response("sip", data) is False:  # exchanges listen on many other ports
+            return {"type": "scan", "service": "sip", "name": f"SIP on port {dst_port}"}
         return {"type": "scan", "service": None, "name": f"UDP port {dst_port}"}
     if kind == "icmp":
         quoted = detail.get("quoted")

@@ -120,7 +120,7 @@ flensburg never answers UDP or ICMP; with these switched on it only records what
 |---|---|---|
 | `udp.enabled` | false | record UDP datagrams addressed to this host |
 | `udp.ports` | all | destination ports to record (`[]` for all) |
-| `udp.payload_bytes` | 256 | payload bytes kept in `bytes_b64` |
+| `udp.payload_bytes` | 2048 | payload bytes kept in `bytes_b64`, up to 8192; `truncated` says when there was more |
 | `icmp.enabled` | false | record ICMP and ICMPv6 addressed to this host |
 | `udp.max_per_s`, `icmp.max_per_s` | 50 | records a second, beyond that only counted |
 | `udp.max_per_source_per_min`, `icmp.max_per_source_per_min` | 20 | records a minute from one source |
@@ -163,7 +163,7 @@ Keep ICMPv6 neighbour discovery and ICMP "packet too big" accepted: the network 
 | | `max_duration_s` | 3600 |
 | | `interval_s` | 10 |
 | | `max_bytes_per_s` | 8192 |
-| `listener` | `read_limit_bytes` | 2048 |
+| `listener` | `read_limit_bytes` | 8192 |
 | | `read_timeout_s` | 10 |
 | | `max_connections` | 256 |
 | | `max_per_source` | 8 |

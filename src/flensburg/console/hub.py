@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from ..protocols import classify as classify_protocol
-from . import attack, backscatter
+from . import attack, backscatter, sip
 from .alerts import Alerts
 from .correlate import Correlator, sweep, tcp_fingerprint
 from .dissect import dissect, hops, payload_bytes
@@ -409,6 +409,17 @@ class Hub:
                 if bs.get("type") == "spoofed" and self._reply_rejected(ip):
                     bs["ours"] = True
                 event["bs"] = bs
+        if event["k"] == "udp" or event["d"].get("protocol") == "sip":
+            call = sip.parse(payload_bytes(event["d"]) or b"")
+            if call is not None:
+                event["dx"] = sip.dissection(call, ip)
+                event["x"] = self._sip_text(event, call)
+                ci = sip.identity(call)
+                if ci:
+                    event["ci"] = [*event.get("ci", []), *ci]
+                sid = f"sip-{call['method'].lower()}"
+                if sid in BY_ID and sid not in event.get("ex", ()):
+                    event["ex"] = [*event.get("ex", []), sid]
         dx = event.get("dx") or {}
         if dx.get("ident"):
             ci = event.setdefault("ci", [])
@@ -453,6 +464,13 @@ class Hub:
             if att:
                 event["att"] = att
         return event
+
+    @staticmethod
+    def _sip_text(event: dict[str, Any], call: dict[str, Any]) -> str:
+        parts = [f"SIP {call['method']} {call['uri']}", call.get("user_agent") or ""]
+        if event["d"].get("length"):
+            parts.append(f"{event['d']['length']} bytes")
+        return " · ".join(p for p in parts if p)[:120]
 
     def publish(self, antenna: str, rec: dict[str, Any]) -> None:
         event = self.enrich(antenna, rec)
