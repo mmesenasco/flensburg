@@ -216,15 +216,18 @@ def _rdp(data: bytes) -> dict[str, Any] | None:
     if len(data) < 11 or data[0] != 0x03 or data[1] != 0x00 or data[5] & 0xF0 != 0xE0:
         return None
     rest = data[11:]
+    if rest[:1] in (b"\xc0", b"\xc1", b"\xc2"):
+        return None  # names ISO ends (TSAPs): S7 or another ISO-on-TCP protocol, not RDP
     fields = []
     hint = None
     user = None
     if rest.startswith(b"Cookie: mstshash="):
         end = rest.find(b"\r\n")
         user = _cut(rest[17:end if end > 0 else 17 + 64])
-        fields.append(["user (mstshash)", user])
+        fields.append(["user (mstshash)", user or "(empty)"])
         rest = rest[end + 2:] if end > 0 else b""
-        hint = "The client sent a user name in the cookie: what it is about to try to log in as."
+        hint = ("The client sent a user name in the cookie: what it is about to try to log in as."
+                if user else "An empty cookie: a scanner filling in the form, not a login.")
     elif rest.startswith(b"Cookie: msts="):
         fields.append(["routing token", _cut(rest[13:rest.find(b"\r\n")])])
     if len(rest) >= 8 and rest[0] == 0x01:  # RDP_NEG_REQ
@@ -235,7 +238,7 @@ def _rdp(data: bytes) -> dict[str, Any] | None:
             hint = (hint or "") + (" " if hint else "") + (
                 "Only the old standard RDP security: typical of scanners and old tools.")
     return {"protocol": "RDP connection request", "fields": fields or [["cookie", "none"]],
-            "hint": hint, "user": user}
+            "hint": hint, "cookie": user}
 
 
 # -- SMB ------------------------------------------------------------------------------------------
@@ -523,6 +526,9 @@ def source_port_habit(ports: list[int], kernel: bool = False) -> dict[str, Any] 
     if len(distinct) <= 3 and len(ports) >= 10:
         return {"habit": "few", "text": f"Only {len(distinct)} source ports for {len(ports)} "
                 "SYNs: a scanner reusing its ports on purpose."}
+    if up >= 0.7 * len(steps) and not kernel:
+        return {"habit": "counted", "text": "Source ports going up one after another on SYNs the "
+                "scanner writes itself: it counts its ports to match the answers."}
     if up >= 0.7 * len(steps):
         return {"habit": "sequential", "text": "Source ports going up one after another: an "
                 "operating system handing out ports to a program that opens connections "

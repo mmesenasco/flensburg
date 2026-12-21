@@ -5,7 +5,7 @@ knows. This gives each record a level from what the console already knows when i
 the page can dim the noise and point at what stands out. The reasons are short codes the page
 turns into icons and a sentence:
 
-- ``new``: a source the long memory has never seen before (first ten minutes);
+- ``new``: the first record ever of a source;
 - ``back:N``: a source back after N days away;
 - ``exploit:<id>``, ``probe:<id>``, ``kev``: a known exploit or probe, and whether its CVE is
   in CISA's catalogue;
@@ -29,12 +29,11 @@ from typing import Any
 from .intel import BY_ID
 
 COMMON_TOOLS = frozenset({"tool:masscan-like", "tool:crafted", "tool:nmap-syn", "tool:zgrab",
-                          "tool:go", "tool:python", "tool:curl"})
+                          "tool:go", "tool:python", "tool:curl", "tool:lzr"})
 DISTINCTIVE = frozenset({"exploit", "host", "commands", "variant", "marker", "multi",
                          "wordlist", "http", "tls", "dropper"})
 NEW_PATTERN_KINDS = frozenset({"exploit", "host", "commands", "variant", "marker", "payload",
                                "tls", "http", "wordlist", "decoy"})
-NEW_SOURCE_S = 600
 HELD_S = 60  # a scanner that waits a minute for a banner is a patient one
 HELD_LONG_S = 600
 AGAIN_N = 3  # tarpit visits in an hour
@@ -62,7 +61,7 @@ def assess(e: dict[str, Any], *, first_seen: float | None = None, last_day: int 
     kind = e.get("k")
     # Newness means something only once the memory goes back further than a day.
     if memory_since is not None and t - memory_since > 86400:
-        if first_seen is None or t - first_seen < NEW_SOURCE_S:
+        if first_seen is None:  # once: its next records are not news
             points += 1
             why.append("new")
         elif last_day is not None and int(t // 86400) - last_day >= 3:

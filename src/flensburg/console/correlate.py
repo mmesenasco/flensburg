@@ -271,7 +271,7 @@ _MARKER = re.compile(r"/bin/busybox\s+([A-Za-z0-9]{3,12})\b")
 def record_protocols(e: dict[str, Any], detail: dict[str, Any], kind: str) -> set[str]:
     out: set[str] = set()
     for sid in e.get("ex") or ():
-        if _WRONG_PORT.match(str(sid)):
+        if sid != "wrong-port-other" and _WRONG_PORT.match(str(sid)):
             out.add(str(sid).replace("wrong-port-", "").replace("open-proxy-http", "http")
                     .replace("open-proxy", "socks"))
     dx = e.get("dx") or {}
@@ -441,6 +441,7 @@ def first_byte_wait(waits: list[float]) -> dict[str, Any] | None:
             "steady": len(waits) >= 3 and near >= 0.8 * len(waits)}
 
 
+_MOBILE = re.compile(r"(?i)\b(?:mobile|wireless|cellular|telefonia movil|gsm|lte)\b")
 TOGETHER_S = 2.0  # sources that first show up this close may have been launched together
 
 
@@ -448,6 +449,9 @@ def _slash16(ip: str) -> str | None:
     return ".".join(ip.split(".")[:2]) if "." in ip else None
 
 
+# What bots type first to get from a router's own command line to a shell.
+OPENING_WORDS = frozenset({"enable", "system", "shell", "sh", "linuxshell", "su", "start", "bah",
+                           "config terminal", "development", "ping ; sh", "ping; sh", "ping;sh"})
 STUCK_MIN = 30  # how many times a source must repeat a step before it counts as blocked
 
 
@@ -637,6 +641,25 @@ class Correlator:
         if (now or t) - self.last_prune > 60:
             self.prune(now or time.time())
         return joined
+
+    def familiar(self, e: dict[str, Any]) -> bool:
+        """Whether a session's commands are only part of what is known already: the usual words
+        a Mirai bot opens with, or a longer sequence seen before, cut short or with steps left
+        out. Such a session is a pattern of its own, but not news."""
+        seq = command_sequence((e.get("d") or {}).get("commands") or [])
+        if seq is None:
+            return False
+        steps = seq[0].split("\n")
+        if all(s in OPENING_WORDS or s.endswith("busybox <check>") for s in steps):
+            return True
+        if len(steps) < 2:
+            return False
+        for p in self.patterns.values():
+            if p.kind == "commands" and p.key != seq[0] and p.key.count("\n") >= len(steps):
+                walk = iter(p.key.split("\n"))
+                if all(step in walk for step in steps):
+                    return True
+        return False
 
     def replay(self, e: dict[str, Any], now: float | None = None) -> None:
         """Take in a record from the history. A rolled record (see ``repeats``) stands for many
@@ -999,6 +1022,20 @@ class Correlator:
             row["repeats"] += st["count"]
         return sorted(by_step.values(), key=lambda r: -r["repeats"])
 
+    def _kernel_ports(self, s: Source) -> dict[str, Any] | None:
+        habit = source_port_habit(list(s.sports_kernel), kernel=True)
+        if habit is None or habit["habit"] != "sequential":
+            return habit
+        stacks = sum(1 for pid in s.patterns if (p := self.patterns.get(pid)) is not None
+                     and p.kind == "tcp" and p.key.count(",") >= 2)
+        if stacks < 2 and not _MOBILE.search(s.org or ""):
+            return habit
+        why = (f"{stacks} different systems answer from this address" if stacks >= 2
+               else "this is a mobile operator's network")
+        return {"habit": "nat-sequential", "text": "Source ports going up one after another, but "
+                f"{why}: more likely a carrier's NAT handing out ports in order to several "
+                "devices than one machine opening connections in a loop."}
+
     def _first(self, s: Source) -> float:
         """When a source really showed up: the long memory goes back further than the history,
         and after a restart every busy source would seem to start where the history does."""
@@ -1132,7 +1169,7 @@ class Correlator:
             "conflict": ("research-vs-drop" if s.research and "spamhaus-drop" in s.feeds
                          else None),
             "source_ports": source_port_habit(list(s.sports_crafted)),
-            "source_ports_kernel": source_port_habit(list(s.sports_kernel), kernel=True),
+            "source_ports_kernel": self._kernel_ports(s),
             "logins": s.logins,
             "accepted": [[u, p, n] for (u, p), n in s.accepted.most_common(10)],
             "rejected": [[u, p, n] for (u, p), n in

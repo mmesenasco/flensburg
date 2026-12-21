@@ -41,9 +41,9 @@ records are numbered and summarised but not stored. A connection to a listener p
 
 ### Protocols recognised by listeners
 
-`protocol` is a guess from the first bytes: `http`, `tls`, `ssh`, `smb`, `rdp`, `tpkt` (S7 and
-other ISO-on-TCP), `dnp3`, `redis`, `mqtt`, `sip`, `postgres`, `modbus`, `mongodb`, `enip`,
-`adb`, `empty` or `unknown`. Some add fields:
+`protocol` is a guess from the first bytes: `http`, `tls`, `ssh`, `smb`, `rdp`, `tpkt`
+(ISO-on-TCP other than S7), `dnp3`, `redis`, `mqtt`, `sip`, `postgres`, `modbus`, `mongodb`, `enip`,
+`adb`, `socks`, `ldap`, `mssql`, `frp`, `tns`, `iscsi`, `fox`, `s7`, `x11`, `ipmi`, `empty` or `unknown`. Some add fields:
 
 | `protocol` | extra fields |
 |---|---|
@@ -56,6 +56,11 @@ other ISO-on-TCP), `dnp3`, `redis`, `mqtt`, `sip`, `postgres`, `modbus`, `mongod
 | `mongodb` | `opcode` |
 | `enip` | `command` |
 | `sip` | `request` |
+| `tns` | `message`, `tns_command`, `tns_service_name`, `tns_sid`, `tns_program`, `tns_host`, `tns_user` |
+| `iscsi` | `message`, `initiator`, `session_type`, `target` |
+| `fox` | `message`, `fox_app`, `fox_app_version`, `fox_brand`, `fox_host`, `fox_os`, `fox_vm` (Niagara Fox, building automation) |
+| `s7` | `message`, `src_tsap`, `dst_tsap` |
+| `ipmi` | `message` |
 
 Unless `listener.capture_credentials` is on, credentials are removed before anything is stored
 (best effort): HTTP `Authorization`, `Proxy-Authorization` and `Cookie` headers, Redis `AUTH`

@@ -45,7 +45,7 @@ def test_hub_marks_events(tmp_path):
     assert first["iv"] == 1 and first["why"] == ["new"] and first["np"] == 1
     hub.publish("vps", rec(2, ip="192.0.2.1", port=23))
     second = json.loads(hub.buffer[-1])
-    assert second["np"] == 2 and "new" in second["why"]  # still within its first minutes
+    assert second["np"] == 2 and "new" not in second.get("why", [])  # said once
     assert mem.peek("192.0.2.1")[0] is not None
     r = rec(3, ip="192.0.2.2", port=37215, kind="payload")
     r["detail"] = {"protocol": "http", "path": "/ctrlt/DeviceUpgrade_1",

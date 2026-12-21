@@ -64,7 +64,7 @@ the row under the pointer, and the list catches up as soon as the pointer leaves
 
 | Icon | Reason | Points |
 |---|---|---|
-| ★ | first time this source is seen (once the console has more than a day of memory) | 1 |
+| ★ | the first record ever of this source (once the console has more than a day of memory) | 1 |
 | ↺ | back after three days or more | 1 |
 | ⚡ | a known exploit; one more point if its CVE is in CISA KEV | 2 (+1) |
 | ⌕ | a known probe | 1 |
@@ -174,7 +174,8 @@ those fields before counting them as logins:
   the passwords bots used on the other decoys and the shell (the last 400) and a few usual VNC
   ones, and shows the one that matches as *recovered*. VNC reads only the first eight
   characters, so a recovered password is those eight. At most 30 attempts per source and hour
-  are tried; the rest count as logins with the password not recorded. Either way a VNC
+  are tried; the rest count as logins with the password not recorded. VNC uses only the first
+  eight characters of a password, so longer ones show as those eight (`administ`). Either way a VNC
   authentication is a login: the source gets `activity:login` and its verdict.
 
   **An optional wordlist** recovers more. Point `vnc.wordlist_file` at a password list (one per
