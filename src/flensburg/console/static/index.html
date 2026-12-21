@@ -14,7 +14,7 @@
     <img src="/static/logo.svg" alt="" width="26" height="26">
   </button>
   <h1>{{title}}</h1>
-  <div id="antennas" class="antennas" aria-label="Antennas"></div>
+  <div id="antennas" class="antennas" role="group" aria-label="Antennas"></div>
   <div class="meters">
     <span class="meter"><b id="m-rate">0</b><small>events/s</small></span>
     <span class="meter"><b id="m-shown">0</b><small>matching</small></span>
@@ -49,9 +49,9 @@
     <span class="sep" aria-hidden="true"></span>
     <span class="squelch" title="Squelch: hide sources quieter than N records in the window. Inverted (⇅): show only the quiet ones, the rare and weak signals.">
       <label for="squelch">SQ</label>
-      <input id="squelch" type="range" min="0" max="8" step="1" value="0">
+      <input id="squelch" aria-label="Squelch" type="range" min="0" max="8" step="1" value="0">
       <output id="squelch-v">off</output>
-      <button id="squelch-inv" class="btn small" aria-pressed="false" title="Invert the squelch">⇅</button>
+      <button id="squelch-inv" class="btn small" aria-pressed="false" aria-label="Invert the squelch" title="Invert the squelch">⇅</button>
     </span>
     <span class="audio" title="Hear the traffic: pitch follows the port, the sound follows the kind of record, left and right follow the longitude.">
       <button id="audio" class="btn" aria-pressed="false">Audio</button>
@@ -68,7 +68,7 @@
     <div class="panel-head"><h2>Filters <span id="filters-active" class="count"></span></h2><button id="reset" class="link">Reset</button></div>
 
     <fieldset><legend>Window</legend>
-      <select id="f-window">
+      <select id="f-window" aria-label="Window">
         <option value="300">Last 5 minutes</option>
         <option value="900" selected>Last 15 minutes</option>
         <option value="3600">Last hour</option>
@@ -93,7 +93,7 @@
     <fieldset><legend>Transport</legend><div id="f-proto" class="checks"></div></fieldset>
 
     <fieldset><legend>IoC lists</legend>
-      <select id="f-ioc">
+      <select id="f-ioc" aria-label="IoC lists">
         <option value="any">Listed or not</option>
         <option value="yes">Only listed sources</option>
         <option value="no">Only unlisted sources</option>
@@ -108,7 +108,7 @@
     </fieldset>
 
     <fieldset><legend>Your labels</legend>
-      <select id="f-label">
+      <select id="f-label" aria-label="Your labels">
         <option value="">Any source</option>
         <option value="*">Only labelled sources</option>
         <option value="-">Only sources without a label</option>
@@ -116,7 +116,7 @@
     </fieldset>
 
     <fieldset><legend>Research scanners</legend>
-      <select id="f-research">
+      <select id="f-research" aria-label="Research scanners">
         <option value="show">Show them</option>
         <option value="hide">Hide them</option>
         <option value="only">Only them</option>
@@ -124,7 +124,7 @@
     </fieldset>
 
     <fieldset><legend>Kind of network</legend>
-      <select id="f-net">
+      <select id="f-net" aria-label="Kind of network">
         <option value="">Any network</option>
         <option value="cloud">Only cloud providers</option>
         <option value="nocloud">No cloud providers</option>
@@ -228,7 +228,7 @@
         <span class="hint">● interest · point at the list to hold it</span>
       </div>
       <div id="why-bar" class="why-bar" aria-live="polite"></div>
-      <table class="events"><thead><tr><th></th><th></th><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
+      <table class="events"><thead><tr><th><span class="sr">Antenna</span></th><th><span class="sr">Interest</span></th><th>Time</th><th>Source</th><th>Port</th><th>Kind</th><th>Detail</th></tr></thead>
       <tbody id="events"></tbody></table>
     </div>
     <div id="tab-highlights" class="tab" hidden>
@@ -298,11 +298,11 @@
     <div id="tab-trends" class="tab trends" hidden>
       <div class="trend-controls">
         <span class="hint">Range</span>
-        <button class="btn small" data-range="7">7 days</button>
-        <button class="btn small" data-range="30">30 days</button>
-        <button class="btn small" data-range="90" aria-selected="true">90 days</button>
-        <button class="btn small" data-range="365">1 year</button>
-        <button class="btn small" data-range="730">2 years</button>
+        <button class="btn small" data-range="7" aria-pressed="false">7 days</button>
+        <button class="btn small" data-range="30" aria-pressed="false">30 days</button>
+        <button class="btn small" data-range="90" aria-pressed="true">90 days</button>
+        <button class="btn small" data-range="365" aria-pressed="false">1 year</button>
+        <button class="btn small" data-range="730" aria-pressed="false">2 years</button>
         <span id="trend-note" class="hint"></span>
       </div>
       <div id="trend-charts"></div>
@@ -415,7 +415,7 @@
       <section><h3>Ports</h3><ol id="profile-ports" class="tops"></ol></section>
       <section>
         <h3>Last records</h3>
-        <div class="profile-records"><table class="events"><tbody id="profile-records"></tbody></table></div>
+        <div class="profile-records" tabindex="0"><table class="events"><tbody id="profile-records"></tbody></table></div>
       </section>
     </div>
   </div>
@@ -506,14 +506,14 @@
         <option value="Spanish">Spanish</option>
       </select></label>
     </div>
-    <textarea id="prompt-body" class="prompt-body" rows="18" readonly spellcheck="false"></textarea>
+    <textarea id="prompt-body" aria-label="Prompt" class="prompt-body" rows="18" readonly spellcheck="false"></textarea>
     <p><button id="prompt-copy" class="btn" type="button">Copy</button> <span class="hint" id="prompt-size"></span></p>
   </div>
 
   <div class="ptab" id="ptab-notes" hidden>
     <form id="profile-note" class="note-form">
-      <input id="profile-label" maxlength="40" placeholder="label, e.g. telnet botnet" spellcheck="false">
-      <textarea id="profile-text" rows="5" maxlength="4000" placeholder="What you found out about this source"></textarea>
+      <input id="profile-label" aria-label="Label" maxlength="40" placeholder="label, e.g. telnet botnet" spellcheck="false">
+      <textarea id="profile-text" aria-label="Note" rows="5" maxlength="4000" placeholder="What you found out about this source"></textarea>
       <button class="btn" type="submit">Save note</button> <span class="hint" id="profile-note-state"></span>
     </form>
   </div>
@@ -628,7 +628,7 @@
   <p class="hint" id="abuse-note"></p>
   <label>To <input id="abuse-to" size="40"></label>
   <label>Subject <input id="abuse-subject" size="70"></label>
-  <textarea id="abuse-body" rows="16" spellcheck="true"></textarea>
+  <textarea id="abuse-body" aria-label="Message" rows="16" spellcheck="true"></textarea>
   <div class="detail-actions">
     <button id="abuse-copy" class="btn">Copy</button>
     <a id="abuse-mail" class="btn" href="#">Open in mail</a>
@@ -710,8 +710,8 @@
   <header class="profile-head"><h2>Watchlist</h2></header>
   <p class="hint">A watched address or network raises a critical alert as soon as it shows up as a source, then at most one every few minutes while it keeps coming. Its records get the top interest level.</p>
   <form id="watch-form" class="watch-form">
-    <input id="watch-address" placeholder="address or network, e.g. 203.0.113.7 or 198.51.100.0/24" spellcheck="false" required>
-    <input id="watch-note" placeholder="why (optional)" maxlength="120">
+    <input id="watch-address" aria-label="Address or network" placeholder="address or network, e.g. 203.0.113.7 or 198.51.100.0/24" spellcheck="false" required>
+    <input id="watch-note" aria-label="Why" placeholder="why (optional)" maxlength="120">
     <button class="btn" type="submit">Watch</button>
     <span id="watch-msg" class="hint"></span>
   </form>
@@ -763,7 +763,7 @@
     <span id="an-state" class="hint"></span></header>
 
   <section id="an-campaigns" class="an-view">
-    <p class="hint">Sources tied by at least <select id="an-shared"><option>2</option><option>3</option><option>4</option></select>
+    <p class="hint">Sources tied by at least <select id="an-shared" aria-label="Patterns in common"><option>2</option><option>3</option><option>4</option></select>
       distinctive patterns in common (exploits, download servers, wordlists, logins, HTTP and TLS clients, payloads, decoy actions; not TCP fingerprints or port sets, which thousands of unrelated sources share). Over the selected window.</p>
     <div class="an-split">
       <ol id="an-groups" class="tops an-list"></ol>
@@ -785,10 +785,10 @@
     <p class="hint">Records or sources by day of the week and hour (UTC), from the long memory.
       Bots tend to run around the clock; a block of office hours on weekdays suggests people at work.</p>
     <div class="an-controls">
-      <select id="an-rkey"><option value="*">Everything</option><option value="cc">A country…</option><option value="as">A network (AS)…</option></select>
-      <input id="an-rval" placeholder="CN or 4134" size="10" hidden>
-      <select id="an-rdays"><option value="7">7 days</option><option value="28" selected>28 days</option><option value="90">90 days</option></select>
-      <select id="an-rwhat"><option value="sources">Sources</option><option value="records">Records</option></select>
+      <select id="an-rkey" aria-label="Whose rhythm"><option value="*">Everything</option><option value="cc">A country…</option><option value="as">A network (AS)…</option></select>
+      <input id="an-rval" aria-label="Country or network" placeholder="CN or 4134" size="10" hidden>
+      <select id="an-rdays" aria-label="Days"><option value="7">7 days</option><option value="28" selected>28 days</option><option value="90">90 days</option></select>
+      <select id="an-rwhat" aria-label="What to count"><option value="sources">Sources</option><option value="records">Records</option></select>
     </div>
     <canvas id="an-rhythm-grid" width="900" height="260"></canvas>
     <p id="an-rhythm-note" class="hint"></p>
@@ -819,7 +819,7 @@
     <span id="sql-state" class="hint"></span></header>
   <div class="sql-grid">
     <div>
-      <textarea id="sql-text" rows="7" spellcheck="false" placeholder="SELECT port, count(DISTINCT ip) FROM ev GROUP BY port ORDER BY 2 DESC LIMIT 20"></textarea>
+      <textarea id="sql-text" aria-label="SQL query" rows="7" spellcheck="false" placeholder="SELECT port, count(DISTINCT ip) FROM ev GROUP BY port ORDER BY 2 DESC LIMIT 20"></textarea>
       <div class="detail-actions"><button id="sql-run" class="btn">Run</button>
         <span class="hint">Ctrl+Enter runs. Read-only; at most 1000 rows and 5 seconds.</span></div>
     </div>
