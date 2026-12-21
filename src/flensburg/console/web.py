@@ -120,6 +120,7 @@ class ConsoleWeb:
         self.title = title
         self.max_clients = max_clients
         self.max_rate = max_rate
+        self.loading = False  # set by the app while the history is read back
         self.users = users
         self.status_fn = status or (lambda: {})
         self.store = store
@@ -247,11 +248,30 @@ class ConsoleWeb:
                 request.headers.get("X-Requested-With") != "flensburg":
             # A header a cross-site form cannot set: changes only come from the page itself.
             raise web.HTTPForbidden(text="missing X-Requested-With")
-        response = await handler(request)
+        if self.loading and request.path != "/healthz" and \
+                not request.path.startswith("/static/"):
+            # The history is being read in another thread: nothing may look at it yet.
+            response: web.StreamResponse = self._loading_page(request)
+        else:
+            response = await handler(request)
         response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         return response
+
+    def _loading_page(self, request: web.Request) -> web.Response:
+        headers = {"Retry-After": "5", "Cache-Control": "no-store"}
+        if request.path != "/":
+            return web.Response(status=503, text="reading the history back, try again in a moment",
+                                headers=headers)
+        title = html.escape(self.title)
+        return web.Response(status=503, content_type="text/html", headers=headers, text=(
+            f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{title}</title>'
+            '<meta http-equiv="refresh" content="5">'
+            '<link rel="stylesheet" href="/static/app.css"></head><body><main class="loading">'
+            f'<img src="/static/logo.svg" alt="" width="40" height="40"><h1>{title}</h1>'
+            "<p>Reading the history back after a restart. This page opens by itself when it is "
+            "done, usually within a couple of minutes.</p></main></body></html>"))
 
     async def index(self, request: web.Request) -> web.Response:
         page = (STATIC / "index.html").read_text(encoding="utf-8")

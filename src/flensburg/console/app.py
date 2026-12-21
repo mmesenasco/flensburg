@@ -359,6 +359,17 @@ class Console:
             except sqlite3.DatabaseError as exc:
                 log.warning("practice.db is unreadable, practice is off: %s", exc)
                 self.practice = self.hub.practice = self.web.practice = None
+        # The port opens first: reading a day of history back can take minutes on a small board,
+        # and a health check that finds nothing listening would kill the console halfway,
+        # every time. Until it is done the pages say so.
+        self.web.loading = True
+        runner = web.AppRunner(self.web.app(), access_log=None)
+        await runner.setup()
+        site = web.TCPSite(runner, self.cfg.web.host, self.cfg.web.port)
+        await site.start()
+        log.info("console on http://%s:%d, reading the history", self.cfg.web.host,
+                 self.cfg.web.port)
+        started = time.monotonic()
         try:
             await asyncio.to_thread(self.hub.restore)
         except sqlite3.DatabaseError as exc:
@@ -366,12 +377,9 @@ class Console:
             self.store.reset(exc)
             self.hub.buffer.clear()
             self.hub.alerts.clear()
-        log.info("restored %d records and %d alerts", len(self.hub.buffer), len(self.hub.alerts))
-        runner = web.AppRunner(self.web.app(), access_log=None)
-        await runner.setup()
-        site = web.TCPSite(runner, self.cfg.web.host, self.cfg.web.port)
-        await site.start()
-        log.info("console on http://%s:%d", self.cfg.web.host, self.cfg.web.port)
+        self.web.loading = False
+        log.info("restored %d records and %d alerts in %.0f s", len(self.hub.buffer),
+                 len(self.hub.alerts), time.monotonic() - started)
 
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
