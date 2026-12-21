@@ -267,11 +267,15 @@ class ConsoleWeb:
         title = html.escape(self.title)
         return web.Response(status=503, content_type="text/html", headers=headers, text=(
             f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{title}</title>'
-            '<meta http-equiv="refresh" content="5">'
+            '<noscript><meta http-equiv="refresh" content="5"></noscript>'
             '<link rel="stylesheet" href="/static/app.css"></head><body><main class="loading">'
             f'<img src="/static/logo.svg" alt="" width="40" height="40"><h1>{title}</h1>'
-            "<p>Reading the history back after a restart. This page opens by itself when it is "
-            "done, usually within a couple of minutes.</p></main></body></html>"))
+            "<p>Reading the history back after a restart. The console opens by itself when it is "
+            "done, usually within a couple of minutes.</p>"
+            '<progress id="loading-bar" max="100" aria-label="History read"></progress>'
+            '<p id="loading-state" role="status"></p></main>'
+            f'<script src="/static/loading.js?v={_asset_hash("loading.js")}"></script>'
+            "</body></html>"))
 
     async def index(self, request: web.Request) -> web.Response:
         page = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -284,7 +288,9 @@ class ConsoleWeb:
                             headers={"Cache-Control": "no-store"})
 
     async def healthz(self, request: web.Request) -> web.Response:
-        return web.json_response({"ok": True})
+        if not self.loading:
+            return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "loading": True, "progress": self.hub.progress()})
 
     async def status(self, request: web.Request) -> web.Response:
         body = dict(self.status_fn())
