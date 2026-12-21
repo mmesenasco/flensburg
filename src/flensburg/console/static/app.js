@@ -1403,6 +1403,8 @@
       ["Kind", e.k],
       ["Destination", eventPorts(e).join(", ") + (e.p ? ` (${e.p})` : "")],
       ["Source port", e.sp],
+      ["Stands for", e.rl ? `${e.rl.n.toLocaleString()} records alike, until ${new Date(e.rl.last * 1000).toLocaleString([], { hour12: false })}: the history keeps the first ones in full and one row an hour for the rest` : ""],
+      ["Logins in them", e.rl && e.rl.cr.length ? e.rl.cr.slice(0, 40).map(([, u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ") + (e.rl.cr.length > 40 || e.rl.more ? " …" : "") : ""],
     ]);
     $("detail-json").textContent = JSON.stringify(e.d, null, 2);
     $("detail-record").hidden = false;
@@ -1469,6 +1471,9 @@
     if (r.rs) out.research_scanner = r.rs;
     if (r.ci) out.client = r.ci;
     if (r.mw) out.misp_warninglists = r.mw;
+    if (r.ml) out.malware = r.ml;
+    if (r.rl) out.stands_for = { records: r.rl.n, first: new Date(r.rl.first * 1000).toISOString(), last: new Date(r.rl.last * 1000).toISOString(),
+      logins: r.rl.cr.slice(0, 40).map(([s, u, pw, n]) => (opts.passwords ? [s, u, pw, n] : [s, u, "(hidden)", n])) };
     if (r.ac) out.tracked_actor = r.ac[1];
     if (r.bs) out.backscatter = r.bs;
     if (r.att) out.attack_techniques = r.att;
@@ -1495,7 +1500,11 @@
       last_seen: p.last ? new Date(p.last * 1000).toISOString() : null,
       records: p.n, connections: p.connections, verdict: p.verdict, ioc_lists: p.listed, ioc_score: p.score,
       research_scanner: p.research, ports: (p.ports || []).slice(0, 30), services: p.services,
-      tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, source_ports: p.source_ports,
+      tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, 
+      // Two stacks, two habits: the SYNs a scanner writes itself, and the connections its system opens.
+      source_ports_hand_made_syns: p.source_ports && p.source_ports.text, source_ports_system_connections: p.source_ports_kernel && p.source_ports_kernel.text,
+      wait_before_first_byte: p.first_byte && p.first_byte.median_s >= 1 ? p.first_byte : null,
+      ioc_score_note: !p.score && cp && cp.last && cp.last.sl ? `named by ${cp.last.sl} lists, not scored: a declared scanner that only scans` : null,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
       mitre_attack: (p.attack || []).map((t) => `${t.id} ${t.name} (${t.tactic})`),
       patterns: (p.patterns || []).filter((x) => !x.common && (opts.passwords || (x.kind !== "cred" && x.kind !== "wordlist"))).map((x) => `${KIND_LABELS[x.kind] || x.kind}: ${x.label} (${x.sources} sources)`),
@@ -1897,6 +1906,7 @@
     if (feeds.length) badges.append(badge("listed: " + feeds.join(", "), "listed"));
     else badges.append(badge("not in IoC lists", "unlisted"));
     if (p.score || last.sc) badges.append(badge(`IoC score ${p.score || last.sc}`));
+    else if (last.sl) badges.append(Object.assign(badge(`on ${last.sl} lists, not scored`), { title: "A declared scanner that only scans: lists name it for the volume, so it gets no IoC score" }));
     if (p.research || last.rs) badges.append(badge(`research scanner: ${p.research || last.rs}`, "research"));
     currentProfile = { ip, p, records, last, asn: g.asn || p.asn, org: g.org || p.org };
     $("ripe-box").hidden = true;
@@ -2653,7 +2663,7 @@
       for (const n of c.notes) parts.push("· " + n);
       add(`Research scanner: ${c.title}`, parts.join("\n") || "Listed in the OpenFilters collection; nothing more is known here.", c.site);
     }
-    const score = p.score || last.sc;
+    const score = p.score || last.sc || last.sl;
     for (const f of feeds) {
       let t = k.lists[f] || "A list added in the console's configuration.";
       if (f === "ipsum" && score) t += ` This address is named by ${score} lists.`;
@@ -2684,6 +2694,9 @@
     }
     const rej = (p.rejected || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
     if (rej) add("Logins refused", rej + (p.login_policy && POLICY[p.login_policy] ? ` — shell ${POLICY[p.login_policy]}` : ""));
+    if (p.first_byte && p.first_byte.median_s >= 1) {
+      add("Wait before sending", `About ${p.first_byte.median_s} s after the handshake (${p.first_byte.n} connection${p.first_byte.n > 1 ? "s" : ""}${p.first_byte.steady ? ", always about the same" : ""}): it lets the server speak first, for a time that is a trait of the tool.`);
+    }
     if (p.targets && p.targets.length) add("Credentials target", p.targets.join(", "));
     if (p.blocked) add("Blocked by the sensor", `${p.blocked.label} — ${p.blocked.count.toLocaleString()} times`);
     if (p.tarpit_timeouts && p.tarpit_timeouts.timeouts && p.tarpit_timeouts.timeouts.length) {
@@ -2929,7 +2942,7 @@
     return box;
   }
 
-  async function loadTrends() {
+  async function loadTagTrends() {
     const d = await anFetch("/api/trends?days=8");
     if (!d) return;
     const head = document.createElement("tr");
@@ -3192,7 +3205,7 @@
     if (!rows.length) $("an-exploit-table").append(Object.assign(document.createElement("tr"), { textContent: "No known exploit seen yet." }));
   }
 
-  const AN_LOADERS = { campaigns: loadCampaigns, ports: loadPortMatrix, rhythm: loadRhythm, scanners: loadUndeclared, exploits: loadExploitTimeline, trends: loadTrends };
+  const AN_LOADERS = { campaigns: loadCampaigns, ports: loadPortMatrix, rhythm: loadRhythm, scanners: loadUndeclared, exploits: loadExploitTimeline, trends: loadTagTrends };
   function showAnalysis(view) {
     anView = view;
     for (const b of document.querySelectorAll("#analysis [data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view));

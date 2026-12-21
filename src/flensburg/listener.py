@@ -64,6 +64,7 @@ class Listeners:
         started = time.monotonic()
         data = b""
         timed_out = False
+        first_byte: float | None = None
         try:
             deadline = started + self.cfg.read_timeout_s
             while len(data) < self.cfg.read_limit_bytes:
@@ -79,6 +80,8 @@ class Listeners:
                     break
                 if not chunk:
                     break
+                if first_byte is None:
+                    first_byte = time.monotonic() - started
                 data += chunk
         except (ConnectionError, OSError):
             counters["listener_connection_errors"] += 1
@@ -88,10 +91,11 @@ class Listeners:
             if self.per_source[src_ip] <= 0:
                 del self.per_source[src_ip]
             writer.transport.abort()  # no goodbye: a reset ends the conversation
-        self._record(src_ip, src_port, dst_port, data, timed_out, time.monotonic() - started)
+        self._record(src_ip, src_port, dst_port, data, timed_out,
+                     time.monotonic() - started, first_byte)
 
     def _record(self, src_ip: str, src_port: int, dst_port: int, data: bytes, timed_out: bool,
-                duration: float) -> None:
+                duration: float, first_byte: float | None = None) -> None:
         protocol, fields = classify(data, dst_port)
         redacted = False
         if not self.cfg.capture_credentials:
@@ -104,6 +108,8 @@ class Listeners:
             "timed_out": timed_out,
             "duration_ms": int(duration * 1000),
         }
+        if first_byte is not None:
+            detail["first_byte_ms"] = int(first_byte * 1000)
         if data:
             detail["text"] = printable(data)
             detail["data_b64"] = base64.b64encode(data).decode("ascii")

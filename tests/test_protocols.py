@@ -16,6 +16,15 @@ def client_hello(sni=b"example.org", alpn=b"h2"):
     return b"\x16\x03\x01" + struct.pack("!H", len(handshake)) + handshake
 
 
+def tns(connect):
+    body = b"\x01\x36\x01\x2c\x00\x00\x20\x00\x7f\xff" + b"\x00" * 16 + connect
+    return struct.pack("!HHBBH", 8 + len(body), 0, 1, 0, 0) + body
+
+
+def iscsi(text):
+    return (b"\x43\x87\x00\x00\x00" + len(text).to_bytes(3, "big")).ljust(48, b"\x00") + text
+
+
 @pytest.mark.parametrize(
     ("data", "protocol"),
     [
@@ -42,6 +51,8 @@ def client_hello(sni=b"example.org", alpn=b"h2"):
         (b"\x30\x0c\x02\x01\x01\x60\x07\x02\x01\x03\x04\x00\x80\x00", "ldap"),
         (b"\x17\x16\x03\x01\x00\x50\x01\x00\x00\x4c\x03\x03" + b"\x00" * 40, "tls"),
         (b"o" + struct.pack(">Q", 40) + b'{"version":"0.72.0","privilege_key":"k"}', "frp"),
+        (tns(b"(DESCRIPTION=(CONNECT_DATA=(COMMAND=version)))"), "tns"),
+        (iscsi(b"InitiatorName=iqn.2003-01.com.example:1\x00SessionType=Discovery\x00"), "iscsi"),
         (b"\xde\xad\xbe\xef", "unknown"),
     ],
 )
@@ -126,3 +137,19 @@ def test_redact_mqtt():
 
 def test_redact_leaves_other_protocols():
     assert redact("smb", b"\x00abc") == (b"\x00abc", False)
+
+
+def test_tns_and_iscsi_fields():
+    _, f = classify(tns(b"(DESCRIPTION=(ADDRESS=(HOST=192.0.2.1)(PORT=1521))(CONNECT_DATA="
+                        b"(SERVICE_NAME=orcl)(CID=(PROGRAM=probe)(HOST=scanbox)(USER=joe))))"))
+    assert (f["tns_service_name"], f["tns_program"]) == ("orcl", "probe")
+    assert f["tns_host"] == "scanbox"  # the client's, not the address it dialled
+    _, f = classify(iscsi(b"InitiatorName=iqn.2003-01.com.example:1\x00SessionType=Discovery\x00"))
+    assert f == {"message": "login", "initiator": "iqn.2003-01.com.example:1",
+                 "session_type": "Discovery"}
+
+
+@pytest.mark.parametrize("cut", range(1, 60, 7))
+def test_truncated_tns_and_iscsi_are_safe(cut):
+    classify(tns(b"(DESCRIPTION=(CONNECT_DATA=(SID=x)))")[:cut])
+    classify(iscsi(b"InitiatorName=iqn.x\x00")[:cut])

@@ -123,3 +123,16 @@ def test_port_in_use_is_reported():
                 await listeners.start()
 
     asyncio.run(main())
+
+
+def test_wait_before_the_first_byte():
+    async def scenario(port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        await asyncio.sleep(0.3)
+        writer.write(b"hello")
+        writer.write_eof()
+        await reader.read(10)
+        writer.close()
+
+    out = run_with({}, scenario)
+    assert 250 <= out[0][-1]["detail"]["first_byte_ms"] <= 2000

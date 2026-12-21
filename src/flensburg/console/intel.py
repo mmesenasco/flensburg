@@ -276,6 +276,10 @@ MISDIRECTED: tuple[tuple[str, str, re.Pattern], ...] = (
      re.compile(r"\A\x30.\x02\x01.\x60", re.DOTALL)),
     ("wrong-port-mssql", "MS-SQL (TDS) pre-login sent to another service",
      re.compile(r"\A\x12[\x00-\x02]..\x00\x00", re.DOTALL)),
+    ("wrong-port-tns", "Oracle TNS connect sent to another service",
+     re.compile(r"\A..\x00\x00\x01.{3}.*\((?:DESCRIPTION|CONNECT_DATA)=", re.DOTALL)),
+    ("wrong-port-iscsi", "iSCSI login sent to another service",
+     re.compile(r"\A[\x03\x43].{47}.*(?:InitiatorName|SessionType)=", re.DOTALL)),
     ("frp-login", "frp reverse-tunnel login (looking for an open frps)",
      re.compile(r"\Ao.{8}\{.*?(?:privilege_key|run_id|pool_count)", re.DOTALL)),
     ("dmdt", "Binary probe starting with 'DmdT'", re.compile(r"\ADmdT")),
@@ -313,6 +317,7 @@ EXPECTED: dict[int, frozenset[str]] = {
         1883: {"mqtt"}, 8883: {"tls"}, 6379: {"redis"}, 2375: {"http"}, 2376: {"tls", "http"},
         5555: {"adb"}, 27017: {"mongodb"}, 5432: {"postgres"}, 502: {"modbus"},
         102: {"tpkt"}, 44818: {"enip"}, 20000: {"dnp3"}, 5060: {"sip"},
+        1521: {"tns"}, 3260: {"iscsi"},
     }.items()}
 NOT_A_PROTOCOL = frozenset({"unknown", "empty", ""})
 
@@ -532,7 +537,17 @@ def client_identity(kind: str, detail: dict[str, Any]) -> list[list[str]]:
     - RDP: the ``mstshash`` cookie (Microsoft's client cuts it at 9 characters, so
       ``Administr`` is ``Administrator`` typed into the client) and the protocols requested.
     - MSSQL: the client library, application and host names of the login packet.
+    - iSCSI: the initiator name (IQN), set by the tool or by whoever configured it.
+    - Oracle: the program, host and user the client puts in its connect string.
     """
+    if kind == "payload":
+        if detail.get("protocol") == "iscsi" and detail.get("initiator"):
+            return [["iscsi", f"initiator {str(detail['initiator'])[:120]}"]]
+        if detail.get("protocol") == "tns":
+            says = [f"{name} {str(detail[f'tns_{name}'])[:40]}"
+                    for name in ("program", "host", "user") if detail.get(f"tns_{name}")]
+            return [["oracle", " · ".join(says)]] if says else []
+        return []
     if kind == "session":
         neg = detail.get("telnet_neg")
         # The telnet option negotiation (e.g. fe01 = IAC DONT ECHO) differs between bot families.

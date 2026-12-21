@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ..protocols import classify as classify_protocol
 from . import attack, backscatter
 from .alerts import Alerts
 from .correlate import Correlator, sweep, tcp_fingerprint
-from .dissect import dissect, hops
+from .dissect import dissect, hops, payload_bytes
 from .families import match as families
 from .geo import Geo
 from .intel import (
@@ -37,9 +38,10 @@ from .memory import LongMemory
 from .misp import MispSightings
 from .networks import CloudRanges, TorExits
 from .passwords import targeted
+from .repeats import Repeats, count
 from .scanners import ResearchScanners
 from .store import Store
-from .tags import event_tags
+from .tags import event_tags, intent
 from .tracked import TrackedActors
 from .vnc import VncCracker
 from .warninglists import WarningLists
@@ -114,6 +116,17 @@ def short_detail(rec: dict[str, Any]) -> str:
         counts = d.get("counts") or {}
         return " ".join(f"{k}:{v}" for k, v in sorted(counts.items()))[:120]
     return ""
+
+
+def reclassified(detail: dict[str, Any], port: Any) -> dict[str, Any]:
+    """An "unknown" payload read again with the protocols this console knows."""
+    data = payload_bytes(detail)
+    if not data:
+        return detail
+    protocol, fields = classify_protocol(data, port if isinstance(port, int) else None)
+    if protocol in ("unknown", "empty"):
+        return detail
+    return {**detail, "protocol": protocol, **fields}
 
 
 # What a record is, in one word, for the map's arcs and the day's totals (most telling first).
@@ -212,6 +225,7 @@ class Hub:
         self.watchlist: Any = None  # watch.Watchlist, set by the app
         self.on_critical: Any = None  # called with each critical alert (webhooks)
         self.buffer: deque[str] = deque(maxlen=buffer)
+        self.repeats = Repeats(store.cfg.repeat_keep if store is not None else 0)
         self.alerts: deque[str] = deque(maxlen=alerts_keep)
         self.subscribers: set[Subscriber] = set()
         self.ids = itertools.count(1)
@@ -242,11 +256,12 @@ class Hub:
                     t = float(e.get("t", 0))
                     if int(t // 86400) == self.today_day:
                         cat = e.get("ct") or category(e)
-                        self.today[cat] = self.today.get(cat, 0) + 1
+                        self.today[cat] = self.today.get(cat, 0) + count(e)
+                    self.repeats.learn(e)
                     if self.alerting is not None:
                         self.alerting.learn(e)
                     if self.correlator is not None:
-                        self.correlator.observe(e, now)
+                        self.correlator.replay(e, now)
                     kind = e.get("k")
                     if kind == "tarpit_enter" and (ip := e.get("ip")) and t > now - 3600:
                         tarpit.setdefault(ip, []).append(t)
@@ -316,6 +331,10 @@ class Hub:
             event["dp"] = rec["dst_port"]
         if event["k"] in CONNECTION_KINDS and "sp" in event and self._repeat(event):
             event["rep"] = 1
+        if event["k"] == "payload" and event["d"].get("protocol") == "unknown":
+            # An older antenna may not know a protocol this console does.
+            event["d"] = reclassified(event["d"], event.get("dp"))
+            event["x"] = short_detail({**rec, "detail": event["d"]})
         if event["k"] in ("payload", "decoy", "session"):
             ind = indicators(event["d"])
             if ind:
@@ -328,7 +347,7 @@ class Hub:
             if event["k"] == "payload":
                 mw = malware_identify(event["d"])
                 if mw is not None:
-                    event["mw"] = mw
+                    event["ml"] = mw  # "mw" is the warninglists match
                     fm = [(f"family:{mw['family']}", mw["detail"]), *fm]
             if fm:
                 seen_fm = set()
@@ -341,6 +360,9 @@ class Hub:
                     proto = mm.split("@")[0]
                     sig = BY_ID.get(f"wrong-port-{proto}") or BY_ID["wrong-port-other"]
                     sigs = [*sigs, sig]
+                ci = client_identity("payload", event["d"])
+                if ci:
+                    event["ci"] = ci
             if event["k"] == "session":
                 probe = session_probe(event["d"])
                 if probe and probe in BY_ID:
@@ -421,6 +443,10 @@ class Hub:
                     event["rs"] = mw["scanner"]
         tcp = tcp_fingerprint(event["d"]) if event["k"] == "syn" else None
         tags = event_tags(event, tcp[1] if tcp else None)
+        if event.get("rs") and "sc" in event and not any(intent(t) == "malicious" for t in tags):
+            # Lists such as ipsum name declared scanners for the volume of their scanning, so
+            # the count says nothing new about one that only scans: kept, but not as a score.
+            event["sl"] = event.pop("sc")
         if tags:
             event["tg"] = tags
             att = attack.techniques(tags)
@@ -462,7 +488,6 @@ class Hub:
                 since = self.memory.since
                 new_patterns = [(pid, kind) for pid, kind, _ in joined
                                 if pid not in self.memory.first_seen]
-                self.memory.observe(event, joined)
         actor_alerts = self.tracked.observe(event, joined) if self.tracked is not None else []
         hit = bool(self.cred_tokens and event.get("cr") and self._targeted(event))
         visits = self._tarpit_visit(event) if event["k"] == "tarpit_enter" else 0
@@ -484,11 +509,19 @@ class Hub:
             event["iv"] = lvl
         if why:
             event["why"] = why
+        if self.correlator is not None and self.memory is not None:
+            # Last, because the long-term counts are broken down by category and level.
+            self.memory.observe(event, joined)
         line = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
         self.total += 1
         self.buffer.append(line)
         if self.store is not None:
-            self.store.add(event["id"], event["t"], line, event.get("ip") or None)
+            rolled = self.repeats.roll(event) if self.store.cfg.enabled else None
+            if rolled is None:
+                self.store.add(event["id"], event["t"], line, event.get("ip") or None)
+            else:
+                # The same record again and again: one row an hour stands for all of them.
+                self.store.put_rolled(rolled)
             if isinstance(event.get("seq"), int):
                 self.store.cursor(antenna, event["seq"])
         self._send("batch", line)

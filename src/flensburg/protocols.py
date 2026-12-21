@@ -139,6 +139,39 @@ def redact(protocol: str, data: bytes) -> tuple[bytes, bool]:
     return data, False
 
 
+_TNS_FIELDS = re.compile(rb"\((COMMAND|SERVICE_NAME|SID|PROGRAM|HOST|USER)=([^()]{1,128})\)", re.I)
+_ISCSI_FIELDS = {b"InitiatorName": "initiator", b"SessionType": "session_type",
+                 b"TargetName": "target"}
+
+
+def _tns(data: bytes) -> dict[str, Any] | None:
+    """An Oracle TNS CONNECT packet: length, checksum 0, type 1, then the connect string."""
+    if len(data) < 8 or data[2:4] != b"\x00\x00" or data[4] != 0x01:
+        return None
+    if b"(DESCRIPTION=" not in data and b"(CONNECT_DATA=" not in data and not (
+            len(data) >= 34 and struct.unpack("!H", data[:2])[0] == len(data)):
+        return None
+    info: dict[str, Any] = {"message": "connect"}
+    # The address part comes first and names the server; what the client says about itself (CID)
+    # and what it asks for sit in CONNECT_DATA.
+    start = max(0, data.find(b"(CONNECT_DATA="))
+    for name, value in _TNS_FIELDS.findall(data[start:]):
+        info.setdefault("tns_" + name.decode("ascii").lower(), _cut(value))
+    return info
+
+
+def _iscsi(data: bytes) -> dict[str, Any] | None:
+    """An iSCSI Login Request: opcode 3, a 48-byte header, then key=value pairs."""
+    if data[0] & 0x3F != 0x03 or not (b"InitiatorName=" in data or b"SessionType=" in data):
+        return None
+    info: dict[str, Any] = {"message": "login"}
+    for pair in data[48:].split(b"\x00"):
+        key, eq, value = pair.partition(b"=")
+        if eq and key in _ISCSI_FIELDS:
+            info.setdefault(_ISCSI_FIELDS[key], _cut(value))
+    return info
+
+
 def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]:
     """Guess the protocol of the first bytes a client sent, and pick out a few fields."""
     if not data:
@@ -159,6 +192,10 @@ def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]
         return "smb", {"dialect": "smb1" if data[4] == 0xFF else "smb2"}
     if data.startswith(b"CNXN"):
         return "adb", {}
+    if (iscsi := _iscsi(data)) is not None:
+        return "iscsi", iscsi
+    if (tns := _tns(data)) is not None:
+        return "tns", tns
     if data[:1] == b"\x03" and data[1:2] == b"\x00" and len(data) >= 7:
         if b"mstshash" in data or b"Cookie:" in data or port == 3389:
             return "rdp", {}
