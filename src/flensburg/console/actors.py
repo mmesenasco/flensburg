@@ -184,8 +184,7 @@ class Actors:
             out.append((pid, kind, label, members))
             if kind in STRONG_KINDS or (kind == "cred" and not self.corr.common(len(members))):
                 out.append((pid, kind, label, members))
-        # Sources that share a TCP fingerprint and started within seconds of each other were
-        # launched together: a strong tie on its own.
+        # Launched together: a strong tie on its own.
         for pid, members in self.corr.cohorts():
             if len(members) >= 2:
                 entry = (f"cohort:{pid}", "cohort", "started together", members)

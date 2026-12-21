@@ -70,6 +70,9 @@ class Console:
         self.correlator = Correlator(cfg.history.hours * 3600, cfg.correlation.max_sources,
                                      cfg.correlation.enabled)
         self.memory = LongMemory(cfg.memory, cfg.data_dir)
+        if cfg.memory.enabled:
+            self.correlator.first_of = self.memory.ip_first.get
+            self.correlator.known_since = lambda: self.memory.earliest
         self.hub = Hub(self.geo, self.ioc, cfg.buffer, research=self.research, store=self.store,
                        alerts=self.alerting, alerts_keep=cfg.alerts.keep,
                        correlator=self.correlator,

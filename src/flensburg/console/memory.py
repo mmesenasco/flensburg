@@ -121,6 +121,7 @@ class LongMemory:
         self.dirty_patterns: set[tuple[str, int]] = set()
         # Each source's first sighting and last day in memory, to tell new and returning ones.
         self.ip_first: dict[str, float] = {}
+        self.earliest: float | None = None  # the first record this memory still knows of
         self.ip_last_day: dict[str, int] = {}
         # (epoch hour, key) -> [records, sources]; key is "*", "cc:XX" or "as:N"
         self.hours: dict[tuple[int, str], list] = {}
@@ -145,7 +146,7 @@ class LongMemory:
             log.error("memory.db cannot be read (%s): starting a new one", exc)
             self.sources, self.patterns = {}, {}
             self.first_seen, self.alerted = {}, set()
-            self.ip_first, self.ip_last_day = {}, {}
+            self.ip_first, self.ip_last_day, self.earliest = {}, {}, None
             self._open()
             self._load_today()
 
@@ -176,6 +177,8 @@ class LongMemory:
             self.started_day = day
         if e["ip"] not in self.ip_first or t < self.ip_first[e["ip"]]:
             self.ip_first[e["ip"]] = t
+            if self.earliest is None or t < self.earliest:
+                self.earliest = t
         if day > self.ip_last_day.get(e["ip"], -1):
             self.ip_last_day[e["ip"]] = day
         key = (e["ip"], day)
@@ -287,6 +290,7 @@ class LongMemory:
         for ip, first, last in known:
             self.ip_first[ip] = first
             self.ip_last_day[ip] = last
+        self.earliest = min((t for t in self.ip_first.values() if t is not None), default=None)
 
         self.started_day = first_day if first_day is not None else today
         labels = {}

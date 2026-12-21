@@ -58,3 +58,37 @@ def test_distant_starts_are_not_a_cohort():
     corr.observe({"ip": "2.2.2.2", "t": T + 600, "k": "syn", "a": "vps", "dp": 23, "sp": 2,
                   "d": fp}, T + 600)
     assert corr.cohorts() == []  # 10 minutes apart: not launched together
+
+
+def _vnc_bot(corr, ip, start, every, n=30, asn=14061, version="003.008"):
+    for i in range(n):
+        t = start + i * every
+        corr.observe({"ip": ip, "t": t, "k": "decoy", "a": "vps", "dp": 5900, "sp": 1000 + i,
+                      "d": {"module": "vnc"}, "g": {"cc": "US", "asn": asn, "org": "Cloud"},
+                      "ci": [["vnc", f"version RFB {version}"]]}, t)
+
+
+def test_two_vnc_bots_started_120_ms_apart():
+    corr = Correlator(10 ** 9)
+    _vnc_bot(corr, "159.203.26.125", T + 0.12, 12)
+    _vnc_bot(corr, "165.245.192.126", T, 15, version="003.003")
+    _vnc_bot(corr, "203.0.113.9", T + 0.5, 12, asn=64500)  # same moment, another network
+    corr.observe({"ip": "159.203.1.1", "t": T + 0.2, "k": "syn", "a": "vps", "dp": 22, "sp": 1,
+                  "d": {"ttl": 50, "window": 1024}, "g": {"asn": 14061}}, T + 0.2)
+    assert [m for _, m in corr.cohorts()] == [["159.203.26.125", "165.245.192.126"]]
+    (other,) = corr.profile("165.245.192.126")["started_with"]
+    assert (other["ip"], other["gap_s"]) == ("159.203.26.125", 0.12)
+    assert other["same"] == ["target", "network", "regular rhythm"]
+
+
+def test_a_restart_does_not_invent_cohorts():
+    # The history starts at the same moment for every busy source; the memory knows better.
+    corr = Correlator(10 ** 9)
+    _vnc_bot(corr, "159.203.26.125", T, 12)
+    _vnc_bot(corr, "165.245.192.126", T + 0.1, 15)
+    first = {"159.203.26.125": T - 90_000, "165.245.192.126": T - 50_000}
+    corr.first_of, corr.known_since = first.get, lambda: T - 200_000
+    assert corr.cohorts() == [] and corr.profile("159.203.26.125")["started_with"] == []
+    # Sources already there when the memory began have no known start either.
+    first.update({ip: T - 199_990 for ip in first})
+    assert corr.cohorts() == []
