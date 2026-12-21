@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+**Upgrading.** Update the antenna as well as the console: the larger payload limits and
+`first_byte_ms` come from the antenna. A configuration that sets `listener.read_limit_bytes` or
+`udp.payload_bytes` keeps its own values. `console.db` and `memory.db` are upgraded on start.
+
+- **Antenna, whole payloads:** up to 2048 bytes of a UDP datagram (`udp.payload_bytes`, was 256),
+  8192 of a listener payload (`listener.read_limit_bytes`, was 2048) and 4096 characters of a
+  shell command (was 300). `truncated` in `payload`, `udp` and `session` records says whether
+  something the sender sent is missing.
+- **Antenna, more to go by:** `first_byte_ms` (how long a client waits before it sends), the
+  Telnet options a client negotiates, the shell's login rule and the login it accepted.
+- **Antenna, protocols:** the listener recognises SOCKS4/5, LDAP, MS-SQL, frp, Oracle TNS and
+  iSCSI, and TLS behind one stray byte; an frp login is no longer read as EtherNet/IP.
+
+- **Console, Trends tab:** compact daily counts of records and sources by category, verdict,
+  interest level, country and AS, kept for `memory.trend_days` (730) and hourly for
+  `memory.hour_days` (60), charted from 7 days to 2 years. One chart counts the downloads that
+  followed a login into the fake shell, by login.
+- **Console, repeated records:** the history keeps the first `history.repeat_keep` (20) identical
+  shell sessions or decoy logins of a source in full, then one row an hour for the rest with their
+  number, times and logins. Live view, alerts and counters still see every record.
+- **Console, campaigns:** droppers group by template even when the server, the port and the
+  made-up names rotate; a password few others try ties its sources together; sources with the same
+  TCP fingerprint that start within seconds count as launched together. A dossier lists the
+  servers the actor points to, oldest first, over the whole long memory.
+- **Console, SIP over UDP:** requests are read on any port, with method, extension, `Via` and user
+  agent; known tools are named, and scanners group by the shape of what they write.
+- **Console, source profile:** source ports of hand-made SYNs and of the system's connections kept
+  apart, with NAT recognised; the devices the logins are meant for; logins accepted and refused;
+  the wait before sending; tarpit disconnect times; ports by band; and how many times this source
+  matched each pattern next to how many sources did.
+- **Console, blocked bots:** Status lists the steps where sources repeat without getting further,
+  to show what in the sensor is worth improving.
+- **Console, declared scanners:** one name per organisation, a flag when a declared scanner's
+  network is in Spamhaus DROP, and no IoC or offender points for being listed while it only scans.
+- **Console, full scans:** a source that sweeps hundreds of ports gets a marker of its own in the
+  live list.
+- **Console, restarts:** a marker in the live list, and the counters a source had come back.
+- **Console, map:** short fading lines from the source to the antenna replace the moving arcs, which
+  left traces behind.
+
+- **Console, fixes:**
+  - an ICMP error about the sensor's own reply is no longer taken for a forged source;
+  - an address on an IoC list that did nothing aggressive here is *suspicious*, not *unknown*;
+  - `services` counts connections, and an RDP connection logged twice counts once;
+  - a decoy hit without a login maps to T1595.002, password guessing to T1110.001 only;
+  - VNC logins read `password …`, without a user name that never existed;
+  - repeated identical sessions no longer raise the interest level each time;
+  - malware and warninglist matches no longer overwrite each other;
+  - the event dialog keeps its size from tab to tab;
+  - an address whose registry and country disagree carries a note.
+
 - **Console, Actors:** a tab that ranks the window's sources by an offender score (harm first —
   exploits, a working shell, downloads, bot families, logins — then breadth, persistence and
   volume, with declared research scanners kept to a fifth). Group them as single addresses, by
