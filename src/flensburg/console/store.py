@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import sqlite3
@@ -16,6 +17,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from .config import HistoryConfig
 from .tarpit import query as tarpit_query
@@ -32,7 +34,7 @@ MAX_QUERY = 16_000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL,
-                                   ip TEXT);
+                                   ip TEXT, n INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE TABLE IF NOT EXISTS cursors (antenna TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, ts REAL NOT NULL, line TEXT NOT NULL);
@@ -71,6 +73,7 @@ class Store:
             self.reset(exc)
         self.pending: list[tuple[int, float, str, str | None]] = []
         self.pending_cursors: dict[str, int] = {}
+        self.pending_rolled: dict[int, tuple[int, float, str, str | None, int]] = {}
 
     def _open(self) -> None:
         self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -85,6 +88,8 @@ class Store:
             columns = {r[1] for r in self.db.execute("PRAGMA table_info(events)")}
             if "ip" not in columns:  # databases made by an earlier version
                 self.db.execute("ALTER TABLE events ADD COLUMN ip TEXT")
+            if "n" not in columns:
+                self.db.execute("ALTER TABLE events ADD COLUMN n INTEGER NOT NULL DEFAULT 1")
             self.db.execute("CREATE INDEX IF NOT EXISTS events_ip ON events (ip, id)")
 
     def reset(self, exc: Exception) -> None:
@@ -107,22 +112,32 @@ class Store:
         if self.cfg.enabled:
             self.pending.append((event_id, ts, line, ip))
 
+    def put_rolled(self, event: dict[str, Any]) -> None:
+        """Write a rolled record (see ``repeats``), replacing its earlier version."""
+        if self.cfg.enabled:
+            line = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
+            self.pending_rolled[event["id"]] = (event["id"], event["t"], line,
+                                                event.get("ip") or None, event["rl"]["n"])
+
     def cursor(self, antenna: str, seq: int) -> None:
         self.pending_cursors[antenna] = seq
 
     def flush(self) -> int:
         rows, self.pending = self.pending, []
         cursors, self.pending_cursors = self.pending_cursors, {}
-        if not rows and not cursors:
+        rolled, self.pending_rolled = self.pending_rolled, {}
+        if not rows and not cursors and not rolled:
             return 0
         with self.lock:
             self.db.execute("BEGIN")
             self.db.executemany(
                 "INSERT OR REPLACE INTO events (id, ts, line, ip) VALUES (?, ?, ?, ?)", rows)
+            self.db.executemany("INSERT OR REPLACE INTO events (id, ts, line, ip, n) "
+                                "VALUES (?, ?, ?, ?, ?)", list(rolled.values()))
             self.db.executemany("INSERT OR REPLACE INTO cursors VALUES (?, ?)",
                                 list(cursors.items()))
             self.db.execute("COMMIT")
-        return len(rows)
+        return len(rows) + len(rolled)
 
     def last_id(self) -> int:
         with self.lock:
@@ -279,7 +294,7 @@ class Store:
     def counts_by_ip(self, since: float) -> dict[str, int]:
         """Records per source address in the history from ``since`` on."""
         with self.lock:
-            rows = self.db.execute("SELECT ip, count(*) FROM events WHERE ts >= ? GROUP BY ip",
+            rows = self.db.execute("SELECT ip, sum(n) FROM events WHERE ts >= ? GROUP BY ip",
                                    (since,)).fetchall()
         return {ip: n for ip, n in rows if ip}
 

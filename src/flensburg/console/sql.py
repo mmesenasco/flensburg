@@ -28,7 +28,8 @@ CREATE TEMP VIEW ev AS SELECT
   json_extract(line, '$.ex') AS exploits, json_extract(line, '$.ix') AS points_to,
   json_extract(line, '$.cr') AS logins, json_extract(line, '$.d') AS detail,
   json_extract(line, '$.d.protocol') AS protocol, json_extract(line, '$.d.path') AS path,
-  json_extract(line, '$.d.user_agent') AS user_agent, line
+  json_extract(line, '$.d.user_agent') AS user_agent,
+  n AS repeats, line
 FROM main.events
 """
 

@@ -137,6 +137,11 @@ it, as *Client* patterns and "Client says" in a profile:
 - **RDP and MSSQL:** the requested protocols and the client's application and host names (see
   "Reading decoy records right").
 - **VNC:** the protocol version the client asked for.
+- **iSCSI and Oracle:** the initiator name (IQN) of an iSCSI login, and the program, host and user
+  an Oracle client puts in its TNS connect string.
+- **Wait before sending:** how long the client stays silent after the handshake (`first_byte_ms`
+  from the antenna). Some scanners let the server speak first for a fixed time; the profile shows
+  the median from one second up, and whether it is always about the same.
 
 **Protocol on the wrong port.** When a listener receives a protocol its port does not expect
 (Modbus on 8443, HTTP on 502...), the record is marked `proto@port` and tagged
@@ -516,6 +521,13 @@ tells the tool:
 - ports spread over the whole range: zmap-like;
 - ports going up one after another, or inside the Linux or Windows ranges: connections opened
   through the operating system.
+
+A source can have two habits at once: the SYNs its scanner writes by hand, and the connections its
+operating system opens afterwards. The profile and the AI prompt keep them apart.
+
+**Declared scanners and the IoC score.** Lists such as ipsum name research scanners for the volume
+of their scanning. While a declared scanner only scans, the listing is shown but gives no score
+(`sl` in the record instead of `sc`); an exploit, a login or a shell session brings the score back.
 
 **Curious.** In Patterns, *Curious* lists what showed up for the first time in the window and
 is shared by three sources at most. It covers exploits, download servers, payloads, TLS and HTTP
@@ -1080,6 +1092,19 @@ Enriched records are kept on disk (SQLite, `console.db` in `data_dir`) for `hist
 shows its picture again, resumes each antenna exactly after the last record it stored, and does
 not raise the same alerts twice. `history.enabled: false` keeps everything in memory only.
 
+**Repeated records.** A bot stuck in a loop sends the same shell session, or a login attempt on
+the same decoy, tens of thousands of times. The history keeps the first `history.repeat_keep`
+(20) of each in full; from then on one row an hour stands for the rest. That row is the first
+record of the hour plus `rl`: how many there were (`n`), `first` and `last`, every login tried
+with its count (`cr`, up to 300 distinct, `more` for those left out), the logins that got in
+(`acc`), and for VNC up to 300 challenge/response pairs whose password was not recovered (`vnc`).
+Sessions are alike when they come from the same address and antenna, on the same port, with the
+same commands once addresses and made-up names are taken out; a new download server or binary
+starts a new count. Records from watched addresses and logins aimed at you are always kept whole.
+The live view, counters, alerts and long memory see every record either way, and record counts
+in exports and in the `repeats` column of SQL queries include the rolled ones. The antenna's own
+archive is not touched. `history.repeat_keep: 0` stores every record.
+
 ## Configuration
 
 See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are rejected;
@@ -1097,6 +1122,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `geo.download` | `dbip` | `dbip` or `none` |
 | `ioc.presets` | `[feodo, spamhaus-drop, ipsum]` | lists offered without a key |
 | `research.enabled` | true | known research scanners |
+| `history.repeat_keep` | 20 | how many times the same session or login attempt of a source is stored in full (0: always) |
 | `lookup.internetdb` | true | Shodan InternetDB lookups from the detail view |
 | `history.hours`, `history.max_mb` | 24, 300 | records kept on disk |
 | `memory.days`, `memory.max_mb` | 30, 300 | one line per source and pattern per day |

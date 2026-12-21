@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .intel import BY_ID
+from .repeats import count
 from .tags import VERDICTS, verdict
 
 KINDS = ("syn", "connect", "payload", "decoy", "session", "tarpit_enter", "tarpit_exit", "udp",
@@ -305,7 +306,7 @@ class Filters:
             if self.multi:
                 seen.setdefault(e["ip"], set()).add(e["a"])
             if self.min_n or self.max_n:
-                counts[e["ip"]] = counts.get(e["ip"], 0) + 1
+                counts[e["ip"]] = counts.get(e["ip"], 0) + count(e)
         if not self.per_source:
             return list(kept)
         return [e for e in kept if self._keep(e["ip"], seen, counts)]
@@ -327,7 +328,7 @@ class Filters:
             if self.multi:
                 seen.setdefault(e["ip"], set()).add(e["a"])
             if self.min_n or self.max_n:
-                counts[e["ip"]] = counts.get(e["ip"], 0) + 1
+                counts[e["ip"]] = counts.get(e["ip"], 0) + count(e)
         for e in self.iter_matching(batches(), now):
             if self._keep(e["ip"], seen, counts):
                 yield e
@@ -356,7 +357,7 @@ class Filters:
             s = out.get(e["ip"])
             if s is None:
                 s = out[e["ip"]] = {"n": 0, "a": set(), "i": set(), "t": 0.0}
-            s["n"] += 1
+            s["n"] += count(e)
             s["a"].add(e["a"])
             s["i"].update(e.get("i") or ())
             s["t"] = max(s["t"], float(e.get("t", 0)))

@@ -219,6 +219,20 @@ _DROPPER_WORDS = frozenset((
     "exe", "the", "and", "for", "usr", "home", "root", "bash", "nc", "mv", "ln", "touch"))
 
 
+def command_servers(commands: list) -> list[str]:
+    """The addresses and URL hosts named in commands, without ports."""
+    text = "\n".join(str(c) for c in commands)
+    found = {m.group(0).split(":")[0] for m in _IP.finditer(text)}
+    found |= {m.group(0).split("/")[2].split(":")[0].lower() for m in _URL.finditer(text)}
+    return sorted(found)
+
+
+def command_shape(cmd: str) -> str:
+    """A command with everything a bot makes up on each visit taken out."""
+    dropper = dropper_template([cmd])
+    return dropper[0] if dropper else _MARKER.sub("busybox <m>", normalize_command(cmd))
+
+
 def command_sequence(commands: list[str], keep: int = 8) -> tuple[str, str] | None:
     """Key and label of the first commands of a shell session, normalised."""
     norm = [normalize_command(c) for c in commands if isinstance(c, str) and c.strip()][:keep]
@@ -276,7 +290,7 @@ class Source:
                  "times", "sequence", "tarpit_s", "tarpit_durations", "summaries", "creds",
                  "services",
                  "hops", "sports_crafted", "sports_kernel", "tags", "conns", "clients",
-                 "conn_times", "blind_creds",
+                 "conn_times", "blind_creds", "waits",
                  "protocols", "pattern_hits", "logins", "accepted", "service_hits", "login_policy")
 
     def __init__(self, ip: str, t: float) -> None:
@@ -308,6 +322,8 @@ class Source:
         self.tags: Counter = Counter()
         self.conns = 0
         self.conn_times: deque[float] = deque(maxlen=TIMES)
+        # Seconds between the handshake and the first byte, one per listener payload.
+        self.waits: deque[float] = deque(maxlen=TIMES)
         self.blind_creds = 0  # login attempts whose secret the decoy could not read (VNC)
         self.clients: dict[str, int] = {}
         # Distinct application protocols this source has spoken, in the order first seen: a
@@ -396,6 +412,17 @@ def tarpit_timeouts(durations: list[float]) -> dict[str, Any] | None:
                     key=lambda b: -b["n"])
     return {"histogram": hist, "timeouts": [b["typical"] for b in strong[:2]],
             "visits": len(durations)}
+
+
+def first_byte_wait(waits: list[float]) -> dict[str, Any] | None:
+    """How long a client waits after the handshake before it sends: some scanners let the
+    server speak first for a fixed time, and that time is a trait of the tool."""
+    if not waits:
+        return None
+    median = statistics.median(waits)
+    near = sum(1 for w in waits if abs(w - median) <= max(0.5, 0.15 * median))
+    return {"median_s": round(median, 1), "n": len(waits),
+            "steady": len(waits) >= 3 and near >= 0.8 * len(waits)}
 
 
 STUCK_MIN = 30  # how many times a source must repeat a step before it counts as blocked
@@ -493,7 +520,7 @@ class Correlator:
         elif kind in ("payload", "decoy", "session"):
             svc = str(detail.get("module") if kind == "decoy" else
                       detail.get("protocol") if kind == "payload" else "telnet")
-            s.service_hits[svc if svc and svc not in ("unknown", "empty") else "payload"] += 1
+            s.service_hits[svc if svc and svc not in ("empty", "None") else "unknown"] += 1
             for proto in record_protocols(e, detail, kind):
                 s.protocols.setdefault(proto, None)
                 if len(s.protocols) > 24:
@@ -503,6 +530,8 @@ class Correlator:
                 key = ",".join(sorted(protos))
                 label = "multi-protocol: " + ", ".join(protos[:8])
                 joined.append(self._join(s, "multi", key, label[:160], t))
+            if kind == "payload" and isinstance(detail.get("first_byte_ms"), int):
+                s.waits.append(detail["first_byte_ms"] / 1000)
             sig = payload_signature(kind, detail) if kind != "session" else None
             if sig:
                 joined.append(self._join(s, sig[0], sig[1], sig[2], t))
@@ -580,6 +609,63 @@ class Correlator:
         if (now or t) - self.last_prune > 60:
             self.prune(now or time.time())
         return joined
+
+    def replay(self, e: dict[str, Any], now: float | None = None) -> None:
+        """Take in a record from the history. A rolled record (see ``repeats``) stands for many
+        alike: the counters get all of them, as they had before the restart."""
+        joined = self.observe(e, now)
+        rl = e.get("rl")
+        s = self.sources.get(e.get("ip") or "")
+        if not isinstance(rl, dict) or s is None or not self.enabled:
+            return
+        extra = max(0, int(rl.get("n", 1)) - 1)
+        last = float(rl.get("last", s.last))
+        detail = e.get("d") or {}
+        kind = e.get("k", "")
+        s.n += extra
+        s.kinds[kind] += extra
+        s.last = max(s.last, last)
+        for tag in e.get("tg") or ():
+            if tag in s.tags:
+                s.tags[tag] += extra
+        visits = [float(rl.get("first", last)) + dt for dt in rl.get("ts") or ()][1:]
+        s.times.extend(visits)
+        if not e.get("rep"):
+            s.conns += extra
+            s.conn_times.extend(visits)
+        s.service_hits["telnet" if kind == "session" else str(detail.get("module"))] += extra
+        if kind == "session" and detail.get("logged_in"):
+            s.logins += extra
+        for user, password, n in rl.get("acc") or ():
+            s.accepted[(user, password)] += n
+        if detail.get("logged_in") and isinstance(detail.get("accepted"), list) and rl.get("acc"):
+            s.accepted[tuple(detail["accepted"])] -= 1  # observe() counted the first one
+        for pid, pkind, _ in joined:
+            if pkind not in ("cred", "wordlist"):
+                self._hit_more(s, pid, extra, last)
+        mine = Counter(tuple(c) for c in e.get("cr") or ())
+        for service, user, password, n in rl.get("cr") or ():
+            n -= mine[(service, user, password)]
+            if n <= 0:
+                continue
+            if user is None and password is None:
+                s.blind_creds += n
+                continue
+            self._credential(s, service, user, password, last)
+            s.services[service or "?"] += n - 1
+            if (user, password) in s.creds:
+                s.creds[(user, password)] += n - 1
+                self._hit_more(s, pattern_id("cred", f"{user}\0{password}"), n - 1, last)
+
+    def _hit_more(self, s: Source, pid: str, n: int, t: float) -> None:
+        p = self.patterns.get(pid)
+        if p is None:
+            return
+        p.n += n
+        p.last = max(p.last, t)
+        p.buckets[int(t // BUCKET_S)] += n
+        if pid in s.patterns:
+            s.pattern_hits[pid] += n
 
     def record_vnc_password(self, ip: str, password: str, t: float) -> bool:
         """A VNC password recovered later (by the wordlist worker): attach it to the source so
@@ -943,6 +1029,7 @@ class Correlator:
             "score": s.score,
             "tarpit_s": round(s.tarpit_s, 1),
             "tarpit_timeouts": tarpit_timeouts(list(s.tarpit_durations)),
+            "first_byte": first_byte_wait(list(s.waits)),
             "blocked": self.stuck_step(s),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.service_hits),
