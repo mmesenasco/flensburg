@@ -1037,7 +1037,7 @@
   // did it, then how it compares with others.
   const WHY_RANK = ["watched", "targeted", "exploit", "family", "dropper", "shell", "login", "backscatter",
     "actor", "held", "tool", "newpattern", "group", "probe", "again", "back", "new"];
-  const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl"]);
+  const COMMON_TOOL_NAMES = new Set(["masscan-like", "crafted", "nmap-syn", "zgrab", "go", "python", "curl", "lzr"]);
 
   function whyText(code) {
     const [k, ...rest] = code.split(":");

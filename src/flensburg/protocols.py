@@ -140,6 +140,9 @@ def redact(protocol: str, data: bytes) -> tuple[bytes, bool]:
 
 
 _TNS_FIELDS = re.compile(rb"\((COMMAND|SERVICE_NAME|SID|PROGRAM|HOST|USER)=([^()]{1,128})\)", re.I)
+_FOX_FIELDS = {b"app.name": "fox_app", b"app.version": "fox_app_version",
+               b"brandId": "fox_brand", b"hostName": "fox_host", b"vm.version": "fox_vm",
+               b"os.name": "fox_os"}
 _ISCSI_FIELDS = {b"InitiatorName": "initiator", b"SessionType": "session_type",
                  b"TargetName": "target"}
 
@@ -158,6 +161,36 @@ def _tns(data: bytes) -> dict[str, Any] | None:
     for name, value in _TNS_FIELDS.findall(data[start:]):
         info.setdefault("tns_" + name.decode("ascii").lower(), _cut(value))
     return info
+
+
+def _fox(data: bytes) -> dict[str, Any] | None:
+    """A Niagara Fox hello (building automation): text lines of ``name=type:value``."""
+    if not data.startswith(b"fox a "):
+        return None
+    info: dict[str, Any] = {"message": "hello"}
+    for name, value in re.findall(rb"(?m)^([\w.]{1,40})=\w:([^\r\n]{0,200})", data):
+        key = _FOX_FIELDS.get(name)
+        if key:
+            info.setdefault(key, _cut(value))
+    return info
+
+
+def _s7(data: bytes) -> dict[str, Any] | None:
+    """An ISO-on-TCP connection request that names its two ends (TSAPs), as S7 clients send to
+    Siemens controllers. RDP uses the same request, but with a cookie or a security request."""
+    if len(data) < 11 or data[:2] != b"\x03\x00" or data[5] & 0xF0 != 0xE0:
+        return None
+    info: dict[str, Any] = {"message": "connection request"}
+    pos, end = 11, min(len(data), 5 + data[4])
+    while pos + 2 <= end:
+        code, size = data[pos], data[pos + 1]
+        value = data[pos + 2:pos + 2 + size]
+        if code in (0xC1, 0xC2):
+            info["src_tsap" if code == 0xC1 else "dst_tsap"] = value[:16].hex()
+        elif code != 0xC0:  # TPDU size
+            return None
+        pos += 2 + size
+    return info if "dst_tsap" in info else None
 
 
 def _iscsi(data: bytes) -> dict[str, Any] | None:
@@ -192,6 +225,14 @@ def classify(data: bytes, port: int | None = None) -> tuple[str, dict[str, Any]]
         return "smb", {"dialect": "smb1" if data[4] == 0xFF else "smb2"}
     if data.startswith(b"CNXN"):
         return "adb", {}
+    if (fox := _fox(data)) is not None:
+        return "fox", fox
+    if (s7 := _s7(data)) is not None:
+        return "s7", s7
+    if data[:6] in (b"l\x00\x0b\x00\x00\x00", b"B\x00\x00\x0b\x00\x00"):
+        return "x11", {}  # connection setup: byte order, protocol 11.0
+    if data[:2] == b"\x06\x00" and len(data) >= 4 and data[3] in (0x06, 0x07):
+        return "ipmi", {"message": "ping" if data[3] == 0x06 else "session"}  # RMCP: ASF, IPMI
     if (iscsi := _iscsi(data)) is not None:
         return "iscsi", iscsi
     if (tns := _tns(data)) is not None:

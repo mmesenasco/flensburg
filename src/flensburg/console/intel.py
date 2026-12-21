@@ -321,7 +321,8 @@ EXPECTED: dict[int, frozenset[str]] = {
         22: {"ssh"}, 2222: {"ssh"}, 3389: {"rdp"}, 445: {"smb"}, 139: {"smb"},
         1883: {"mqtt"}, 8883: {"tls"}, 6379: {"redis"}, 2375: {"http"}, 2376: {"tls", "http"},
         5555: {"adb"}, 27017: {"mongodb"}, 5432: {"postgres"}, 502: {"modbus"},
-        102: {"tpkt"}, 44818: {"enip"}, 20000: {"dnp3"}, 5060: {"sip"},
+        102: {"tpkt", "s7"}, 1911: {"fox"}, 6000: {"x11"},
+        44818: {"enip"}, 20000: {"dnp3"}, 5060: {"sip"},
         1521: {"tns"}, 3260: {"iscsi"},
     }.items()}
 NOT_A_PROTOCOL = frozenset({"unknown", "empty", ""})
@@ -489,7 +490,8 @@ def decoy_login(detail: dict[str, Any]) -> list[str | None] | None:
             return None
         pw = keys.get("VNC PASSWORD")
         known = isinstance(pw, str) and pw and not pw.startswith(("<", "["))
-        return ["vnc", None, shown(restore(pw)) if known else None]
+        # VNC uses only the first eight characters: a longer name would claim to know the rest.
+        return ["vnc", None, shown(restore(pw))[:8] if known else None]
     user = next((keys[k] for k in USER_KEYS if k in keys), None)
     password = next((keys[k] for k in PASS_KEYS if k in keys), None)
     if user is None and password is None:

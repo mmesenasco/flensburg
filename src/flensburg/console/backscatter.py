@@ -42,6 +42,7 @@ REFLECTORS: dict[int, tuple[str, str]] = {
     500: ("ike", "IKE"),
     3478: ("stun", "STUN"),
     5060: ("sip", "SIP"),
+    623: ("ipmi", "IPMI (server management)"),
     69: ("tftp", "TFTP"),
 }
 

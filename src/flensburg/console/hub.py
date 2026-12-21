@@ -331,7 +331,7 @@ class Hub:
             event["dp"] = rec["dst_port"]
         if event["k"] in CONNECTION_KINDS and "sp" in event and self._repeat(event):
             event["rep"] = 1
-        if event["k"] == "payload" and event["d"].get("protocol") == "unknown":
+        if event["k"] == "payload" and event["d"].get("protocol") in ("unknown", "tpkt"):
             # An older antenna may not know a protocol this console does.
             event["d"] = reclassified(event["d"], event.get("dp"))
             event["x"] = short_detail({**rec, "detail": event["d"]})
@@ -387,6 +387,9 @@ class Hub:
                     self.vnc.learn(password)
             dx = dissect(event["d"], event.get("dp")) if event["k"] == "payload" else None
             if dx:
+                cookie = dx.pop("cookie", None)
+                if cookie:  # a hint of the client, as from the RDP decoy: not a login
+                    event["ci"] = [*event.get("ci", []), ["rdp", f"cookie {cookie[:40]}"]]
                 user = dx.pop("user", None)
                 password = dx.pop("password", None)
                 dx.pop("attack", None)
@@ -505,7 +508,9 @@ class Hub:
                     first_seen, last_day = self.memory.peek(ip)
                 since = self.memory.since
                 new_patterns = [(pid, kind) for pid, kind, _ in joined
-                                if pid not in self.memory.first_seen]
+                                if pid not in self.memory.first_seen
+                                and not (kind in ("commands", "variant")
+                                         and self.correlator.familiar(event))]
         actor_alerts = self.tracked.observe(event, joined) if self.tracked is not None else []
         hit = bool(self.cred_tokens and event.get("cr") and self._targeted(event))
         visits = self._tarpit_visit(event) if event["k"] == "tarpit_enter" else 0

@@ -89,6 +89,13 @@ SIP_TOOLS = (
     Tool("pplsip", "pplsip", _p(r"pplsip"), "A SIP scanner that calls itself pplsip."),
 )
 
+# Tools that sign what they send, whatever the protocol: a client id, a program name.
+SIGNED_TOOLS = (
+    Tool("lzr", "LZR", _p(r"\blzr"), "LZR, from Stanford's Internet measurement research: it sends "
+         "the handshakes of many protocols to each open port to find services in unexpected "
+         "places, usually with ZMap and ZGrab. Anyone can run it."),
+)
+
 # The made-up applet names Mirai-style bots use to check for a real BusyBox.
 BUSYBOX_CHECK = re.compile(r"busybox\s+[A-Z0-9]{3,12}(?:\s|$)")
 BUSYBOX_BOT = Tool("busybox-bot", "BusyBox bot (Mirai family)", BUSYBOX_CHECK,
@@ -158,6 +165,9 @@ def event_tags(e: dict[str, Any], tcp_label: str | None = None) -> list[str]:
             if tool.pattern.search(banner):
                 tags.append(f"tool:{tool.id}")
                 break
+    signed = " ".join([str(d.get("tns_program", "")),
+                       *(str(v) for k, v in dx.get("fields", []) if k == "client id")])
+    tags += [f"tool:{tool.id}" for tool in SIGNED_TOOLS if tool.pattern.search(signed)]
     if dx.get("id") == "sip":
         agent = next((v for k, v in dx.get("fields", []) if k == "user agent"), "")
         tags += [f"tool:{tool.id}" for tool in SIP_TOOLS if tool.pattern.search(agent)][:1]
@@ -250,7 +260,8 @@ def describe(tag: str) -> dict[str, str]:
     family, _, rest = tag.partition(":")
     name, about = rest, ""
     if family == "tool":
-        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS, *SIP_TOOLS, BUSYBOX_BOT)
+        tool = next((t for t in (*HTTP_TOOLS, *SSH_TOOLS, *SIP_TOOLS, *SIGNED_TOOLS,
+                                 BUSYBOX_BOT)
                      if t.id == rest), None)
         if tool is not None:
             name, about = tool.name, tool.about

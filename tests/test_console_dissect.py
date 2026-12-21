@@ -58,7 +58,7 @@ def test_rdp_smb_mqtt_redis_docker_ssh():
     neg = b"\x01\x00\x08\x00" + struct.pack("<I", 0)
     x224 = bytes([len(cookie) + len(neg) + 6, 0xE0, 0, 0, 0, 0, 0]) + cookie + neg
     rdp = dissect(b64(bytes([3, 0]) + struct.pack(">H", len(x224) + 4) + x224))
-    assert rdp["id"] == "rdp" and rdp["user"] == "Administr"
+    assert rdp["id"] == "rdp" and rdp["cookie"] == "Administr"
     assert dict(rdp["fields"])["security asked"] == "standard RDP"
 
     dialects = b"".join(b"\x02" + d + b"\x00" for d in (b"PC NETWORK PROGRAM 1.0",
@@ -101,7 +101,8 @@ def test_rdp_smb_mqtt_redis_docker_ssh():
 def test_hops_and_source_ports():
     assert hops(52) == (64, 12) and hops(240) == (255, 15) and hops(0) is None
     assert source_port_habit([60000] * 6)["habit"] == "fixed"
-    assert source_port_habit([40000, 40001, 40002, 40004, 40005, 40006])["habit"] == "sequential"
+    in_order = [40000, 40001, 40002, 40004, 40005, 40006]
+    assert source_port_habit(in_order, kernel=True)["habit"] == "sequential"
     assert source_port_habit([33000, 51000, 41000, 35000, 59000, 44000])["habit"] == "linux"
     assert source_port_habit([1200, 64000, 30000, 9000, 50000, 61000])["habit"] == "random"
     assert source_port_habit([1, 2]) is None
