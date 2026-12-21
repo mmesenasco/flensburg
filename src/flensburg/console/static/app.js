@@ -2478,6 +2478,11 @@
   function renderTrendCharts(d) {
     const box = $("trend-charts");
     box.replaceChildren();
+    // Start where the data starts: the time before it is not a quiet period, it was not measured.
+    const any = d.records["*"] || [];
+    const skip = Math.max(0, any.findIndex((v) => v > 0) - 1);
+    d = { ...d, buckets: d.buckets.slice(skip) };
+    for (const part of ["records", "sources"]) d[part] = Object.fromEntries(Object.entries(d[part]).map(([k, v]) => [k, v.slice(skip)]));
     const B = d.buckets, unit = d.unit;
     const total = (vals) => vals.reduce((a, b) => a + b, 0);
     const pick = (prefix, name, color) => Object.keys(d.records).filter((k) => k.startsWith(prefix))
@@ -2501,6 +2506,12 @@
     if (cc.length) box.append(trendChart("Top countries (records)", B, cc, unit));
     const asn = colored(pick("as:", (k) => "AS" + k, () => null).slice(0, 8));
     if (asn.length) box.append(trendChart("Top ASNs (records)", B, asn, unit));
+    const named = Object.keys(d.records).filter((k) => k.startsWith("dl:") && k !== "dl:*").length;
+    if (named) {
+      const logins = colored(pick("dl:", (k) => k, () => null).filter((s) => s.name !== "*").slice(0, 8));
+      const all = named > 1 ? [{ name: "all", color: "#dfe6ee", values: d.records["dl:*"] }] : [];
+      box.append(trendChart("Download commands after a login, by login", B, [...all, ...logins], unit));
+    }
     if (!box.children.length) box.append(Object.assign(document.createElement("p"),
       { className: "hint", textContent: "No aggregated data yet — trends build up as the days pass." }));
   }
@@ -4259,12 +4270,7 @@
       item.append(Object.assign(document.createElement("code"), { textContent: c }), Object.assign(document.createElement("span"), { className: "n" }));
       return item;
     }));
-    $("actor-hosts-box").hidden = !d.hosts.length;
-    $("actor-hosts").replaceChildren(...d.hosts.map((h) => {
-      const item = document.createElement("li");
-      item.append(Object.assign(document.createElement("code"), { textContent: h }), Object.assign(document.createElement("span"), { className: "n" }));
-      return item;
-    }));
+    renderServers(d);
     $("actor-creds-box").hidden = !d.credentials.length && !d.credentials_unknown;
     const unknown = d.credentials_unknown ? `${d.credentials_unknown.toLocaleString()} with a password the decoy could not read` : "";
     $("actor-creds-n").textContent = [d.credentials_total > d.credentials.length ? `the 30 most tried of ${d.credentials_total}` : "", unknown].filter(Boolean).join(" · ");
@@ -4482,13 +4488,39 @@
     toast({ type: "info", title: `Tracking ${t.name}`, detail: `${t.ips} addresses, ${t.anchors} fingerprints and networks` });
   });
 
+  // The download servers an actor pointed to, oldest first, each with a bar over the whole period.
+  function renderServers(d) {
+    const list = d.servers || [];
+    $("actor-servers-box").hidden = !list.length;
+    const from = Math.min(...list.map((s) => s.first)), to = Math.max(...list.map((s) => s.last));
+    const span = Math.max(1, to - from);
+    const when = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    $("actor-servers").replaceChildren(...list.map((s) => {
+      const tr = document.createElement("tr");
+      const cell = (text, className) => Object.assign(document.createElement("td"), { textContent: text, className: className || "" });
+      const host = cell("");
+      const link = Object.assign(document.createElement("button"), { className: "link mono", type: "button", textContent: s.host, title: "The sources that point to it" });
+      link.addEventListener("click", () => { $("actor").close(); showPattern("host", s.id); });
+      host.append(link);
+      const life = cell("", "life");
+      const bar = document.createElement("span");
+      bar.style.left = `${100 * (s.first - from) / span}%`;
+      bar.style.width = `${Math.max(1.5, 100 * (s.last - s.first) / span)}%`;
+      life.append(bar);
+      tr.append(host, cell(when(s.first)), cell(when(s.last)), life,
+        cell(`${s.members}/${d.ips}`, "num"), cell(s.peak.toLocaleString(), "num"), cell(s.records.toLocaleString(), "num"));
+      return tr;
+    }));
+  }
+
   function actorIndicators() {
     const d = currentActor && currentActor.d;
     if (!d) return "";
     const lines = [`# ${currentActor.row.name} — ${d.ips} addresses, verdict ${d.verdict}`,
       `# first ${new Date(d.first * 1000).toISOString()} last ${new Date(d.last * 1000).toISOString()}`,
       "", "## addresses", ...d.members.map((m) => m.ip)];
-    if (d.hosts.length) lines.push("", "## servers named in payloads (not contacted)", ...d.hosts);
+    if (d.servers.length) lines.push("", "## servers named in payloads (not contacted), oldest first",
+      ...d.servers.map((s) => `${s.host}  # ${new Date(s.first * 1000).toISOString()} to ${new Date(s.last * 1000).toISOString()}`));
     if (d.techniques.length) lines.push("", "## MITRE ATT&CK", ...d.techniques.map((t) => `${t.id} ${t.name}`));
     return lines.join("\n") + "\n";
   }
@@ -4540,7 +4572,7 @@
         days_seen: d.history ? d.history.length : undefined },
       mitre_attack: d.techniques.map((t) => ({ id: t.id, name: t.name, tactic: t.tactic, addresses: t.members })),
       behaviour: { kinds: d.kinds, tags: d.tags.map((t) => ({ tag: t.tag, about: t.about, addresses: t.members })),
-        exploits: d.exploits, shell_commands: d.commands, servers_named: d.hosts,
+        exploits: d.exploits, shell_commands: d.commands, servers_named: d.servers.map((s) => ({ host: s.host, first: new Date(s.first * 1000).toISOString(), last: new Date(s.last * 1000).toISOString(), addresses_pointing_to_it: s.members, records: s.records })),
         logins: d.credentials.slice(0, 20).map(([u, , n]) => ({ user: u, tries: n })),
         logins_with_unreadable_password: d.credentials_unknown || undefined,
         ports: d.ports.slice(0, 20), shared_patterns: d.patterns.filter((p) => !p.common).slice(0, 15).map((p) => `${p.kind}: ${p.label} (${p.members} of these addresses, ${p.sources} sources in all)`) },

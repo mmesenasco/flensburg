@@ -337,6 +337,30 @@ class Actors:
         }
 
 
+def merge_servers(corr: Correlator, ips: list[str],
+                  remembered: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The servers an actor's addresses pointed to, oldest first: how a campaign moved from one
+    download server to the next. ``remembered`` is what the long memory has (may be empty)."""
+    rows = {pid: {**r, "members": set(r["members"])} for pid, r in remembered.items()}
+    mine = set(ips)
+    for ip in mine:
+        s = corr.sources.get(ip)
+        for pid in s.patterns if s is not None else ():
+            p = corr.patterns.get(pid)
+            if p is None or p.kind != "host":
+                continue
+            row = rows.setdefault(pid, {"id": pid, "host": p.key, "first": p.first,
+                                        "last": p.last, "members": set(), "peak": 0,
+                                        "records": 0, "days": 1})
+            row["first"], row["last"] = min(row["first"], p.first), max(row["last"], p.last)
+            row["members"].add(ip)
+            row["peak"] = max(row["peak"], len(p.members))
+            row["records"] = max(row["records"], p.n)
+    out = [{**r, "members": len(r["members"])} for r in rows.values()]
+    out.sort(key=lambda r: (r["first"], r["host"]))
+    return out
+
+
 def source_matches(f: Filters, s: Source) -> bool:
     """Whether a source passes the filters that make sense for a whole source (the ones the
     Actors tab honours). Record-only filters (kind, protocol, free text, payload) are left out:
