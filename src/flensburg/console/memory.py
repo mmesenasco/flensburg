@@ -33,6 +33,12 @@ MAX_PATTERNS = 16
 MAX_DAY_MEMBERS = 20_000
 MAX_HOUR_LOGINS = 200  # logins that led to a download, counted by name in one hour
 MAX_SERVERS = 50
+# Ports counted by hour and by day for the trends: a fixed list of known services, because a sweep
+# over every port would otherwise make thousands of rows an hour.
+TREND_PORTS = frozenset({
+    21, 22, 23, 25, 53, 80, 81, 110, 111, 123, 135, 139, 143, 161, 389, 443, 445, 502, 554, 1080,
+    1433, 1521, 1723, 1883, 1900, 2222, 2323, 2375, 3128, 3306, 3389, 5060, 5432, 5555, 5900, 5985,
+    6379, 7547, 8000, 8080, 8081, 8443, 8728, 8888, 9200, 10250, 11211, 27017, 37215, 52869})
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_days (
@@ -215,7 +221,7 @@ class LongMemory:
         for hkey in (*delivery, "*", f"cc:{s.cc}" if s.cc else None,
                      f"as:{s.asn}" if s.asn else None,
                      f"cat:{cat}" if cat else None, f"v:{vrd}",
-                     f"lvl:{lvl}"):
+                     f"lvl:{lvl}", f"dp:{port}" if port in TREND_PORTS else None):
             if hkey is None:
                 continue
             h = self.hours.get((hour, hkey))

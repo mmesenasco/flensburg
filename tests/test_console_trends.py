@@ -79,3 +79,15 @@ def test_top_countries_are_capped_per_day():
     ccs = m.db.execute("SELECT count(*) FROM day_counts WHERE day = ? AND key LIKE 'cc:%'",
                        (today - 1,)).fetchone()[0]
     assert ccs == 20  # only the top 20 countries are kept long-term
+
+
+def test_only_known_service_ports_are_counted():
+    m = _mem()
+    today = day_of(time.time())
+    for i, port in enumerate((23, 23, 5900, *range(40000, 40100))):
+        r = _rec(f"1.2.3.{i}", today * DAY + 60, "scan", 0, "US", 1)
+        m.observe({**r, "dp": port}, [])
+    m.observe({**_rec("1.2.3.4", today * DAY + 60, "probe", 0, "US", 1), "dp": None}, [])
+    m.flush()
+    recs = m.trend_series(today * DAY, today * DAY + 60, "day")["records"]
+    assert {k: v[-1] for k, v in recs.items() if k.startswith("dp:")} == {"dp:23": 2, "dp:5900": 1}
