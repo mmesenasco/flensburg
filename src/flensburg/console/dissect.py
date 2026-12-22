@@ -547,4 +547,14 @@ def source_port_habit(ports: list[int], kernel: bool = False) -> dict[str, Any] 
                     "front rewriting the source port, not the source's own stack."}
         return {"habit": "random", "text": "Ports spread over the whole range: chosen by the "
                 "scanner itself, as zmap and similar tools do."}
+    if kernel and high <= 5000:
+        return {"habit": "old-system", "text": f"Ports between {low} and {high}: the low range "
+                "that old systems use, such as Windows XP and Linux on devices with little "
+                "memory."}
+    if kernel:
+        block = " So narrow a block is what a carrier's NAT sets aside for each customer." \
+            if high - low < 4096 else ""
+        return {"habit": "unusual-range", "text": f"Ports between {low} and {high}: not the "
+                "range any common system uses by itself, so most likely a NAT in front rewrites "
+                f"them.{block}"}
     return None

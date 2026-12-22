@@ -102,6 +102,8 @@ class Repeats:
         rl, d = row["rl"], e.get("d") or {}
         rl["n"] += 1
         rl["rep"] = rl.get("rep", 0) + (1 if e.get("rep") else 0)
+        if e.get("ru"):
+            rl["ru"] = rl.get("ru", 0) + 1
         rl["last"] = max(rl["last"], t)
         rl["ts"] = [*rl["ts"], round(t - rl["first"], 1)][-MAX_TIMES:]
         for cred in e.get("cr") or ():

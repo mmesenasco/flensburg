@@ -1518,7 +1518,9 @@
       launched_together_with: p.started_with,
       network_registered_in: p.asn_country,
       campaign: cp && cp.campaign ? { same_dropper: cp.campaign.label, sources: cp.campaign.sources,
-        servers_over_time: cp.campaign.servers.map((s) => ({ host: s.host, first: new Date(s.first * 1000).toISOString(), last: new Date(s.last * 1000).toISOString(), sources: s.members })) } : null,
+        servers_over_time: cp.campaign.servers.map((s) => ({ host: s.host, ports: s.ports, markers: s.markers, first: new Date(s.first * 1000).toISOString(), last: new Date(s.last * 1000).toISOString(), sources: s.members })) } : null,
+      login_phases: p.login_phases ? { ...p.login_phases, login: opts.passwords ? p.login_phases.login : p.login_phases.login[0], meaning: "reused: sessions that came straight in with a login that had already worked for this source" } : null,
+      ttl_of_its_connections: p.ttl_mix,
       wait_before_first_byte: p.first_byte && p.first_byte.median_s >= 1 ? p.first_byte : null,
       ioc_score_note: !p.score && cp && cp.last && cp.last.sl ? `named by ${cp.last.sl} lists, not scored: a declared scanner that only scans` : null,
       sweep: p.sweep, tarpit_seconds: p.tarpit_s,
@@ -2788,10 +2790,16 @@
     if (hopText) add(`Hops: ${p.hops.map(([h, n]) => n > 1 ? `${h} (×${n})` : h).join(", ")}`, hopText);
     if (p.source_ports) add("Source ports (scanner)", p.source_ports.text);
     if (p.source_ports_kernel) add("Source ports (kernel)", p.source_ports_kernel.text);
+    if (p.ttl_mix) add("Mixed TTL", `Its own connections arrive with TTL ${p.ttl_mix.map(([ttl, n]) => `${ttl} (×${n})`).join(", ")}: several devices behind the address, or a route that changes. The data cannot tell which.`);
     const POLICY = { any: "accepts any login", listed: "accepts only listed factory passwords", third: "accepts listed factory passwords, and anything on the third try of a connection" };
     if (p.logins) {
       const acc = (p.accepted || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
       add("Got into the shell", `${p.logins} time${p.logins > 1 ? "s" : ""}${acc ? " — accepted " + acc : ""}`);
+    }
+    if (p.login_phases) {
+      const f = p.login_phases;
+      add(f.phase === "reuse" ? "Coming back with a known login" : "Looking for logins and reusing them",
+        `${f.reused.toLocaleString()} of ${f.sessions.toLocaleString()} shell sessions came straight in with a login that had already worked here, most often ${credLabel(f.login[0], f.login[1])}. ${f.phase === "reuse" ? "It is past looking for passwords: it returns to load its program, as Mirai's loader does." : "It still tries others too."}`);
     }
     const rej = (p.rejected || []).map(([u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ");
     if (rej) add("Logins refused", rej + (p.login_policy && POLICY[p.login_policy] ? ` — shell ${POLICY[p.login_policy]}` : ""));
@@ -2801,7 +2809,7 @@
     if (p.targets && p.targets.length) add("Credentials target", p.targets.join(", "));
     if (p.started_with && p.started_with.length) {
       add("Launched together", p.started_with.slice(0, 6).map((o) =>
-        `${o.ip}${o.org ? ` (${o.org})` : ""}, ${Math.abs(o.gap_s) < 1 ? `${Math.round(Math.abs(o.gap_s) * 1000)} ms` : `${Math.abs(o.gap_s).toFixed(1)} s`} ${o.gap_s < 0 ? "earlier" : "later"}, same ${o.same.join(", ")}`).join("; ")
+        `${o.ip}${o.org ? ` (${o.org})` : ""}, ${Math.abs(o.gap_s) < 1 ? `${Math.round(Math.abs(o.gap_s) * 1000)} ms` : `${Math.abs(o.gap_s).toFixed(1)} s`} ${o.gap_s < 0 ? "earlier" : "later"}, same ${o.same.join(", ")}${o.through ? ` (as ${o.through})` : ""}`).join("; ")
         + (p.started_with.length > 6 ? ` and ${p.started_with.length - 6} more` : "") + ". Most likely one operator.");
     }
     if (p.blocked) add("Blocked by the sensor", `${p.blocked.label} — ${p.blocked.count.toLocaleString()} times`);
@@ -4629,7 +4637,9 @@
       bar.style.left = `${100 * (s.first - from) / span}%`;
       bar.style.width = `${Math.max(1.5, 100 * (s.last - s.first) / span)}%`;
       life.append(bar);
-      tr.append(host, cell(when(s.first)), cell(when(s.last)), life,
+      const marks = cell((s.markers || []).join(" "), "marks");
+      marks.title = marks.textContent;
+      tr.append(host, cell((s.ports || []).join(", "), "marks"), marks, cell(when(s.first)), cell(when(s.last)), life,
         cell(`${s.members}/${total}`, "num"), cell(s.peak.toLocaleString(), "num"), cell(s.records.toLocaleString(), "num"));
       return tr;
     }));

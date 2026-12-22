@@ -263,9 +263,15 @@ The tabs show:
   compared without addresses and made-up names, so a campaign that changes server stays one.
 - **Launched together:** other sources that showed up for the first time within two seconds of this
   one, go for the same port or ports, and share at least two of: the network (AS or /16), an
-  uncommon TCP fingerprint, a regular rhythm of similar pace. Most likely one operator started
-  them; *Actors → Campaigns* groups them too. First sightings come from the long memory, so a
-  restart does not make unrelated sources look simultaneous.
+  uncommon TCP fingerprint, the same tool, a regular rhythm of similar pace, keeping at it for days
+  on end. Up to five seconds apart, three are needed. Most likely one operator started them;
+  *Actors → Campaigns* groups them too. First sightings come from the long memory, so a restart
+  does not make unrelated sources look simultaneous.
+- **Coming back with a known login:** shell sessions that go straight in with a login that had
+  already worked for the same source, against those still looking for one. Most of a Mirai
+  source's sessions are the first kind: its loader returns to install the program.
+- **Mixed TTL:** the source's own connections arrive with more than one TTL. Several devices behind
+  one address do that, and so does a route that changes.
 - **Neighbours:** other sources in the same /24 (IPv6: /48), and how many share its AS.
 - Shodan InternetDB, the badges (place, AS, IoC lists and score, research scanner, antennas),
   and its last 100 records.
