@@ -1,4 +1,4 @@
-"""Rolls up what one source repeats: the same shell session or login attempt, over and over.
+"""Rolls up what one source repeats: the same SYN, shell session or login attempt.
 
 A bot stuck in a loop sends tens of thousands of records that differ only in the time and the
 password. The history keeps the first ``history.repeat_keep`` in full; from then on one row an
@@ -15,7 +15,8 @@ from typing import Any
 
 from .correlate import command_servers, command_shape
 
-MAX_KEYS = 10_000
+MAX_KEYS = 10_000  # sessions and logins
+MAX_SYN_KEYS = 30_000  # kept apart, so that a flood of SYNs does not push the others out
 MAX_CREDS = 300  # distinct logins kept in one row; the rest are only counted
 MAX_TIMES = 64
 MAX_PAIRS = 300  # VNC challenge/response pairs kept, for a later try with a bigger wordlist
@@ -46,6 +47,9 @@ def shape(e: dict[str, Any]) -> str | None:
         what = [d.get("module"), d.get("logtype"),
                 sorted((str(k), str(v)) for k, v in logdata.items()
                        if not any(s in str(k).upper() for s in SECRET_FIELDS))]
+    elif kind == "syn":
+        what = [d.get("ttl"), d.get("window"), d.get("tcp_options"), d.get("flags"),
+                d.get("port_state")]
     else:
         return None
     body = json.dumps([e["ip"], e.get("a"), e.get("dp"), kind, e.get("ex"), e.get("ci"), what])
@@ -57,14 +61,16 @@ class Repeats:
         self.keep = keep
         # shape -> [how many seen, time of the last, the row being filled or None]
         self.seen: OrderedDict[str, list[Any]] = OrderedDict()
+        self.syns: OrderedDict[str, list[Any]] = OrderedDict()
 
-    def _entry(self, key: str, t: float) -> list[Any]:
-        entry = self.seen.get(key)
+    def _entry(self, key: str, t: float, syn: bool) -> list[Any]:
+        seen, limit = (self.syns, MAX_SYN_KEYS) if syn else (self.seen, MAX_KEYS)
+        entry = seen.get(key)
         if entry is None or t - entry[1] > FORGET_S:
-            entry = self.seen[key] = [0, t, None]
-        self.seen.move_to_end(key)
-        while len(self.seen) > MAX_KEYS:
-            self.seen.popitem(last=False)
+            entry = seen[key] = [0, t, None]
+        seen.move_to_end(key)
+        while len(seen) > limit:
+            seen.popitem(last=False)
         entry[1] = max(entry[1], t)
         return entry
 
@@ -73,7 +79,7 @@ class Repeats:
         key = shape(e) if self.keep else None
         if key is None:
             return
-        entry = self._entry(key, float(e["t"]))
+        entry = self._entry(key, float(e["t"]), e.get("k") == "syn")
         entry[0] += count(e)
         if isinstance(e.get("rl"), dict):
             entry[2] = e
@@ -85,7 +91,7 @@ class Repeats:
         if key is None:
             return None
         t = float(e["t"])
-        entry = self._entry(key, t)
+        entry = self._entry(key, t, e.get("k") == "syn")
         entry[0] += 1
         if entry[0] <= self.keep:
             return None
@@ -106,6 +112,8 @@ class Repeats:
             rl["ru"] = rl.get("ru", 0) + 1
         rl["last"] = max(rl["last"], t)
         rl["ts"] = [*rl["ts"], round(t - rl["first"], 1)][-MAX_TIMES:]
+        if e.get("k") == "syn" and isinstance(e.get("sp"), int):
+            rl["sp"] = [*rl.get("sp", []), e["sp"]][-MAX_TIMES:]
         for cred in e.get("cr") or ():
             found = next((c for c in rl["cr"] if c[:3] == list(cred)), None)
             if found is not None:

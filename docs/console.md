@@ -1129,15 +1129,16 @@ Enriched records are kept on disk (SQLite, `console.db` in `data_dir`) for `hist
 shows its picture again, resumes each antenna exactly after the last record it stored, and does
 not raise the same alerts twice. `history.enabled: false` keeps everything in memory only.
 
-**Repeated records.** A bot stuck in a loop sends the same shell session, or a login attempt on
-the same decoy, tens of thousands of times. The history keeps the first `history.repeat_keep`
-(20) of each in full; from then on one row an hour stands for the rest. That row is the first
+**Repeated records.** A bot stuck in a loop sends the same SYN, the same shell session, or a login
+attempt on the same decoy, tens of thousands of times. The history keeps the first `history.repeat_keep`
+(5) of each in full; from then on one row an hour stands for the rest. That row is the first
 record of the hour plus `rl`: how many there were (`n`), `first` and `last`, every login tried
 with its count (`cr`, up to 300 distinct, `more` for those left out), the logins that got in
 (`acc`), and for VNC up to 300 challenge/response pairs whose password was not recovered (`vnc`).
 Sessions are alike when they come from the same address and antenna, on the same port, with the
 same commands once addresses and made-up names are taken out; a new download server or binary
-starts a new count. Records from watched addresses and logins aimed at you are always kept whole.
+starts a new count. SYNs are alike when they go to the same port
+with the same TCP fingerprint and TTL; their row keeps the latest source ports (`sp`). Records from watched addresses and logins aimed at you are always kept whole.
 The live view, counters, alerts and long memory see every record either way, and record counts
 in exports and in the `repeats` column of SQL queries include the rolled ones. The antenna's own
 archive is not touched. `history.repeat_keep: 0` stores every record.
@@ -1159,7 +1160,7 @@ See [`examples/console.yaml`](../examples/console.yaml). Unknown keys are reject
 | `geo.download` | `dbip` | `dbip` or `none` |
 | `ioc.presets` | `[feodo, spamhaus-drop, ipsum]` | lists offered without a key |
 | `research.enabled` | true | known research scanners |
-| `history.repeat_keep` | 20 | how many times the same session or login attempt of a source is stored in full (0: always) |
+| `history.repeat_keep` | 5 | how many times the same SYN, session or login attempt of a source is stored in full (0: always) |
 | `lookup.internetdb` | true | Shodan InternetDB lookups from the detail view |
 | `history.hours`, `history.max_mb` | 24, 300 | records kept on disk |
 | `memory.days`, `memory.max_mb` | 30, 300 | one line per source and pattern per day |

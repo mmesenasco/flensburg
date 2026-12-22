@@ -164,11 +164,12 @@ def http_fingerprint(detail: dict[str, Any]) -> tuple[str, str] | None:
     return key, label[:200]
 
 
-def cred_label(user: str | None, password: str | None) -> str:
+def cred_label(user: str | None, password: str | None, service: str | None = None) -> str:
     """root / admin, with the parts the antenna did not record shown as such. A password alone
     is a service that asks for no user name, such as VNC."""
     if user is None and password is not None:
-        return f"password: {password or '(empty)'}"[:120]
+        what = "VNC password" if service == "vnc" else "password"
+        return f"{what}: {password or '(empty)'}"[:120]
     def show(v: str | None) -> str:
         if v is None:
             return "(not recorded)"
@@ -719,6 +720,8 @@ class Correlator:
         for tag in e.get("tg") or ():
             if tag in s.tags:
                 s.tags[tag] += extra
+        if e.get("dp") in s.ports:
+            s.ports[e["dp"]] += extra
         visits = [float(rl.get("first", last)) + dt for dt in rl.get("ts") or ()][1:]
         if extra >= len(visits) + 1 and visits:
             # Only the last visits of the hour kept their time: the first is far from them, and
@@ -727,6 +730,21 @@ class Correlator:
                 if times and times[-1] == float(e.get("t", 0)):
                     times.pop()
         s.times.extend(visits)
+        if kind == "syn":
+            # observe() took the first source port; the row has the latest, that one included
+            # unless there were too many.
+            ports = s.sports_crafted if _crafted_syn(detail) else s.sports_kernel
+            latest = list(rl.get("sp") or ())
+            if ports and latest and ports[-1] == e.get("sp"):
+                ports.pop()
+            ports.extend(latest)
+            if isinstance(e.get("hop"), int):
+                s.hops[e["hop"]] += extra
+            if detail.get("ttl") in s.ttls and not _crafted_syn(detail):
+                s.ttls[detail["ttl"]] += extra
+            for pid, _, _ in joined:
+                self._hit_more(s, pid, extra, last)
+            return
         # Only the first record of each connection counts as one; observe() had the row's own.
         conns = max(0, extra + 1 - int(rl.get("rep", 0)) - (0 if e.get("rep") else 1))
         s.conns += conns
@@ -791,11 +809,11 @@ class Correlator:
             s.creds[pair] = 1
         else:
             return []
-        out = [self._join(s, "cred", f"{user}\0{password}", cred_label(user, password), t)]
+        out = [self._join(s, "cred", f"{user}\0{password}", cred_label(user, password, service), t)]
         if len(s.creds) == WORDLIST_OPENING and s.creds[pair] == 1:
             opening = list(s.creds)[:WORDLIST_OPENING]
             key = "\n".join(f"{u}\0{p}" for u, p in opening)
-            label = "opens with " + ", ".join(cred_label(u, p) for u, p in opening)
+            label = "opens with " + ", ".join(cred_label(u, p, service) for u, p in opening)
             out.append(self._join(s, "wordlist", key, label[:160], t))
         return out
 
@@ -1252,6 +1270,7 @@ class Correlator:
             "login_phases": self._login_phases(s),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.service_hits),
+            "silent": s.kinds["connect"],
             "rhythm": rhythm(list(s.times), list(s.conn_times)),
             "hops": [[h, n] for h, n in s.hops.most_common(5)],
             "tags": [{**describe(t), "n": n} for t, n in s.tags.most_common()

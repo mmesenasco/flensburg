@@ -483,11 +483,10 @@
       const old = flashes.shift();
       sourceLayer.removeLayer(old.line);
     }
-    let lon = e.g.lon;  // cross the date line the short way
-    if (lon - a.lon > 180) lon -= 360;
-    if (a.lon - lon > 180) lon += 360;
+    // Always straight across the map, even where the short way crosses the date line: there is one
+    // world on screen, and a line that leaves it has no visible start.
     const color = CATEGORY_COLORS[e.ct] || CATEGORY_COLORS.scan;
-    const line = L.polyline([[e.g.lat, lon], [a.lat, a.lon]],
+    const line = L.polyline([[e.g.lat, e.g.lon], [a.lat, a.lon]],
       { color, weight: (e.iv || 0) >= 2 || e.wl ? 1.6 : 1, opacity: 0.6, interactive: false });
     sourceLayer.addLayer(line);
     flashes.push({ line, start: performance.now() });
@@ -1415,7 +1414,7 @@
       ["The port", { open: "open: the sensor answers there", tarpit: "open: a tarpit", closed: "closed: nothing of the sensor listens there" }[e.d && e.d.port_state] || ""],
       ["Truncated", e.d && e.d.truncated ? "yes: the sender sent more than the antenna kept" : ""],
       ["Stands for", e.rl ? `${e.rl.n.toLocaleString()} records alike, until ${new Date(e.rl.last * 1000).toLocaleString([], { hour12: false })}: the history keeps the first ones in full and one row an hour for the rest` : ""],
-      ["Logins in them", e.rl && e.rl.cr.length ? e.rl.cr.slice(0, 40).map(([, u, pw, n]) => `${credLabel(u, pw)}${n > 1 ? " ×" + n : ""}`).join(", ") + (e.rl.cr.length > 40 || e.rl.more ? " …" : "") : ""],
+      ["Logins in them", e.rl && e.rl.cr.length ? e.rl.cr.slice(0, 40).map(([service, u, pw, n]) => `${credLabel(u, pw, service)}${n > 1 ? " ×" + n : ""}`).join(", ") + (e.rl.cr.length > 40 || e.rl.more ? " …" : "") : ""],
     ]);
     $("detail-json").textContent = JSON.stringify(e.d, null, 2);
     $("detail-record").hidden = false;
@@ -1511,7 +1510,7 @@
       first_seen: p.first ? new Date(p.first * 1000).toISOString() : null,
       last_seen: p.last ? new Date(p.last * 1000).toISOString() : null,
       records: p.n, connections: p.connections, verdict: p.verdict, ioc_lists: p.listed, ioc_score: p.score,
-      research_scanner: p.research, ports: (p.ports || []).slice(0, 30), services: p.services,
+      research_scanner: p.research, ports: (p.ports || []).slice(0, 30), services: p.services, connections_that_sent_nothing: p.silent || undefined,
       tags: (p.tags || []).map((t) => (t.about ? `${t.tag} (${t.about})` : t.tag || t)), rhythm: p.rhythm, 
       // Two stacks, two habits: the SYNs a scanner writes itself, and the connections its system opens.
       source_ports_hand_made_syns: p.source_ports && p.source_ports.text, source_ports_system_connections: p.source_ports_kernel && p.source_ports_kernel.text,
@@ -2005,7 +2004,7 @@
       ["Last seen", p.last ? new Date(p.last * 1000).toLocaleString([], { hour12: false }) : ""],
       ["Active for", p.first && p.last ? duration(p.last - p.first) : ""],
       ["Records", p.n !== undefined ? `${p.n.toLocaleString()} (${kinds})` : String(records.length)],
-      ["Connections", p.connections ? `${p.connections.toLocaleString()} (completed connections: a tarpit's enter and exit count as one; SYNs and repeats are not connections)` : ""],
+      ["Connections", p.connections ? `${p.connections.toLocaleString()} (completed connections: a tarpit's enter and exit count as one; SYNs and repeats are not connections)${p.silent ? `; ${p.silent.toLocaleString()} of them sent nothing, so they count for no service` : ""}` : ""],
       ["Client says", (p.clients || []).map(([k, n]) => `${k}${n > 1 ? " ×" + n : ""}`).join("\n")],
       ["Rhythm", rh ? `${rh.kind}, about every ${duration(rh.median_s)}` : ""],
       ["Port order", p.sweep || ""],
@@ -2189,7 +2188,8 @@
 
     const creds = p.credentials || [];
     $("profile-creds-box").hidden = !creds.length;
-    $("profile-creds").replaceChildren(...creds.map(([u, pw, n]) => li(credLabel(u, pw), n > 1 ? n : "")));
+    const only = Object.keys(p.services || {}).length === 1 ? Object.keys(p.services)[0] : "";
+    $("profile-creds").replaceChildren(...creds.map(([u, pw, n]) => li(credLabel(u, pw, only), n > 1 ? n : "")));
 
     $("profile-patterns").replaceChildren(...(p.patterns || []).map((pt) =>
       li(`${patternTitle(pt)}${pt.common ? " · common" : ""}`,
@@ -2841,10 +2841,10 @@
 
   /* ---------------------------------------------------- logins and changes */
 
-  function credLabel(u, pw) {
+  function credLabel(u, pw, service) {
     const show = (v) => v === null || v === undefined ? "(not recorded)" : v === "" ? "(empty)" : v;
     // A password alone: a service that asks for no user name, such as VNC.
-    if ((u === null || u === undefined) && pw !== null && pw !== undefined) return `password: ${show(pw)}`;
+    if ((u === null || u === undefined) && pw !== null && pw !== undefined) return `${service === "vnc" ? "VNC password" : "password"}: ${show(pw)}`;
     return `${show(u)} / ${show(pw)}`;
   }
 
@@ -3693,7 +3693,7 @@
   const KIND_LABELS = { tcp: "TCP", http: "HTTP client", tls: "TLS (JA4)", client: "Client says", commands: "Commands", variant: "Bot variant", marker: "Check marker", multi: "Multi-protocol", exploit: "Exploit", host: "Points to", cred: "Login", wordlist: "Wordlist", payload: "Payload", decoy: "Decoy", ports: "Port set", dropper: "Dropper", cohort: "Started together" };
   // "Password: 1234", not "Login: password: 1234", for services that ask for no user name.
   const patternTitle = (p) => p.kind === "cred" && p.label.startsWith("password: ")
-    ? "P" + p.label.slice(1) : `${KIND_LABELS[p.kind] || p.kind}: ${p.label}`;
+    ? "P" + p.label.slice(1) : p.kind === "cred" && p.label.startsWith("VNC password: ") ? p.label : `${KIND_LABELS[p.kind] || p.kind}: ${p.label}`;
   let patternKind = "tcp";
   let patternSort = "size";
   let openPattern = null;
@@ -4032,9 +4032,9 @@
       e._t = e.t ? e.t * 1000 : (Date.parse(e.ts) || now);
       state.events.push(e);
       if (e.ip) ipCount.set(e.ip, (ipCount.get(e.ip) || 0) + 1);
-      if (e.k !== "summary" && !rawAntennas.has(e.a)) { rawAntennas.add(e.a); needsRebuild = true; }
+      if (e.a && e.k !== "summary" && !rawAntennas.has(e.a)) { rawAntennas.add(e.a); needsRebuild = true; }
       if (now - e._t < 10000) state.rateCount++;
-      knowAntenna(e.a);
+      if (e.a) knowAntenna(e.a);  // the console's own markers have none
       for (const n of e.i || []) addCheck($("f-iocfeeds"), n, false);
       if (perSource(f)) {
         needsRebuild = true;

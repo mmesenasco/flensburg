@@ -75,7 +75,10 @@ legend { color: var(--text-3); font-size: 11px; text-transform: uppercase; lette
   padding: 3px 6px; font-family: var(--mono); font-size: 12px;
 }
 .filters label input:not([type]) { flex: 1; }
-.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-top: 4px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 2px 8px; margin-top: 4px; }
+.checks label { min-width: 0; overflow-wrap: anywhere; }
+.filters { overflow-x: hidden; }
+.filters select { max-width: 100%; }
 .checks label { margin: 0; font-family: var(--mono); font-size: 12px; }
 .hint { color: var(--text-3); font-size: 11px; padding: 8px 12px; margin: 0; }
 

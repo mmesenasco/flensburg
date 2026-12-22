@@ -511,6 +511,7 @@ def test_export_streams_past_the_old_limit(tmp_path, monkeypatch):
     from flensburg.console import web as webmod
     monkeypatch.setattr(webmod, "EXPORT_CHUNK", 7)
     hub, web = make_web(tmp_path)
+    hub.repeats.keep = 0
     for i in range(1, 51):
         hub.publish("vps", rec(i, ip=f"192.0.2.{i % 5}", port=80))
     hub.publish("vps", rec(51, ip="198.51.100.200", port=80))
