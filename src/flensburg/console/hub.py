@@ -231,6 +231,12 @@ class Hub:
         self.ids = itertools.count(1)
         self.total = 0
         self.gaps: dict[str, int] = {}
+        self.restoring = (0, 0)  # records of the history read so far, and how many there are
+
+    def progress(self) -> int:
+        """How much of the history ``restore`` has read, in percent."""
+        done, total = self.restoring
+        return min(99, 100 * done // total) if total else 0
 
     def restore(self) -> None:
         """Reload recent records and alerts from the store, and continue the numbering."""
@@ -248,7 +254,10 @@ class Hub:
             self.today_day = int(now // 86400)
             self.today = dict.fromkeys(CATEGORIES, 0)
             tarpit: dict[str, list[float]] = {}
+            read, total = 0, self.store.count()
             for batch in self.store.since(now - self.store.cfg.hours * 3600):
+                self.restoring = (read, total)
+                read += len(batch)
                 for line in batch:
                     e = json.loads(line)
                     if e.get("k") == "sensor":

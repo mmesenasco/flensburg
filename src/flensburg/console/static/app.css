@@ -654,3 +654,4 @@ table.servers th:nth-child(n+5) { text-align: right; }
   .squelch input[type=range] { width: 54px; }
   .events th, .events td { padding-left: 4px; padding-right: 4px; }
 }
+.loading progress { width: 100%; accent-color: var(--accent); }
