@@ -2449,7 +2449,7 @@
 
   // --- Trends: hand-drawn SVG charts from the compact daily/hourly rollup ---------------------
   const SVGNS = "http://www.w3.org/2000/svg";
-  let trendDays = 90;
+  let trendDays = 7;
 
   function svgEl(name, attrs) {
     const e = document.createElementNS(SVGNS, name);
@@ -2469,11 +2469,18 @@
     return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
   }
 
+  // Days are counted in UTC: written in local time, they would be off by one west of Greenwich.
   function trendDate(epoch, unit) {
     const d = new Date(epoch * 1000);
-    const day = d.toLocaleDateString([], { day: "numeric", month: "short" });
-    return unit === 3600 ? `${day} ${String(d.getHours()).padStart(2, "0")}:00` : day;
+    if (unit === 3600) {
+      return `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${String(d.getHours()).padStart(2, "0")}:00`;
+    }
+    const day = d.toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC",
+      ...(trendDays > 180 ? { year: "numeric" } : {}) });
+    return unit === WEEK ? `week from ${day}` : day;
   }
+  const WEEK = 7 * 86400;
+  const TREND_UNIT = { 3600: "hour", 86400: "day", [WEEK]: "week" };
 
   // One chart: a legend that names each line with its total, a crosshair that reads the values under
   // the pointer (or the arrow keys), and the same numbers as a table for who cannot use the lines.
@@ -2482,7 +2489,7 @@
     wrap.className = "trend-chart";
     // Sources of different days overlap, so they are not added up: the busiest one is shown.
     const total = (s) => peak ? Math.max(0, ...s.values) : s.values.reduce((a, b) => a + b, 0);
-    const range = peak ? `busiest ${unit === 3600 ? "hour" : "day"}` : "whole range";
+    const range = peak ? peak : "whole range";
     const legend = document.createElement("div");
     legend.className = "trend-legend";
     const readout = series.map((s) => {
@@ -2499,8 +2506,9 @@
     head.className = "trend-head";
     head.append(Object.assign(document.createElement("h3"), { textContent: title }), when);
     // Drawn at the size it is shown, so that the labels keep their size in a narrow panel.
-    const W = Math.max(300, ($("trend-charts").clientWidth || 440) - 24);
-    const H = 170, L = 40, R = 10, Tp = 8, Bp = 22, n = buckets.length;
+    const wide = document.querySelector(".layout").classList.contains("trends-wide");
+    const W = Math.max(300, (($("trend-charts").clientWidth || 440) - 24 - (wide ? 28 : 0)) / (wide ? 2 : 1));
+    const H = wide ? 210 : 170, L = 40, R = 10, Tp = 8, Bp = 22, n = buckets.length;
     const max = trendNiceMax(Math.max(1, ...series.flatMap((s) => s.values)));
     const x = (i) => L + (n <= 1 ? 0 : (W - L - R) * i / (n - 1));
     const y = (v) => Tp + (H - Tp - Bp) * (1 - v / max);
@@ -2512,14 +2520,17 @@
       t.textContent = trendNum(gv);
       svg.append(t);
     }
-    [...new Set([0, n >> 1, n - 1])].forEach((i, k, all) => {
+    const ticks = W > 640 ? [0, n >> 2, n >> 1, (3 * n) >> 2, n - 1] : [0, n >> 1, n - 1];
+    [...new Set(ticks)].forEach((i, k, all) => {
       const t = svgEl("text", { x: x(i), y: H - 6, class: "xlab " + (k === 0 ? "first" : k === all.length - 1 ? "last" : "") });
-      t.textContent = trendDate(buckets[i], unit);
+      t.textContent = trendDate(buckets[i], unit).replace("week from ", "");
       svg.append(t);
     });
     for (const s of series) {
       svg.append(svgEl("polyline", { points: s.values.map((v, i) => `${x(i)},${y(v)}`).join(" "),
-        fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+        fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",
+        ...(s.dash ? { "stroke-dasharray": "3 5" } : {}) }));
+      if (n === 1) svg.append(svgEl("circle", { cx: x(0), cy: y(s.values[0]), r: 4, fill: s.color }));
     }
     const cross = svgEl("line", { y1: Tp, y2: H - Bp, class: "cross", visibility: "hidden" });
     svg.append(cross);
@@ -2564,64 +2575,149 @@
     return wrap;
   }
 
+  // The answer holds two periods of n points each, the asked one last. Split them, and for the long
+  // ranges put the days together in weeks, which read better than hundreds of points.
+  function splitTrend(d, n) {
+    const cut = Math.max(0, d.buckets.length - n);
+    const all = d.records["*"] || [];
+    const began = all.findIndex((v) => v > 0);  // before this, nothing was measured
+    const out = { unit: d.unit, buckets: d.buckets.slice(cut), records: {}, sources: {}, before: null,
+                  began: began > cut ? d.buckets[began] : null };
+    for (const part of ["records", "sources"]) {
+      for (const [k, v] of Object.entries(d[part])) out[part][k] = v.slice(cut);
+    }
+    // The period before counts only if it was measured whole. The point still running is left out
+    // on both sides, so a morning is not compared with a day.
+    if (cut >= n && began >= 0 && began <= cut - n + 1) {
+      const sum = (v) => v ? v.slice(0, -1).reduce((a, b) => a + b, 0) : 0;
+      const prev = (v) => v ? v.slice(cut - n, cut) : null;
+      out.before = { line: prev(all) };
+      const now = (v) => v ? v.slice(cut) : null;
+      out.change = (part, key) => [sum(now(d[part][key])), sum(prev(d[part][key]))];
+    }
+    const skip = began > cut ? began - cut : 0;
+    if (skip) {
+      out.buckets = out.buckets.slice(skip);
+      for (const part of ["records", "sources"]) for (const k in out[part]) out[part][k] = out[part][k].slice(skip);
+    }
+    if (n > 180 && out.buckets.length > 21) weekly(out);
+    return out;
+  }
+
+  function weekly(t) {
+    const first = t.buckets.length % 7;  // whole weeks, counted back from today
+    const weeks = (v) => { const w = []; for (let i = first; i < v.length; i += 7) w.push(v.slice(i, i + 7)); return w; };
+    const add = (w) => w.reduce((a, b) => a + b, 0);
+    t.buckets = weeks(t.buckets).map((w) => w[0]);
+    for (const k in t.records) t.records[k] = weeks(t.records[k]).map(add);
+    for (const k in t.sources) t.sources[k] = weeks(t.sources[k]).map((w) => Math.round(add(w) / w.length));
+    if (t.before) t.before.line = weeks(t.before.line.slice(-7 * t.buckets.length)).map(add);
+    t.unit = WEEK;
+  }
+
+  const TREND_PERIOD = { 1: "day", 7: "week", 30: "month", 90: "three months", 365: "year", 730: "two years" };
+
+  function trendTiles(t) {
+    const box = document.createElement("div");
+    box.className = "trend-tiles";
+    const mean = (v) => v && v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+    const sum = (v) => (v || []).reduce((a, b) => a + b, 0);
+    const each = t.unit === 3600 ? "hour" : "day";
+    for (const [label, part, key, value] of [
+      ["records", "records", "*", sum(t.records["*"])],
+      [`sources per ${each}, average`, "sources", "*", mean(t.sources["*"])],
+      ["malicious records", "records", "v:malicious", sum(t.records["v:malicious"])],
+      ["download commands", "records", "dl:*", sum(t.records["dl:*"])],
+    ]) {
+      const tile = document.createElement("div");
+      let note = "";
+      if (t.change) {
+        const [now, was] = t.change(part, key);
+        const pct = was ? Math.round(100 * (now - was) / was) : null;
+        note = pct === null ? (now ? "none before" : "none before either")
+          : pct === 0 ? "no change" : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toLocaleString()}%`;
+      }
+      tile.append(Object.assign(document.createElement("b"), { textContent: trendNum(value) }),
+        Object.assign(document.createElement("span"), { textContent: label }),
+        Object.assign(document.createElement("small"), { textContent: note }));
+      box.append(tile);
+    }
+    return box;
+  }
+
   function renderTrendCharts(d) {
     const box = $("trend-charts");
     box.replaceChildren();
-    // Start where the data starts: the time before it is not a quiet period, it was not measured.
-    const any = d.records["*"] || [];
-    const skip = Math.max(0, any.findIndex((v) => v > 0) - 1);
-    d = { ...d, buckets: d.buckets.slice(skip) };
-    for (const part of ["records", "sources"]) d[part] = Object.fromEntries(Object.entries(d[part]).map(([k, v]) => [k, v.slice(skip)]));
-    const B = d.buckets, unit = d.unit;
+    const B = d.buckets, unit = d.unit, per = TREND_UNIT[unit];
+    const all = d.records["*"] || [];
     const total = (vals) => vals.reduce((a, b) => a + b, 0);
     const pick = (prefix, name, color) => Object.keys(d.records).filter((k) => k.startsWith(prefix))
       .map((k) => ({ name: name(k.slice(prefix.length)), color: color(k.slice(prefix.length)),
                      values: d.records[k], t: total(d.records[k]) }))
-      .sort((a, b) => b.t - a.t);
+      .filter((s) => s.t).sort((a, b) => b.t - a.t);
     // Checked for colour-blind readers in this order; past seven lines nobody can follow a chart.
     const palette = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"];
     const colored = (list) => list.map((s, i) => ({ ...s, color: s.color || palette[i % palette.length] }));
-    const per = unit === 3600 ? "hour" : "day";
-    const order = Object.values(CATEGORY_COLORS);
-    const cats = pick("cat:", (k) => CATEGORY_NAMES[k] || k, (k) => CATEGORY_COLORS[k] || "#888")
-      .sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color));
-    if (cats.length) box.append(trendChart("Records by category", B, cats, unit));
-    if (d.sources["*"]) box.append(trendChart(`Unique sources per ${per}`, B,
-      [{ name: "sources", color: "#8ad4ff", values: d.sources["*"] }], unit, true));
-    const vcol = { malicious: "#e5484d", suspicious: "#f08c3a", benign: "#3cc6b0", unknown: "#8b98a6" };
-    const verd = pick("v:", (k) => k, (k) => vcol[k] || "#888");
-    if (verd.length) box.append(trendChart("Records by verdict", B, verd, unit));
-    const lcol = ["#66717d", "#94762f", "#c49a35", "#f2c14e"];  // one hue, brighter as it matters more
-    const lvl = pick("lvl:", (k) => "level " + k, (k) => lcol[+k] || "#888").sort((a, b) => a.name < b.name ? -1 : 1);
-    if (lvl.length) box.append(trendChart("Records by interest level", B, lvl, unit));
-    const cc = colored(pick("cc:", (k) => k, () => null).slice(0, 6));
-    if (cc.length) box.append(trendChart("Top countries (records)", B, cc, unit));
-    const asn = colored(pick("as:", (k) => "AS" + k, () => null).slice(0, 6));
-    if (asn.length) box.append(trendChart("Top ASNs (records)", B, asn, unit));
-    const named = Object.keys(d.records).filter((k) => k.startsWith("dl:") && k !== "dl:*").length;
-    if (named) {
-      const logins = colored(pick("dl:", (k) => k, () => null).filter((s) => s.name !== "*").slice(0, 6));
-      const all = named > 1 ? [{ name: "all", color: "#dfe6ee", values: d.records["dl:*"] }] : [];
-      box.append(trendChart("Download commands after a login, by login", B, [...all, ...logins], unit));
-    }
-    if (!box.children.length) box.append(Object.assign(document.createElement("p"),
-      { className: "hint", textContent: "No aggregated data yet — trends build up as the days pass." }));
-  }
-
-  async function loadTrends() {
-    const to = Math.ceil(Date.now() / 1000);
-    const gran = trendDays <= 7 ? "hour" : "day";
-    const from = to - trendDays * 86400;
-    $("trend-note").textContent = "loading…";
-    const r = await fetch(`/api/timeline?from=${from}&to=${to}&granularity=${gran}`);
-    if (!r.ok) {
-      $("trend-charts").replaceChildren();
-      $("trend-note").textContent = await r.text();
+    // Every record has one of these: where all are zero, the count had not started yet.
+    const chart = (title, series) => {
+      if (!series.length) return;
+      const from = B.findIndex((_, i) => series.some((s) => s.values[i]));
+      const cut = from > 1 ? from : 0;
+      box.append(trendChart(title + (cut ? ` (counted since ${trendDate(B[cut], unit).replace("week from", "the week of")})` : ""),
+        B.slice(cut), series.map((s) => ({ ...s, values: s.values.slice(cut) })), unit));
+    };
+    if (!total(all)) {
+      box.append(Object.assign(document.createElement("p"),
+        { className: "hint", textContent: "Nothing counted in this range yet. Trends build up as records arrive." }));
       return;
     }
-    const d = await r.json();
-    $("trend-note").textContent = `${gran === "hour" ? "hourly" : "daily"} · ${d.buckets.length} points`;
-    renderTrendCharts(d);
+    box.append(trendTiles(d));
+    const volume = [{ name: `this ${TREND_PERIOD[trendDays]}`, color: "#338ced", values: all }];
+    if (d.before && d.before.line.length === B.length) {
+      volume.push({ name: "the one before", color: "#8b98a6", values: d.before.line, dash: true });
+    }
+    box.append(trendChart(`Records per ${per}`, B, volume, unit));
+    if (d.sources["*"]) box.append(trendChart(unit === WEEK ? "Sources per day, average of each week" : `Unique sources per ${per}`, B,
+      [{ name: "sources", color: "#8ad4ff", values: d.sources["*"] }], unit, `busiest ${per}`));
+    const order = Object.values(CATEGORY_COLORS);
+    chart("Records by category", pick("cat:", (k) => CATEGORY_NAMES[k] || k, (k) => CATEGORY_COLORS[k] || "#888")
+      .sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color)));
+    chart("Records by known service port", colored(pick("dp:", (k) => PORT_NAMES[k] ? `${k} ${PORT_NAMES[k]}` : k, () => null).slice(0, 7)));
+    const vcol = { malicious: "#e5484d", suspicious: "#f08c3a", benign: "#3cc6b0", unknown: "#8b98a6" };
+    chart("Records by verdict", pick("v:", (k) => k, (k) => vcol[k] || "#888"));
+    const lcol = ["#66717d", "#94762f", "#c49a35", "#f2c14e"];  // one hue, brighter as it matters more
+    chart("Records by interest level", pick("lvl:", (k) => "level " + k, (k) => lcol[+k] || "#888").sort((a, b) => a.name < b.name ? -1 : 1));
+    chart("Top countries (records)", colored(pick("cc:", (k) => k, () => null).slice(0, 6)));
+    chart("Top ASNs (records)", colored(pick("as:", (k) => "AS" + k, () => null).slice(0, 6)));
+    const named = Object.keys(d.records).filter((k) => k.startsWith("dl:") && k !== "dl:*" && total(d.records[k])).length;
+    if (named) {
+      const logins = colored(pick("dl:", (k) => k, () => null).filter((s) => s.name !== "*").slice(0, 6));
+      const every = named > 1 ? [{ name: "all", color: "#dfe6ee", values: d.records["dl:*"] }] : [];
+      box.append(trendChart("Download commands after a login, by login", B, [...every, ...logins], unit));
+    }
+  }
+
+  let trendAsked = 0;
+  async function loadTrends() {
+    const asked = ++trendAsked;
+    const gran = trendDays <= 7 ? "hour" : "day";
+    const step = gran === "hour" ? 3600 : 86400;
+    const n = trendDays * 86400 / step;
+    const to = Math.floor(Date.now() / 1000);
+    $("trend-note").textContent = "loading…";
+    const r = await fetch(`/api/timeline?from=${to - (2 * n - 1) * step}&to=${to}&granularity=${gran}`);
+    const d = r.ok ? await r.json() : await r.text();
+    if (asked !== trendAsked) return;  // another range was chosen meanwhile
+    if (!r.ok) {
+      $("trend-charts").replaceChildren();
+      $("trend-note").textContent = d;
+      return;
+    }
+    const t = splitTrend(d, n);
+    $("trend-note").textContent = [`by ${TREND_UNIT[t.unit]}`,
+      t.began ? `counted since ${trendDate(t.began, step)}` : "",
+      t.change ? `compared with the ${TREND_PERIOD[trendDays]} before` : ""].filter(Boolean).join(" · ");
+    renderTrendCharts(t);
   }
 
   for (const b of document.querySelectorAll(".trend-controls [data-range]")) {
@@ -2633,6 +2729,19 @@
       loadTrends();
     });
   }
+  // Over the map, where two charts fit side by side.
+  function widenTrends(on) {
+    document.querySelector(".layout").classList.toggle("trends-wide", on);
+    $("trend-wide").setAttribute("aria-pressed", String(on));
+  }
+  $("trend-wide").addEventListener("click", () => {
+    widenTrends($("trend-wide").getAttribute("aria-pressed") !== "true");
+    loadTrends();
+  });
+  setInterval(() => {  // not while someone is reading a chart
+    const tab = $("tab-trends");
+    if (!tab.hidden && !document.hidden && !tab.matches(":hover, :focus-within")) loadTrends();
+  }, 300000);
 
   async function loadTarpit() {
     const r = await fetch(`/api/tarpit?w=${windowSeconds()}`);
@@ -5312,6 +5421,7 @@
       t.setAttribute("aria-selected", String(on));
       $("tab-" + t.dataset.tab).hidden = !on;
     }
+    if (name !== "trends") widenTrends(false);
     if (name === "tops") renderTops(matching);
     if (name === "alerts") { state.unseenAlerts = 0; renderAlerts(); }
     if (name === "patterns") loadPatterns();

@@ -283,16 +283,19 @@ what it did each day; a pattern shows how many sources it had each day and when 
 seen. Pattern members show on how many days they were seen.
 
 **Long-term trends.** Alongside those per-source rows, the console keeps compact daily counts —
-records and unique sources, broken down by category, verdict, interest level and the top
-countries and ASNs — for `memory.trend_days` (730). These are only counts, a few MB a year, so
+records and unique sources, broken down by category, verdict, interest level, known service port
+and the top countries and ASNs — for `memory.trend_days` (730). These are only counts, a few MB a year, so
 they outlive the heavier per-source rows, which stay at `memory.days`. Hourly counts are kept
 for `memory.hour_days` (60) for medium-term detail, then rolled into the daily figures. The
-**Trends** tab charts them over a chosen range (7 days to 2 years), hourly for the recent window
-and daily beyond it: volume by category, the verdict mix, interest levels, and the busiest
-countries and ASNs over time. One more chart counts the sessions that got into the fake shell and
+**Trends** tab charts them over the last day, week, month, three months, year or two years: by hour
+up to a week, by day up to three months, by week beyond. On top are the totals of the period and how
+they changed from the period before, when that one was counted whole; the point still running is
+left out of the comparison. Then come the records, the sources, the categories, the known service
+ports, the verdicts, the interest levels, and the busiest countries and ASNs. *Wide view* lays the
+charts over the map, two by two. One more chart counts the sessions that got into the fake shell and
 then sent a download command, by the login that let them in (the 20 busiest a day are kept): it
 shows which factory passwords the bots are living off, and when that changes. Charts start where
-the data starts. The series are served at `/api/timeline`.
+the data starts, and a chart added by an update says since when it counts. The series are served at `/api/timeline`.
 
 **Your notes and labels.** Every source and every pattern can have a label (up to 40
 characters, for example "telnet botnet") and a note. Labels show in the live list, on the map
