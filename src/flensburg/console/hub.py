@@ -10,7 +10,7 @@ import re
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ..protocols import classify as classify_protocol
@@ -177,6 +177,17 @@ def epoch(ts: Any, default: float) -> float:
     return default
 
 
+def decoy_time(value: Any) -> float | None:
+    """The UTC time OpenCanary writes in its log, which carries no time zone."""
+    if not isinstance(value, str):
+        return None
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=UTC)).timestamp()
+
+
 @dataclass(eq=False)
 class Subscriber:
     # Items are ("batch" | "alert", line).
@@ -286,16 +297,19 @@ class Hub:
         self.mark("restart")
 
     def mark(self, event: str, *, text: str | None = None, ip: str | None = None,
+             t: float | None = None, geo: dict[str, Any] | None = None,
              **detail: Any) -> None:
-        """Put a marker into the record stream — a restart, or a 'full scan in progress' — so a
+        """Put a marker into the record stream — a restart, or a 'wide scan in progress' — so a
         discontinuity or a wide sweep shows up on its own instead of only inside the totals."""
-        now = time.time()
+        now = time.time() if t is None else t
         marker: dict[str, Any] = {
             "id": next(self.ids), "t": round(now, 3), "k": "sensor", "sys": 1,
             "x": text or f"sensor {event}", "ct": "sensor", "d": {"event": event, **detail},
         }
         if ip:
             marker["ip"] = ip
+        if geo:
+            marker["g"] = geo
         line = json.dumps(marker, separators=(",", ":"), ensure_ascii=False)
         self.buffer.append(line)
         if self.store is not None:
@@ -304,7 +318,7 @@ class Hub:
 
     def _maybe_scan_event(self, ip: str, src: Any) -> None:
         """Announce a wide, full-range sweep once: when a source has touched many distinct
-        ports, emit a dedicated 'full scan in progress' marker with the port count, rate and
+        ports, emit a dedicated 'wide scan in progress' marker with the port count, rate and
         order, rather than leaving it only inside the summary and a truncated port list."""
         n = len(src.ports) + src.ports_other
         now = time.time()
@@ -314,10 +328,15 @@ class Hub:
             self.scanning = {k: v for k, v in self.scanning.items() if v > now - SCAN_COOLDOWN}
         self.scanning[ip] = now
         span = max(1.0, src.last - src.first)
-        rate = round(src.n / span, 1)
+        per_hour = n / span * 3600
+        pace = f"~{per_hour / 3600:.1f} ports/s" if per_hour >= 3600 else f"~{per_hour:.0f} ports/h"
+        coverage = 100 * n / 65535
         order = sweep(list(src.sequence)) or "random order"
-        self.mark("scan", ip=ip, ports=n, seconds=round(span), rate=rate, order=order,
-                  text=f"full scan in progress from {ip}: {n} ports, ~{rate}/s, {order}")
+        self.mark("scan", ip=ip, ports=n, t=src.last, geo=self.geo.lookup(ip),
+                  seconds=round(span), ports_per_hour=round(per_hour),
+                  coverage_pct=round(coverage, 1), order=order,
+                  text=f"{'full' if coverage >= 90 else 'wide'} scan in progress from {ip}: "
+                       f"{n:,} ports ({coverage:.1f}% of all), {pace}, {order}")
 
     def enrich(self, antenna: str, rec: dict[str, Any]) -> dict[str, Any]:
         ip = str(rec.get("src_ip", ""))
@@ -334,6 +353,12 @@ class Hub:
             "x": short_detail(rec),
             "d": rec.get("detail") or {},
         }
+        if event["k"] == "decoy":
+            # The antenna reads the decoys' log a moment after they write it: what counts is when
+            # the client did it.
+            done = decoy_time(event["d"].get("decoy_time"))
+            if done is not None and 0 <= event["t"] - done < 3600:
+                event["t"] = round(done, 3)
         if "src_port" in rec:
             event["sp"] = rec["src_port"]
         if "dst_port" in rec:

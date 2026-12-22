@@ -701,6 +701,9 @@ class Shells:
                 u, p = tries[-1]  # the pair that _accept let in
                 detail["accepted"] = [u[:64],
                                       p[:64] if self.cfg.capture_credentials else "[redacted]"]
+                # Why it got in: the rule counts the tries of one connection, not of a source.
+                detail["accepted_by"] = ("list" if (u, p) in self.accepted else
+                                         "any" if self.cfg.login == "any" else "third try")
             if telnet_neg:
                 detail["telnet_neg"] = telnet_neg
             if session.elf:

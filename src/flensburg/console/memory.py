@@ -525,6 +525,15 @@ class LongMemory:
                 "active_days": len(days), "records": sum(d["n"] for d in days),
                 "daily": daily_habit([d["first"] for d in days if d["first"]])}
 
+    def campaign(self, pid: str, limit: int = 5000) -> tuple[list[str], dict[str, dict[str, Any]]]:
+        """The addresses that ever joined a pattern, over the whole long memory, and the servers
+        they named: how one dropper moved from server to server."""
+        with self.lock:
+            ips = [ip for (ip,) in self.db.execute(
+                "SELECT DISTINCT ip FROM source_days WHERE patterns LIKE ? LIMIT ?",
+                (f'%"{pid}"%', limit))]
+        return ips, self.servers(ips)
+
     def servers(self, ips: list[str]) -> dict[str, dict[str, Any]]:
         """The servers these addresses named in what they sent, over the whole long memory:
         when each was first and last named by anyone, by how many of these addresses, and how

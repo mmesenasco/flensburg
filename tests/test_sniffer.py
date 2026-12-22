@@ -147,3 +147,12 @@ def test_real_capture_on_loopback():
 def test_capture_error_is_friendly():
     with pytest.raises(CaptureError):
         open_socket("no-such-interface-xyz")
+
+
+def test_port_state_says_what_a_syn_finds():
+    pipeline, _ = make()
+    sniffer = SynSniffer(pipeline, [], {"listener": [80], "tarpit/ssh": [22]})
+    for port in (80, 22, 3306):
+        sniffer.handle(ipv4(tcp_header(dst_port=port)), address())
+    states = [pipeline.queue.get_nowait().to_dict()["detail"]["port_state"] for _ in range(3)]
+    assert states == ["open", "tarpit", "closed"]

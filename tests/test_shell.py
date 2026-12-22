@@ -250,3 +250,11 @@ def test_every_command_gets_a_prompt_even_sent_all_at_once():
                                      ("ECCHI: applet not found", "exit\r\n")])
     d = recs[0]["detail"]
     assert len(d["commands"]) == d["answered"] == 5
+
+
+def test_why_a_login_got_in():
+    listed = run_shell(ShellConfig(), [("login: ", "root\r\n"), ("Password: ", "xc3511\r\n"),
+                                       ("# ", "exit\r\n")])
+    third = [("login: ", "a\r\n"), ("Password: ", "b\r\n")] * 3 + [("# ", "exit\r\n")]
+    assert listed[0]["detail"]["accepted_by"] == "list"
+    assert run_shell(ShellConfig(), third)[0]["detail"]["accepted_by"] == "third try"

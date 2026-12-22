@@ -37,6 +37,7 @@ class AsnFallback:
         self.asns = array("I")
         self.orgs = array("I")
         self.names: list[str] = []
+        self.countries = bytearray()  # two letters for each range
         self.loaded_at = 0.0
         self.retry_at = 0.0
         self.error: str | None = None
@@ -76,6 +77,7 @@ class AsnFallback:
     def parse(self, lines) -> None:
         starts, ends, asns, orgs = array("I"), array("I"), array("I"), array("I")
         names: list[str] = []
+        countries = bytearray()
         index: dict[str, int] = {}
         for line in lines:
             parts = line.rstrip("\n").split("\t")
@@ -95,10 +97,23 @@ class AsnFallback:
             ends.append(end)
             asns.append(asn)
             orgs.append(index[org])
+            cc = parts[3].encode("ascii", "replace")
+            countries += cc if len(cc) == 2 and cc.isalpha() else b"??"
         self.starts, self.ends, self.asns, self.orgs, self.names = starts, ends, asns, orgs, names
+        self.countries = countries
 
     def get(self, ip: str) -> tuple[int, str] | None:
         """(AS number, organisation) for an IPv4 address, or None."""
+        i = self._find(ip)
+        return None if i is None else (int(self.asns[i]), self.names[self.orgs[i]])
+
+    def country(self, ip: str) -> str | None:
+        """Where the network that announces an address is registered, as a country code."""
+        i = self._find(ip)
+        cc = "??" if i is None else self.countries[2 * i:2 * i + 2].decode("ascii")
+        return None if cc == "??" else cc
+
+    def _find(self, ip: str) -> int | None:
         parts = ip.split(".")
         if len(parts) != 4 or not len(self):
             return None
@@ -109,7 +124,7 @@ class AsnFallback:
         i = bisect.bisect_right(self.starts, n) - 1
         if i < 0 or n > self.ends[i]:
             return None
-        return int(self.asns[i]), self.names[self.orgs[i]]
+        return i
 
     async def fetch(self, session: aiohttp.ClientSession) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

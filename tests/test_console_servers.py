@@ -1,5 +1,6 @@
 """A campaign's download servers over time, and which logins lead to a download."""
 
+import asyncio
 import json
 import time
 
@@ -42,7 +43,6 @@ def test_server_history(tmp_path):
             r = await client.get(f"/api/actors/dossier?w=0&ips={A},{B}")
             return await r.json()
 
-    import asyncio
     rows = asyncio.run(scenario())["servers"]
     assert [(r["host"], r["members"]) for r in rows] == [
         ("45.95.147.9", 1), ("45.95.147.10", 2), ("45.95.147.11", 1)]
@@ -80,3 +80,25 @@ def test_made_up_logins_do_not_grow_the_counts(tmp_path, monkeypatch):
                     [("x", "dropper", "y")])
     keys = {k for _, k in mem.hours if k.startswith("dl:")}
     assert len(keys) <= 6 and "dl:(others)" in keys
+
+
+def test_a_source_shows_the_servers_of_its_campaign(tmp_path):
+    corr, mem = Correlator(86400), LongMemory(MemoryConfig(), tmp_path)
+    hub, web = make_web(tmp_path, memory=mem, correlator=corr)
+    hub.correlator, hub.memory = corr, mem
+    for i, server in enumerate(("45.95.147.10", "45.95.147.11", "45.95.147.12"), 1):
+        hub.publish("vps", sent(i, f"192.0.2.{i}", server))
+    mem.flush()
+    del corr.sources["192.0.2.1"]  # gone from the window, not from the memory
+    corr.patterns = {k: p for k, p in corr.patterns.items() if p.key != "45.95.147.10"}
+    for p in corr.patterns.values():
+        p.members.discard("192.0.2.1")
+
+    async def scenario():
+        async with TestClient(TestServer(web.app())) as client:
+            return await (await client.get("/api/source/192.0.2.3")).json()
+
+    camp = asyncio.run(scenario())["campaign"]
+    assert camp["sources"] == 3
+    assert [s["host"] for s in camp["servers"]] == [
+        "45.95.147.10", "45.95.147.11", "45.95.147.12"]
