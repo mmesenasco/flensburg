@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import MemoryConfig
-from .correlate import cred_label
+from .correlate import cred_label, server_notes
 from .store import set_aside
 from .tags import verdict
 
@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS tag_days (
 CREATE TABLE IF NOT EXISTS patterns_seen (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, first REAL NOT NULL,
     last REAL NOT NULL, alerted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS server_notes (id TEXT PRIMARY KEY, notes TEXT NOT NULL);
 """
 
 
@@ -121,6 +122,8 @@ class LongMemory:
         self.dirty_patterns: set[tuple[str, int]] = set()
         # Each source's first sighting and last day in memory, to tell new and returning ones.
         self.ip_first: dict[str, float] = {}
+        self.notes: dict[str, dict[str, list]] = {}  # server -> its ports and markers
+        self.dirty_notes: set[str] = set()
         self.earliest: float | None = None  # the first record this memory still knows of
         self.ip_last_day: dict[str, int] = {}
         # (epoch hour, key) -> [records, sources]; key is "*", "cc:XX" or "as:N"
@@ -239,6 +242,37 @@ class LongMemory:
             self.dirty_patterns.add(pkey)
             if pid not in self.first_seen:
                 self.first_seen[pid] = t
+        if e.get("k") == "session":
+            self._note_servers((e.get("d") or {}).get("commands") or [], joined)
+
+    def _note_servers(self, commands: list, joined: list[tuple[str, str, str]]) -> None:
+        """Keep the ports and the latest markers seen with each server."""
+        servers = [(pid, label.split(" · ")[0]) for pid, kind, label in joined if kind == "host"]
+        if not servers:
+            return
+        ports, markers = server_notes(commands)
+        for pid, host in servers:
+            known = self.notes.get(pid)
+            if known is None:
+                row = self._notes_of(pid)
+                known = self.notes[pid] = row or {"ports": [], "markers": []}
+            new_ports = [p for p in sorted(ports.get(host, ())) if p not in known["ports"]]
+            new_marks = [m for m in markers if m not in known["markers"]]
+            if new_ports or new_marks:
+                known["ports"] = [*known["ports"], *new_ports][-6:]
+                known["markers"] = [*known["markers"], *new_marks][-6:]
+                self.dirty_notes.add(pid)
+        while len(self.notes) > 2000:
+            old = next(iter(self.notes))
+            if old in self.dirty_notes:
+                break
+            del self.notes[old]
+
+    def _notes_of(self, pid: str) -> dict[str, list] | None:
+        with self.lock:
+            row = self.db.execute("SELECT notes FROM server_notes WHERE id = ?",
+                                  (pid,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def _delivery(self, e: dict[str, Any], joined: list[tuple[str, str, str]],
                   hour: int) -> tuple[str, ...]:
@@ -320,7 +354,7 @@ class LongMemory:
     def flush(self) -> None:
         self.write(self.collect())
 
-    def collect(self) -> tuple[list, list, list, list]:
+    def collect(self) -> tuple[list, ...]:
         """Rows to write for what changed (call from the thread that feeds the memory)."""
         tkeys, self.dirty_tags = self.dirty_tags, set()
         trows = [(k[0], k[1], len(self.tag_members[k])) for k in tkeys if k in self.tag_members]
@@ -353,13 +387,16 @@ class LongMemory:
         today = day_of(time.time())
         self.sources = {k: v for k, v in self.sources.items() if k[1] >= today - 1}
         self.patterns = {k: v for k, v in self.patterns.items() if k[1] >= today - 1}
-        return srows, prows, seen, hrows, trows
+        nkeys, self.dirty_notes = self.dirty_notes, set()
+        nrows = [(pid, json.dumps(self.notes[pid])) for pid in nkeys if pid in self.notes]
+        return srows, prows, seen, hrows, trows, nrows
 
     def write(self, rows: tuple[list, ...]) -> None:
         srows, prows, seen = rows[:3]
         hrows = rows[3] if len(rows) > 3 else []
         trows = rows[4] if len(rows) > 4 else []
-        if not srows and not prows and not hrows and not trows:
+        nrows = rows[5] if len(rows) > 5 else []
+        if not srows and not prows and not hrows and not trows and not nrows:
             return
         with self.lock:
             self.db.execute("BEGIN")
@@ -372,6 +409,7 @@ class LongMemory:
                 "first = min(first, excluded.first)", seen)
             self.db.executemany("INSERT OR REPLACE INTO hour_counts VALUES (?,?,?,?)", hrows)
             self.db.executemany("INSERT OR REPLACE INTO tag_days VALUES (?,?,?)", trows)
+            self.db.executemany("INSERT OR REPLACE INTO server_notes VALUES (?,?)", nrows)
             self.db.execute("COMMIT")
 
     def mark_alerted(self, pid: str) -> None:
@@ -476,6 +514,8 @@ class LongMemory:
             removed += self.db.execute("DELETE FROM pattern_days WHERE day < ?",
                                        (oldest,)).rowcount
             self.db.execute("DELETE FROM patterns_seen WHERE last < ?", (oldest * DAY,))
+            self.db.execute("DELETE FROM server_notes WHERE id NOT IN "
+                            "(SELECT id FROM patterns_seen)")
             removed += self.db.execute("DELETE FROM hour_counts WHERE hour < ?",
                                        (hour_oldest * 24,)).rowcount
             removed += self.db.execute("DELETE FROM tag_days WHERE day < ?",
@@ -559,6 +599,8 @@ class LongMemory:
                 out[pid] = {"id": pid, "host": label.split(" · ")[0], "first": first,
                             "last": last, "members": members[pid], "peak": peak or 0,
                             "records": records or 0, "days": days}
+        for pid, row in out.items():
+            row.update(self.notes.get(pid) or self._notes_of(pid) or {})
         return out
 
     def trends(self, now: float | None = None, days: int = 8, min_sources: int = 5,

@@ -265,6 +265,7 @@ def pattern_id(kind: str, key: str) -> str:
 # Application protocols a source may speak, however the record reached us. A source that speaks
 # several different ones is a broad scanner (Censys, Modat, Driftnet) rather than one exploit.
 _WRONG_PORT = re.compile(r"^(?:wrong-port-|open-proxy)")
+_ECHOED = re.compile(r"\becho(?: -\w+)? ['\"]?([A-Z]{5,12})\b")
 _MARKER = re.compile(r"/bin/busybox\s+([A-Za-z0-9]{3,12})\b")
 
 
@@ -287,6 +288,22 @@ def record_protocols(e: dict[str, Any], detail: dict[str, Any], kind: str) -> se
     return out
 
 
+def server_notes(commands: list) -> tuple[dict[str, set[int]], list[str]]:
+    """The ports a session's commands use on each server, and the made-up names it checks the
+    shell with: small things that date a campaign's servers."""
+    text = "\n".join(str(c) for c in commands)
+    ports: dict[str, set[int]] = {}
+    for m in _IP.finditer(text):
+        host, _, port = m.group(0).partition(":")
+        if port and 0 < int(port) < 65536:
+            ports.setdefault(host, set()).add(int(port))
+        elif text[:m.start()].lower().endswith("http://"):
+            ports.setdefault(host, set()).add(80)
+    names = dict.fromkeys(n for n in _MARKER.findall(text) if n.isupper() and len(n) >= 4)
+    names.update(dict.fromkeys(_ECHOED.findall(text)))
+    return ports, list(names)[:4]
+
+
 def echo_marker(commands: list) -> str | None:
     """The make-up applet name a loader uses to check the shell (Mirai's ECCHI, variants' own):
     a strong key to group one variant's sources."""
@@ -307,7 +324,8 @@ class Source:
                  "services",
                  "hops", "sports_crafted", "sports_kernel", "tags", "conns", "clients",
                  "conn_times", "blind_creds", "waits",
-                 "protocols", "pattern_hits", "logins", "accepted", "service_hits", "login_policy")
+                 "protocols", "pattern_hits", "logins", "accepted", "service_hits", "login_policy",
+                 "ttls", "reused", "reuse_since")
 
     def __init__(self, ip: str, t: float) -> None:
         self.ip = ip
@@ -352,6 +370,9 @@ class Source:
         # How many of this source's records fell under each pattern, so the profile can say
         # "this source, 12 times" next to "30 sources in all".
         self.pattern_hits: Counter = Counter()
+        self.ttls: Counter = Counter()  # TTL of the connections the system opened
+        self.reused = 0  # shell sessions that came straight in with a login that had worked before
+        self.reuse_since: float | None = None
 
 
 BUCKET_S = 600  # pattern activity in ten-minute steps
@@ -449,6 +470,7 @@ _MOBILE = re.compile(r"(?i)\b(?:mobile|wireless|cellular|telefonia movil|gsm|lte
 # Patterns that come from the program a source runs.
 TOOL_KINDS = frozenset({"http", "tls", "wordlist", "commands", "variant", "marker",
                         "dropper", "host"})
+TOGETHER_WIDE_S = 5.0
 TOGETHER_S = 2.0  # sources that first show up this close may have been launched together
 
 
@@ -553,6 +575,9 @@ class Correlator:
                 joined.append(self._join(s, "tcp", fp[0], fp[1], t))
             if isinstance(e.get("hop"), int):
                 s.hops[e["hop"]] += 1
+            if isinstance(detail.get("ttl"), int) and not _crafted_syn(detail) and (
+                    detail["ttl"] in s.ttls or len(s.ttls) < 16):
+                s.ttls[detail["ttl"]] += 1
             if isinstance(e.get("sp"), int):
                 (s.sports_crafted if _crafted_syn(detail) else s.sports_kernel).append(e["sp"])
         elif kind in ("payload", "decoy", "session"):
@@ -581,7 +606,15 @@ class Correlator:
                     s.logins += 1
                     acc = detail.get("accepted")
                     if isinstance(acc, list | tuple) and len(acc) == 2:
-                        s.accepted[(str(acc[0]), str(acc[1]))] += 1
+                        pair = (str(acc[0]), str(acc[1]))
+                        # Kept in the record, because after a restart the earlier sessions that
+                        # tell a login was already known may be gone.
+                        if pair in s.accepted and len(detail.get("logins") or []) == 1:
+                            e["ru"] = 1
+                        if e.get("ru"):
+                            s.reused += 1
+                            s.reuse_since = min(s.reuse_since or t, t)
+                        s.accepted[pair] += 1
                 marker = echo_marker(detail.get("commands") or [])
                 if marker:
                     joined.append(self._join(s, "marker", marker,
@@ -702,6 +735,7 @@ class Correlator:
         s.service_hits["telnet" if kind == "session" else str(detail.get("module"))] += conns
         if kind == "session" and detail.get("logged_in"):
             s.logins += extra
+            s.reused += max(0, int(rl.get("ru", 0)) - (1 if e.get("ru") else 0))
         for user, password, n in rl.get("acc") or ():
             s.accepted[(user, password)] += n
         if detail.get("logged_in") and isinstance(detail.get("accepted"), list) and rl.get("acc"):
@@ -1037,6 +1071,24 @@ class Correlator:
             row["repeats"] += st["count"]
         return sorted(by_step.values(), key=lambda r: -r["repeats"])
 
+    @staticmethod
+    def _ttl_mix(s: Source) -> list[list[int]] | None:
+        """The TTLs of a source's own connections, when more than one is common."""
+        total = sum(s.ttls.values())
+        often = [[ttl, n] for ttl, n in sorted(s.ttls.items()) if n >= 0.1 * total]
+        return often if total >= 10 and len(often) >= 2 else None
+
+    @staticmethod
+    def _login_phases(s: Source) -> dict[str, Any] | None:
+        """Looking for a login, or coming back with one that worked: two different jobs."""
+        sessions = s.kinds["session"]
+        if not s.reused or sessions < 5:
+            return None
+        (user, password), n = s.accepted.most_common(1)[0]
+        share = s.reused / sessions
+        return {"phase": "reuse" if share >= 0.8 else "both", "sessions": sessions,
+                "reused": s.reused, "since": s.reuse_since, "login": [user, password, n]}
+
     def _kernel_ports(self, s: Source) -> dict[str, Any] | None:
         habit = source_port_habit(list(s.sports_kernel), kernel=True)
         if habit is None or habit["habit"] != "sequential":
@@ -1069,9 +1121,9 @@ class Correlator:
         return tuple(sorted(s.ports)) if len(s.ports) <= 8 and not s.ports_other else None
 
     def _launched_together(self, a: Source, b: Source) -> list[str]:
-        """What two sources that appeared at the same moment also have in common, if that is
-        enough to say one hand started both; empty otherwise. The moment alone is not: with
-        thousands of new sources a day, some pairs coincide."""
+        """The traits two sources share besides what they go for; empty when that differs. The
+        moment they appeared is not enough: with thousands of new sources a day, some pairs
+        coincide."""
         aim = self._aim(a)
         if aim is None or aim != self._aim(b):
             return []
@@ -1091,10 +1143,13 @@ class Correlator:
                 break
         ra, rb = (rhythm(list(s.times), list(s.conn_times)) for s in (a, b))
         if ra and rb and ra["spread"] < 0.25 and rb["spread"] < 0.25 \
-                and max(ra["median_s"], rb["median_s"]) <= 1.5 * min(ra["median_s"],
+                and max(ra["median_s"], rb["median_s"]) <= 2 * min(ra["median_s"],
                                                                      rb["median_s"]):
             same.append("regular rhythm")
-        return ["target", *same] if len(same) >= 2 else []
+        # Few sources keep at one thing for days: two that appear together and both do is rare.
+        if all(s.conns >= 500 and s.last - self._first(s) >= 86400 for s in (a, b)):
+            same.append("days on end")
+        return same
 
     def _starts(self) -> list[tuple[float, Source]]:
         """Sources by when they first showed up, without those already there when the memory
@@ -1104,37 +1159,55 @@ class Correlator:
         return sorted(((t, s) for s in self.sources.values() if (t := self._first(s)) >= edge),
                       key=lambda x: (x[0], x[1].ip))
 
-    def cohorts(self, window_s: float = TOGETHER_S) -> list[tuple[str, list[str]]]:
-        """Sources launched together, as (key, members): they first showed up within a couple
-        of seconds, go for the same thing, and share at least two more traits."""
+    def _linked(self, a: Source, t: float, b: Source, u: float) -> list[str]:
+        """What ties two sources that first showed up at t and u: two traits do within a couple
+        of seconds, three when the gap is a little wider."""
+        gap = abs(u - t)
+        if gap > TOGETHER_WIDE_S:
+            return []
+        same = self._launched_together(a, b)
+        return same if len(same) >= (2 if gap <= TOGETHER_S else 3) else []
+
+    def cohorts(self) -> list[tuple[str, list[str]]]:
+        """Sources launched together, as (key, members): they first showed up within seconds,
+        go for the same thing, and share enough other traits."""
         starts = self._starts()
         group: dict[str, set[str]] = {}
         for i, (t, a) in enumerate(starts):
             for u, b in itertools.islice(starts, i + 1, None):
-                if u - t > window_s:
+                if u - t > TOGETHER_WIDE_S:
                     break
-                if self._launched_together(a, b):
+                if self._linked(a, t, b, u):
                     merged = group.get(a.ip, {a.ip}) | group.get(b.ip, {b.ip})
                     for ip in merged:
                         group[ip] = merged
         unique = {id(m): m for m in group.values()}
         return [(pattern_id("cohort", min(m)), sorted(m)) for m in unique.values()]
 
-    def started_with(self, s: Source, window_s: float = TOGETHER_S) -> list[dict[str, Any]]:
-        """The other sources launched with this one, with the gap and what they share."""
+    def started_with(self, s: Source) -> list[dict[str, Any]]:
+        """The other sources launched with this one, with the gap and what they share. A source
+        tied to one of them belongs too, even if it has less in common with this one."""
         begun = self.known_since() if self.known_since is not None else None
         t = self._first(s)
         if begun is not None and t < begun + 600:
             return []
-        out = []
-        for b in self.sources.values():
-            if b is s or abs((u := self._first(b)) - t) > window_s:
-                continue
-            same = self._launched_together(s, b)
-            if same:
-                out.append({"ip": b.ip, "gap_s": round(u - t, 3), "same": same, "cc": b.cc,
-                            "asn": b.asn, "org": b.org, "n": b.n})
-        return sorted(out, key=lambda r: abs(r["gap_s"]))[:20]
+        near = [(b, u) for b in self.sources.values()
+                if b is not s and abs((u := self._first(b)) - t) <= 3 * TOGETHER_WIDE_S]
+        found: dict[str, dict[str, Any]] = {}
+        todo = [(s, t)]
+        while todo and len(found) < 20:
+            a, at = todo.pop(0)
+            for b, u in near:
+                if b.ip in found or b is a:
+                    continue
+                same = self._linked(a, at, b, u)
+                if same:
+                    found[b.ip] = {"ip": b.ip, "gap_s": round(u - t, 3), "same": ["target", *same],
+                                   "cc": b.cc, "asn": b.asn, "org": b.org, "n": b.n}
+                    if a is not s:
+                        found[b.ip]["through"] = a.ip
+                    todo.append((b, u))
+        return sorted(found.values(), key=lambda r: abs(r["gap_s"]))
 
     def profile(self, ip: str) -> dict[str, Any] | None:
         s = self.sources.get(ip)
@@ -1175,6 +1248,8 @@ class Correlator:
             "first_byte": first_byte_wait(list(s.waits)),
             "blocked": self.stuck_step(s),
             "started_with": self.started_with(s),
+            "ttl_mix": self._ttl_mix(s),
+            "login_phases": self._login_phases(s),
             "credentials": [[u, p, n] for (u, p), n in list(s.creds.items())[:MAX_CREDS]],
             "services": dict(s.service_hits),
             "rhythm": rhythm(list(s.times), list(s.conn_times)),

@@ -92,3 +92,16 @@ def test_a_restart_does_not_invent_cohorts():
     # Sources already there when the memory began have no known start either.
     first.update({ip: T - 199_990 for ip in first})
     assert corr.cohorts() == []
+
+
+def test_a_third_bot_four_seconds_later():
+    corr = Correlator(10 ** 9)
+    n = 7000  # more than a day of it
+    _vnc_bot(corr, "165.245.192.126", T, 15, n=n)
+    _vnc_bot(corr, "159.203.26.125", T + 0.12, 12, n=n + 1500)
+    _vnc_bot(corr, "165.227.204.236", T + 4.2, 13, n=n)
+    _vnc_bot(corr, "165.227.1.1", T + 4.5, 13, n=60)  # the same, but gone after minutes
+    trio = ["159.203.26.125", "165.227.204.236", "165.245.192.126"]
+    assert [m for _, m in corr.cohorts()] == [trio] or trio[1] in corr.cohorts()[0][1]
+    others = {o["ip"]: o for o in corr.profile("165.245.192.126")["started_with"]}
+    assert "days on end" in others["165.227.204.236"]["same"]
