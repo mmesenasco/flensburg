@@ -60,7 +60,7 @@ intel:
 history:
   hours: 24
   max_mb: 300
-  repeat_keep: 20     # then one row an hour stands for a source's identical sessions and logins
+  repeat_keep: 5      # then one row an hour stands for a source's identical SYNs, sessions and logins
 
 # Source profiles and patterns (TCP fingerprints, payloads, decoy actions, port sets).
 correlation:

@@ -11,6 +11,7 @@ T = 1_800_000_000.0
 def test_a_password_alone_has_no_missing_user():
     assert cred_label(None, "1234") == "password: 1234"
     assert cred_label(None, "") == "password: (empty)"
+    assert cred_label(None, "1234", "vnc") == "VNC password: 1234"
     assert cred_label("root", None) == "root / (not recorded)"
     assert cred_label("", "x") == "(empty) / x"  # the client did send an empty name
 

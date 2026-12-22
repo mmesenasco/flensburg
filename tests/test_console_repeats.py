@@ -217,3 +217,36 @@ def test_no_function_is_declared_twice():
     js = (Path(flensburg.console.__file__).parent / "static/app.js").read_text()
     names = re.findall(r"^  (?:async )?function (\w+)", js, re.M)
     assert len(names) == len(set(names))
+
+
+def test_syns_are_rolled_up_and_come_back(tmp_path, monkeypatch):
+    one_hour(monkeypatch)
+    hub = console(tmp_path)
+    for i in range(1, 101):
+        r = rec(i, ip=IP, port=5900)
+        r["src_port"] = 40000 + i
+        r["detail"] = {"ttl": 50, "window": 64240, "tcp_options": "M1440,S,T,N,W7"}
+        hub.publish("vps", r)
+    hub.publish("vps", rec(200, ip=IP, port=22))  # another port: another count
+    rows = stored(hub)
+    assert len(rows) == 5 and sum(r.get("rl", {}).get("n", 1) for r in rows) == 101
+    before = hub.correlator.profile(IP)
+    ports = list(hub.correlator.sources[IP].sports_kernel)
+    hub.store.close()
+    again = console(tmp_path)
+    again.restore()
+    after = again.correlator.profile(IP)
+    for key in ("n", "kinds", "connections", "ports", "services", "hops", "source_ports_kernel"):
+        assert after[key] == before[key], key
+    assert list(again.correlator.sources[IP].sports_kernel)[-60:] == ports[-60:]
+    assert {p["id"]: p.get("n") for p in after["patterns"]} == {
+        p["id"]: p.get("n") for p in before["patterns"]}
+
+
+def test_connections_that_sent_nothing(tmp_path):
+    hub = console(tmp_path)
+    r = rec(1, ip=IP, port=80, kind="connect")
+    r["detail"] = {"handler": "listener"}
+    hub.publish("vps", r)
+    p = hub.correlator.profile(IP)
+    assert (p["connections"], p["services"], p["silent"]) == (1, {}, 1)

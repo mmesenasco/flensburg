@@ -213,9 +213,9 @@ class HistoryConfig(_Strict):
     enabled: bool = True
     hours: int = Field(24, ge=1, le=24 * 30)
     max_mb: int = Field(300, ge=16, le=100_000)
-    #: How many times the same session or login attempt of one source is stored in full; after
+    #: How many times the same SYN, session or login attempt of one source is stored in full; after
     #: that one row an hour stands for the rest. 0 stores every record.
-    repeat_keep: int = Field(20, ge=0, le=100_000)
+    repeat_keep: int = Field(5, ge=0, le=100_000)
 
 
 class Webhook(_Strict):
